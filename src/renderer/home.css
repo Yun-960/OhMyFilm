@@ -1,0 +1,164 @@
+.home-page {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-color: transparent transparent;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+/* Long pages show their scrollbar only while the pointer is over them. */
+.home-page:hover {
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+.home-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: calc(var(--page-width) + 2 * 40px);
+  margin: 0 auto;
+  padding: var(--space-6) clamp(16px, 4vw, 40px) 80px;
+}
+
+/* The studio welcome shares its visual with the desktop startup screen. */
+.home-first {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--space-4);
+  min-height: 264px;
+  box-sizing: border-box;
+  padding: clamp(24px, 5vw, 64px);
+  border: 1px solid color-mix(in srgb, var(--color-studio-bronze) 24%, var(--color-studio-dark));
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--color-studio-dark), color-mix(in srgb, var(--color-studio-dark) 62%, transparent) 55%, transparent),
+    url("../../build/startup.webp") right 55% / cover no-repeat, var(--color-studio-dark);
+}
+
+.home-first-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 35rem;
+}
+
+.home-first h1 {
+  margin: 0;
+  color: var(--color-studio-paper);
+  font-size: clamp(var(--text-xl), 4vw, var(--text-display));
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+
+.home-first p {
+  margin: 0;
+  color: var(--color-studio-paper-muted);
+  font-size: var(--text-lg);
+}
+
+.home-first button {
+  --color-ink: var(--color-studio-paper);
+  --color-on-ink: var(--color-studio-dark);
+  --color-focus: var(--color-studio-bronze);
+}
+
+@media (max-width: 640px) {
+  .home-first {
+    min-height: 216px;
+    background-position: right, 68% center;
+    background-image: linear-gradient(90deg, var(--color-studio-dark), color-mix(in srgb, var(--color-studio-dark) 56%, transparent)),
+      url("../../build/startup.webp");
+  }
+}
+
+/* Choices inside a composer read as quiet buttons, not as fields. */
+.home-starts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.home-starts:empty {
+  display: none;
+}
+
+/* Shared grid column count for the recent-project shelf. */
+.home-section {
+  container: project-shelf / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.home-section-head {
+  --project-shelf-columns: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+}
+
+.home-section-head h2 {
+  flex: 1;
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+@container project-shelf (max-width: 760px) {
+  .home-section-head { --project-shelf-columns: 3; }
+}
+
+@container project-shelf (max-width: 520px) {
+  .home-section-head { --project-shelf-columns: 2; }
+}
+
+.home-continue-skeleton {
+  height: calc(var(--space-6) * 10);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  animation: home-pulse 1.2s ease-in-out infinite alternate;
+}
+
+.home-section-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* 最近项目, under 新建项目: one row of project cards, the same grid as 探索 below it. */
+.home-continue-body {
+  --project-shelf-columns: 4;
+  display: grid;
+  grid-template-columns: repeat(var(--project-shelf-columns), minmax(0, 1fr));
+  gap: var(--space-6) var(--space-4);
+}
+
+@container project-shelf (max-width: 760px) {
+  .home-continue-body {
+    --project-shelf-columns: 3;
+  }
+}
+
+@container project-shelf (max-width: 520px) {
+  .home-continue-body {
+    --project-shelf-columns: 2;
+  }
+}
+
+/* 新建游戏: one card per type, three across. */
+.home-new-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+@container project-shelf (max-width: 640px) {
+  .home-new-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

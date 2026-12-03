@@ -1,0 +1,33 @@
+# Dependencies, build output, and packaging downloads
+node_modules/
+dist/
+release/
+.runtime/
+*.tsbuildinfo
+
+# Local app data and credentials
+.data/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+/*.pfx
+/*.p12
+
+# Development caches, logs, and test output
+.vite/
+coverage/
+.playwright-cli/
+/output/playwright/
+*.log
+.claude/worktrees/
+
+# Local design drafts and OS files
+docs/PRD/
+docs/DesignSpec/
+docs/TechSpec/
+.DS_Store
+Thumbs.db
+Desktop.ini

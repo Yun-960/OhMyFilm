@@ -1,0 +1,265 @@
+import { spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const version = "0.0.0-beta.4.7";
+const body =
+  "### Fixed\n\n- Recover interrupted requests. ([#211](https://github.com/WhiteTowerAI/ohmygame/pull/211) by @dogxii)";
+const pullRequest = (number: number) =>
+  `[#${number}](https://github.com/WhiteTowerAI/ohmygame/pull/${number})`;
+const changelog = `# Changelog\n\n## [${version}] - 2026-10-13\n\n${body}\n`;
+const script = path.resolve("scripts/release-notes.mjs");
+const directories: string[] = [];
+
+afterEach(() => {
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
+});
+
+function fixture(markdown = changelog, packageVersion = version) {
+  const directory = mkdtempSync(path.join(tmpdir(), "ohmyfilm release-notes "));
+  directories.push(directory);
+  writeFileSync(
+    path.join(directory, "package.json"),
+    JSON.stringify({ version: packageVersion }),
+  );
+  writeFileSync(path.join(directory, "CHANGELOG.md"), markdown);
+  return directory;
+}
+
+function runNotes(
+  markdown = changelog,
+  args: string[] = [],
+  packageVersion = version,
+) {
+  return spawnSync("node", [script, ...args], {
+    cwd: fixture(markdown, packageVersion),
+    encoding: "utf8",
+  });
+}
+
+describe("release notes CLI", () => {
+  it.each([{ args: [] }, { args: [version] }, { args: [`v${version}`] }, { args: [`ohmyfilm-v${version}`] }])(
+    "extracts the exact release body with arguments $args",
+    ({ args }) => {
+      const result = runNotes(changelog, args);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe(`${body}\n`);
+      expect(result.stderr).toBe("");
+    },
+  );
+
+  it("checks the current version without printing release content", () => {
+    const result = runNotes(changelog, ["--check"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`Changelog checked for ${version}.\n`);
+  });
+
+  it("writes the exact notes to the desktop packaging resource", () => {
+    const directory = fixture();
+    const result = spawnSync(
+      "node",
+      [script, "--output", ".runtime/release-notes.md"],
+      { cwd: directory, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(
+      readFileSync(
+        path.join(directory, ".runtime", "release-notes.md"),
+        "utf8",
+      ),
+    ).toBe(`${body}\n`);
+  });
+
+  it("excludes earlier releases and normalizes Windows line endings", () => {
+    const markdown = `${changelog}\n## [0.0.0-beta.4.6] - 2026-10-12\n\n- Previous release.\n`;
+    const result = runNotes(markdown.replace(/\n/g, "\r\n"));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${body}\n`);
+  });
+
+  it("preserves code examples containing release-shaped headings", () => {
+    const example = `${body}\n\n\`\`\`markdown\n## [${version}] - 2026-10-13\n\`\`\``;
+    const result = runNotes(`## [${version}] - 2026-10-13\n\n${example}\n`);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${example}\n`);
+  });
+
+  it("preserves literal HTML comments in inline and fenced code", () => {
+    const notes =
+      "### Fixed\n\n- Preserve `<!-- scene -->` in HTML.\n\n```html\n<!-- scene -->\n<div>Scene</div>\n```";
+    const result = runNotes(`## [${version}] - 2026-10-13\n\n${notes}`);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${notes}\n`);
+  });
+
+  it("accepts an author after each pull request link, across line breaks", () => {
+    const notes = `### Fixed\n\n- Recover requests and windows.\n  (${pullRequest(218)} by @dogxii,\n  ${pullRequest(219)}\n  by @82228)\n- Rename files. <!-- ${pullRequest(1)} -->\n\n\`\`\`markdown\n- Example. (${pullRequest(2)})\n\`\`\`\n\n**Full Changelog**: https://github.com/WhiteTowerAI/ohmygame/compare/v0.0.0-beta.4.6...v${version}`;
+    const result = runNotes(`## [${version}] - 2026-10-13\n\n${notes}\n`);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`${notes}\n`);
+  });
+
+  it.each([
+    `\`${pullRequest(1)}\``,
+    `\`\`A literal \` and ${pullRequest(1)}\`\``,
+    `\`${pullRequest(1)}\nacross lines\``,
+  ])("ignores pull request examples in inline code: %s", (example) => {
+    const notes = `- Explain ${example}. (${pullRequest(212)} by @dogxii)`;
+    const result = runNotes(`## [${version}] - 2026-10-13\n\n${notes}\n`);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`${notes}\n`);
+  });
+
+  it.each(["a", "82228", "a-b-c", "a".repeat(39)])(
+    "accepts the valid author login %s",
+    (login) => {
+      const result = runNotes(
+        `## [${version}] - 2026-10-13\n\n- Recover requests. (${pullRequest(212)} by @${login})\n`,
+      );
+      expect(result.status, result.stderr).toBe(0);
+    },
+  );
+
+  it.each([
+    ["no author", `(${pullRequest(212)})`],
+    [
+      "an author on only the first link",
+      `(${pullRequest(218)} by @dogxii, ${pullRequest(219)})`,
+    ],
+    [
+      "a linked author",
+      `(${pullRequest(212)} by [@dogxii](https://github.com/dogxii))`,
+    ],
+    ["an invalid login", `(${pullRequest(212)} by @-dogxii)`],
+    ["consecutive hyphens", `(${pullRequest(212)} by @foo--bar)`],
+    ["a trailing hyphen", `(${pullRequest(212)} by @dogxii-)`],
+    ["an underscore", `(${pullRequest(212)} by @dogxii_test)`],
+    [
+      "a login over 39 characters",
+      `(${pullRequest(212)} by @${"a".repeat(40)})`,
+    ],
+    ["an author in inline code", `(${pullRequest(212)} by \`@dogxii\`)`],
+    [
+      "a literal HTML comment opener in inline code",
+      `Handle \`<!--\` safely. (${pullRequest(212)}) <!-- internal note -->`,
+    ],
+    ["an unmatched code delimiter", `\`\`${pullRequest(212)}\``],
+    ["escaped code delimiters", `\\\`${pullRequest(212)}\\\``],
+  ])("rejects a pull request link with %s", (_name, credit) => {
+    const result = runNotes(
+      `## [${version}] - 2026-10-13\n\n### Fixed\n\n- Recover requests. ${credit}\n\n## [0.0.0-beta.4.6] - 2026-10-12\n\n${body}\n`,
+    );
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(
+      `Changelog section for ${version} links PR`,
+    );
+    expect(result.stderr).toContain('Add "by @login" after the link.');
+  });
+
+  it("checks pull request authors in earlier releases", () => {
+    const result = runNotes(
+      `${changelog}\n## [0.0.0-beta.4.6] - 2026-10-12\n\n- Previous release. (${pullRequest(205)})\n`,
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "Changelog section for 0.0.0-beta.4.6 links PR #205 without its author.",
+    );
+  });
+
+  it("rejects a tag that differs from the package version without emitting notes", () => {
+    const result = runNotes(changelog, ["v0.0.0-beta.4.8"]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("does not match package.json");
+  });
+
+  it.each([
+    ["missing", "# Changelog\n", "no release section"],
+    ["duplicate", `${changelog}\n${changelog}`, "Duplicate changelog section"],
+    ["empty", `## [${version}] - 2026-10-13\n`, "is empty"],
+    [
+      "headings and comments only",
+      `## [${version}] - 2026-10-13\n\n### Fixed\n\n<!-- TODO: fill this -->\n`,
+      "is empty",
+    ],
+    ["missing date", `## [${version}]\n\n${body}`, "valid YYYY-MM-DD date"],
+    [
+      "invalid date",
+      `## [${version}] - 2026-02-29\n\n${body}`,
+      "valid YYYY-MM-DD date",
+    ],
+    [
+      "invalid heading",
+      `## ${version} - 2026-10-13\n\n${body}`,
+      "Invalid changelog heading",
+    ],
+    [
+      "invalid version",
+      `## [0.0.0-beta.04] - 2026-10-13\n\n${body}`,
+      "Invalid changelog version",
+    ],
+    [
+      "unclosed code fence",
+      `${changelog}\n\`\`\`markdown\n## [0.0.0-beta.4.6] - 2026-10-12\n\n- Previous release.`,
+      "Unclosed code fence",
+    ],
+  ])("rejects %s release notes", (_name, markdown, message) => {
+    const result = runNotes(markdown);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(message);
+  });
+
+  it.each(["1.0.0", "1.2.3-beta.1", "1.2.3+build.5"])(
+    "supports SemVer release %s",
+    (releaseVersion) => {
+      const result = runNotes(
+        `## [${releaseVersion}] - 2024-02-29\n\n${body}`,
+        [`v${releaseVersion}`],
+        releaseVersion,
+      );
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe(`${body}\n`);
+    },
+  );
+
+  it.each(["v01.0.0", "v1.0.0-beta.01", "latest"])(
+    "rejects invalid version argument %s",
+    (argument) => {
+      const result = runNotes(changelog, [argument]);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("does not match package.json");
+    },
+  );
+
+  it.each(["01.0.0", "1.0.0-beta.01"])(
+    "rejects invalid package version %s",
+    (packageVersion) => {
+      const result = runNotes(changelog, [], packageVersion);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("valid SemVer");
+    },
+  );
+});
+
+describe("desktop release notes", () => {
+  it("validates the current OhMyFilm changelog against the package version", () => {
+    const { version: desktopVersion } = JSON.parse(readFileSync("package.json", "utf8"));
+    const result = spawnSync("node", [script, "--check", `v${desktopVersion}`], { encoding: "utf8" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`Changelog checked for ${desktopVersion}.\n`);
+  });
+});

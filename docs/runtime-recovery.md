@@ -1,0 +1,69 @@
+# Profile ownership and desktop recovery
+
+The daemon allows up to 60 seconds for initialization hooks. First-run
+preinstalled plugin extraction and local state loading can exceed Fastify's
+default ten-second timeout on Windows; the longer budget keeps that work from
+aborting an otherwise healthy desktop startup.
+
+## Profile ownership
+
+The production and development daemon entry point owns both its data directory
+and Pi settings directory before loading network settings, preparing Pi or
+creating the application. Another daemon sharing either directory fails startup
+with an "already in use" error. Directory aliases resolve to the same owner;
+separate profiles with separate Pi directories can still run together.
+
+Each directory contains a permanent, empty `.ohmygame-owner-v1.sqlite` file. The
+Node runtime holds an exclusive SQLite transaction on it until process exit,
+including asynchronous application shutdown. This uses
+[SQLite OS-backed locking](https://www.sqlite.org/lockingv3.html) through
+[Node's built-in SQLite API](https://nodejs.org/download/release/v24.8.0/docs/api/sqlite.html),
+without a heartbeat or stale-lock takeover. Acquisition waits up to one second
+for transient SQLite contention before reporting an occupied directory; it never
+expires or replaces an existing owner. A crash releases the lock; a suspended
+process retains it. Failed acquisition releases any earlier directory it acquired.
+The file stores no settings or credentials and stays empty. Unknown contents,
+links and non-files are refused without replacement. Do not delete, replace or
+read/write this file with other file APIs while an owner is running.
+
+This coordinates daemon entry points using this protocol on local filesystems.
+Older app versions, external editors and another program's Pi process do not
+participate; they must be closed before a future profile migration. Direct
+`createApp()` instances used by embedders/tests remain caller-owned. Network
+filesystems with unreliable file locking are not a supported migration target.
+After acquiring ownership, the daemon [recovers uncommitted MiniMax settings](media-provider-plugins.md#recoverable-settings-transaction)
+before creating the application, then attempts the
+[verified optional-plugin settings migration](media-provider-plugins.md#minimax-startup-settings-migration).
+A conflict or unreadable recovery receipt stops startup;
+plugins and settings caches never start against a partially restored snapshot.
+Settings migration runs only at startup; there is no live reload API.
+
+## Desktop recovery
+
+Repeated GPU process failures trigger one application restart with hardware
+acceleration disabled. A launch already using software rendering does not request
+another automatic restart for GPU failures. **Settings → General → Hardware
+acceleration → Turn back on** clears the fallback for the next launch; it does
+not change rendering in the current process. **Restart now** applies that choice.
+
+Electron supervises its own daemon. It permits two automatic restarts in a
+rolling 60-second window, then shows a manual **Restart service** action,
+and **Restart with plugins off**, which starts it in
+[safe mode](plugins.md#when-a-plugin-misbehaves) until it is restarted normally.
+Concurrent restart requests share a launch. Normal application shutdown does
+not restart the service. This handles process exits; it does not detect a daemon
+that remains alive but stops responding.
+
+Each launch has a generation and a current HTTP address/token. The renderer
+updates its connection without reloading the window, aborts old SSE connections,
+and resets event cursors because event IDs belong to a daemon generation.
+The initial desktop state is read before mounting views, avoiding a duplicate
+startup load. The last ready generation is shared by all views. Project and
+conversation state are read again from disk. Other pages refresh
+their reads without remounting editable views; existing settings drafts remain
+intact. Workspace, conversation, and application React error boundaries
+provide local retry controls for rendering failures.
+
+Recovery reloads projects and conversations from disk. A message that had yet to be sent before recovery retains its draft and attachment references. Failed requests can be retried from the relevant view.
+
+Browser development reconnects to its existing daemon address. Desktop restart controls depend on Electron's supervisor.

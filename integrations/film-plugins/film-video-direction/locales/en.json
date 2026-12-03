@@ -1,0 +1,6 @@
+{
+  "plugin.name": "Video Direction and Rough Cut",
+  "plugin.description": "Write motion prompts for individual shots and plan a rough cut from selected takes.",
+  "plugin.details": "Two Skills cover text-to-video and image-to-video direction, then take review, pacing, trim notes, and the export handoff.",
+  "plugin.example": "Turn this keyframe into a five-second motion brief and plan the next cut."
+}

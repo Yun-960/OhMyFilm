@@ -1,0 +1,79 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  background: #171614;
+  color: #f6eee1;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 100vh;
+  padding: 54px 64px 44px;
+  background: linear-gradient(90deg, #151311 0%, #151311d9 25%, #15131133 66%, #15131108 100%),
+    url("startup.webp") right center / cover no-repeat, #171614;
+  border: 1px solid #ffffff20;
+}
+
+.identity img {
+  display: block;
+  margin-left: -2px;
+}
+
+h1 {
+  margin: 10px 0 0;
+  font-size: clamp(40px, 8vw, 73px);
+  font-weight: 600;
+  letter-spacing: -0.065em;
+  line-height: 1.06;
+}
+
+.identity p {
+  margin: 9px 0 0;
+  color: #dbcdbc;
+  font-size: 15px;
+  letter-spacing: 0.09em;
+}
+
+.progress p {
+  margin: 11px 0 0;
+  color: #bea995;
+  font-size: 12px;
+}
+
+.progress-track {
+  display: block;
+  position: relative;
+  width: 126px;
+  height: 2px;
+  overflow: hidden;
+  background: #dd9e6538;
+}
+
+.progress-track::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44px;
+  background: #dc9c64;
+  animation: opening 1.45s ease-in-out infinite;
+}
+
+@keyframes opening {
+  from { transform: translateX(-44px); }
+  to { transform: translateX(126px); }
+}
+
+@media (max-width: 520px) {
+  main { padding: 36px 34px 30px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-track::after { animation: none; }
+}

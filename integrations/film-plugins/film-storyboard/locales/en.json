@@ -1,0 +1,6 @@
+{
+  "plugin.name": "Storyboard and Shot List",
+  "plugin.description": "Break a script into storyboard panels with framing, cut points and continuity notes.",
+  "plugin.details": "Plan coverage and reusable references for the Film panel. Existing shot IDs and their linked takes carry through storyboard revisions.",
+  "plugin.example": "Break my opening scene into shots and flag where screen direction must match."
+}

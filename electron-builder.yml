@@ -1,0 +1,113 @@
+appId: ai.ohmyfilm.desktop
+productName: OhMyFilm
+asar: true
+# Sharp ships Node-API binaries for the packaged platforms.
+npmRebuild: false
+beforePack: scripts/prepare-desktop-typebox.mjs
+afterPack: scripts/check-packaged-desktop.mjs
+asarUnpack:
+  - node_modules/esbuild/**/*
+  - node_modules/@esbuild/**/*
+  - node_modules/ffmpeg-static/**/*
+  # sharp loads libvips from beside its native module, which cannot run from the ASAR.
+  - node_modules/sharp/**/*
+  - node_modules/@img/**/*
+
+directories:
+  output: release
+
+releaseInfo:
+  releaseNotesFile: .runtime/release-notes.md
+
+files:
+  - LICENSE
+  - dist/desktop/**/*.js
+  - dist/desktop/**/*.cjs
+  - dist/daemon/**/*.js
+  - dist/shared/**/*.js
+  - dist/renderer/**/*
+  - "!dist/shared/{examples,game-recording,game-tuning,web-game-player}.js"
+  # Renderer source maps go to Sentry, not into the package, even if their upload failed.
+  - "!dist/renderer/**/*.map"
+  - "!node_modules/typebox/build/**/*.mjs"
+  # recheck falls back without its Java backend, which cannot run from the ASAR.
+  - "!node_modules/recheck-jar/**"
+  - from: .runtime/typebox
+    to: node_modules/typebox/build
+
+extraResources:
+  - from: build
+    to: brand
+    filter:
+      - icon.ico
+      - icon.png
+      - logo.svg
+      - startup.html
+      - startup.css
+      - startup.js
+      - startup.webp
+  - from: packages/plugin-ui
+    to: plugin-ui
+    filter:
+      - index.js
+      - index.d.ts
+      - plugin-ui.css
+      - package.json
+      - LICENSE
+      - ui/**/*
+  - from: integrations/skills
+    to: integrations/skills
+    filter:
+      - ohmyfilm-production/**/*
+  - from: integrations/film-plugins
+    to: integrations/film-plugins
+    filter:
+      - film-{screenwriting,storyboard,video-direction}/.ohmygame-plugin/plugin.json
+      - film-{screenwriting,storyboard,video-direction}/locales/*.json
+      - film-{screenwriting,storyboard,video-direction}/skills/**/*.md
+      - film-{screenwriting,storyboard,video-direction}/README.md
+      - film-{screenwriting,storyboard,video-direction}/LICENSE*
+      - film-{screenwriting,storyboard,video-direction}/NOTICE*
+  - from: .runtime/film-plugins
+    to: preinstalled-plugins
+  # Match from the parent so electron-builder retains Node's root node_modules.
+  - from: .runtime
+    to: runtime
+    filter:
+      - node/**/*
+  - from: .runtime/desktop-config.json
+    to: desktop-config.json
+
+mac:
+  icon: build/icon.icns
+  category: public.app-category.video
+  hardenedRuntime: true
+  notarize: true
+  target:
+    - dmg
+    - zip
+
+win:
+  icon: build/icon.ico
+  target:
+    - nsis
+  artifactName: OhMyFilm-${version}-${arch}.${ext}
+
+nsis:
+  include: null
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  # The installer follows the app's UI languages; other systems get English.
+  installerLanguages:
+    - en_US
+    - zh_CN
+  deleteAppDataOnUninstall: false
+  # Show the setup wizard so users can choose the install scope and location.
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+publish: null
+
+dmg:
+  artifactName: OhMyFilm-${version}-${arch}.${ext}
