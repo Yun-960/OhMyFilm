@@ -1,10 +1,10 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
-import { sampleStageCamera, type StageCameraPose } from "../shared/film-stage.js";
+import { FILM_STAGE_MAX_OBJECTS, isStageCameraPose, sampleStageCamera, type FilmStage, type StageCameraPose } from "../shared/film-stage.js";
 import { PREVIS_RENDER_MAX_HEIGHT, PREVIS_RENDER_MAX_PIXELS, PREVIS_RENDER_MAX_VIEWS, PREVIS_RENDER_MAX_WIDTH,
   type PrevisRender, type PrevisRenderView } from "../shared/previs-render.js";
-import { filmStageTemplateInput } from "./film-previs-input.js";
+import { filmStageTemplateInput, placeLibraryModelInput, stageCameraPoseInput } from "./film-previs-input.js";
 import { STAGE_LIBRARY_SEARCH_LIMIT, type FilmStageLibrary } from "./film-stage-library.js";
 import { FilmError, type FilmStore } from "./film-store.js";
 
@@ -12,6 +12,12 @@ const exact = { additionalProperties: false };
 const keyword = Type.String({ maxLength: 400 });
 const id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,100}$" });
 const viewKind = Type.Union([Type.Literal("overview"), Type.Literal("top"), Type.Literal("shot")]);
+const previewCameraInputs = {
+  hidePeople: Type.Optional(Type.Boolean({ description: "Hide person stand-ins in these rendered images." })),
+  camera: Type.Optional(Type.Object(stageCameraPoseInput.properties, {
+    ...exact, description: "A temporary camera position, look-at target and focal length. It is never added to a camera track.",
+  })),
+};
 const text = (value: unknown) => ({ type: "text" as const, text: JSON.stringify(value) });
 const image = (data: string, mimeType = "image/jpeg") => ({ type: "image" as const, data, mimeType });
 
@@ -23,6 +29,15 @@ function eyeLevelPose(overview: StageCameraPose, distance: number): StageCameraP
     target: { x: target.x, y: 1.4, z: target.z },
     focalLength: 24,
   };
+}
+
+function visibleStage(stage: FilmStage, hidePeople = false, hiddenObjectIds: readonly string[] = []): FilmStage {
+  if (!hidePeople && !hiddenObjectIds.length) return stage;
+  const hidden = new Set(hiddenObjectIds);
+  for (const id of hidden) {
+    if (!stage.objects.some((object) => object.id === id)) throw new FilmError(`Stage object ${id} was not found in this scene.`, 404);
+  }
+  return { ...stage, objects: stage.objects.filter(({ id, kind }) => !hidden.has(id) && !(hidePeople && kind === "person")) };
 }
 
 export function createFilmStageTools(projectId: string, film: FilmStore, library: FilmStageLibrary | undefined, render?: PrevisRender): ToolDefinition[] {
@@ -47,7 +62,7 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
     defineTool({
       name: "search_stage_templates",
       label: "Search built-in set templates",
-      description: "Find complete Film sets by Chinese or English query, category, genre, space, and requirements. Use the returned template ID in apply_stage_template. Optional contact sheet shows the catalog thumbnail of each numbered set.",
+      description: "Find complete Film sets by Chinese or English query, category, era, space and requirements. Use the returned template ID in apply_stage_template. Inspect matchType and matchedRequirements to distinguish related suggestions from direct matches. Optional contact sheet shows each numbered set.",
       parameters: Type.Object({
         query: Type.Optional(keyword),
         category: Type.Optional(Type.Union([Type.Literal("modern"), Type.Literal("period"), Type.Literal("exterior")])),
@@ -63,15 +78,28 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
       },
     }),
     defineTool({
+      name: "place_library_model",
+      label: "Place a built-in 3D model in a film scene",
+      description: "Import and place a GLB from search_3d_library by assetId. Use the target sceneId and current revision from get_film. The saved model is a portable project asset, and identical imports reuse its file.",
+      parameters: placeLibraryModelInput,
+      execute: async (_callId, input, signal) => {
+        const { document, sceneId, object, reusedAsset } = await film.placeLibraryModel(projectId, input, signal);
+        return { content: [text({ revision: document.revision, sceneId, object, reusedAsset })], details: {} };
+      },
+    }),
+    defineTool({
       name: "apply_stage_template",
       label: "Preview or apply a built-in scene template",
-      description: "Use a template ID from search_stage_templates and the current revision from get_film. Preview is read-only and returns set images when desktop rendering is available. Replace or merge targets sceneId. New creates a scene and an opening shot. Camera tracks are kept unless preserveCameraTracks is explicitly false.",
-      parameters: filmStageTemplateInput,
+      description: "Use a template ID from search_stage_templates and the current revision from get_film. Preview is read-only and renders overview, top and eye-level views in the desktop app. Preview accepts hidePeople and a camera override for the eye-level view. Replace or merge targets sceneId. New creates a scene and an opening shot. Camera tracks are kept unless preserveCameraTracks is explicitly false.",
+      parameters: Type.Object({ ...filmStageTemplateInput.properties, ...previewCameraInputs }, exact),
       execute: async (_callId, input, signal) => {
+        const { camera, hidePeople, ...operation } = input;
         if (input.mode !== "preview") {
-          const { document, sceneId, shotId } = await film.applyStageTemplate(projectId, input, signal);
+          if (camera !== undefined || hidePeople !== undefined) throw new FilmError("Temporary cameras and visibility apply to previews only.");
+          const { document, sceneId, shotId } = await film.applyStageTemplate(projectId, operation, signal);
           return { content: [text({ revision: document.revision, sceneId, shotId, stage: document.scenes.find(({ id }) => id === sceneId)?.stage })], details: {} };
         }
+        if (camera && !isStageCameraPose(camera)) throw new FilmError("Choose a camera position and a different look-at target.");
         const document = await film.read(projectId);
         if (input.revision !== document.revision) throw new FilmError("The film changed. Read get_film for the current revision.", 409);
         if (input.sceneId && !document.scenes.some(({ id }) => id === input.sceneId)) throw new FilmError("Film scene not found.", 404);
@@ -81,12 +109,13 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
         const stage = await library.assembleTemplate(template, new Map(builtinModelIds.map((id) => [id, `previs-library/${id}.glb`])), input.locale ?? "en");
         const views: PrevisRenderView[] = [
           { kind: "overview" }, { kind: "top" },
-          { kind: "shot", pose: eyeLevelPose(template.overview, template.category === "exterior" ? 5 : 2.8) },
+          camera ? { kind: "shot", pose: camera }
+            : { kind: "shot", pose: eyeLevelPose(template.overview, template.tags.space === "exterior" ? 5 : 2.8), avoidNearOcclusion: true },
         ];
-        const preview = await render?.({ projectId, stage, builtinModelIds, views, width: 960, height: 540, showGrid: false }, signal);
+        const preview = await render?.({ projectId, stage: visibleStage(stage, hidePeople), builtinModelIds, views, width: 960, height: 540, showGrid: false }, signal);
         return {
           content: [text({ revision: document.revision, templateId: template.id, sceneId: input.sceneId, objects: stage.objects,
-            views: preview ? ["overview", "top", "eye-level"] : [], renderingAvailable: Boolean(render) }),
+            views: preview ? ["overview", "top", camera ? "custom" : "eye-level"] : [], renderingAvailable: Boolean(render) }),
           ...(preview?.images.map((data) => image(data)) ?? [])],
           details: {},
         };
@@ -96,9 +125,12 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
   if (render) tools.push(defineTool({
     name: "render_previs_preview",
     label: "Render whitebox views and shot frames",
-    description: "Return actual rendered stills from a saved Film scene in the desktop background. Describe shot images using the returned order and timecode. Use shotIds for camera views, and frame as a fraction of the shot from 0 to 1. Results are temporary by default. For saveToProject, pass the latest revision.",
+    description: "Return rendered stills of a saved Film scene. Use shotIds and frame (0 to 1) to sample saved cameras, or camera for a temporary pose. Hide person stand-ins or specified stage object IDs for these images. Results are temporary by default. For saveToProject, pass the latest revision.",
     parameters: Type.Object({
       sceneId: id,
+      ...previewCameraInputs,
+      hiddenObjectIds: Type.Optional(Type.Array(id, { maxItems: FILM_STAGE_MAX_OBJECTS, uniqueItems: true,
+        description: "Stage object IDs to hide in this render. A single grouped GLB is one stage object." })),
       shotIds: Type.Optional(Type.Array(id, { maxItems: PREVIS_RENDER_MAX_VIEWS, uniqueItems: true })),
       views: Type.Optional(Type.Array(viewKind, { minItems: 1, maxItems: 3, uniqueItems: true })),
       frame: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
@@ -108,6 +140,7 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
       revision: Type.Optional(Type.Integer({ minimum: 0 })),
     }, exact),
     execute: async (_callId, input, signal) => {
+      if (input.camera && !isStageCameraPose(input.camera)) throw new FilmError("Choose a camera position and a different look-at target.");
       const document = await film.read(projectId);
       if ((input.saveToProject || input.revision !== undefined) && input.revision !== document.revision) {
         throw new FilmError("Read get_film for the current revision before saving or verifying a preview.", 409);
@@ -120,9 +153,9 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
         if (!shot) throw new FilmError(`Shot ${id} does not belong to this scene.`, 404);
         return shot;
       }) ?? sceneShots.filter(({ cameraTrack }) => cameraTrack?.length);
-      const kinds = input.views ?? (input.shotIds?.length ? ["shot"] : ["overview"]);
+      const kinds = input.views ?? (input.shotIds?.length ? ["shot"] : input.camera ? [] : ["overview"]);
       const fraction = input.frame ?? 0;
-      const requested: Array<{ view: PrevisRenderView; shotId?: string; seconds?: number }> = [];
+      const requested: Array<{ view: PrevisRenderView; custom?: true; shotId?: string; seconds?: number }> = [];
       for (const kind of kinds) {
         if (kind !== "shot") { requested.push({ view: { kind } }); continue; }
         if (!shots.length) throw new FilmError("Save camera tracks before requesting shot views.");
@@ -132,16 +165,17 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
             seconds: Math.round(shot.durationSeconds * fraction * 1000) / 1000 });
         }
       }
+      if (input.camera) requested.push({ view: { kind: "shot", pose: input.camera }, custom: true });
       const [width = 960, height = 540] = (input.resolution ?? "960x540").split("x").map(Number);
       if (width < 1 || height < 1 || width > PREVIS_RENDER_MAX_WIDTH || height > PREVIS_RENDER_MAX_HEIGHT ||
         requested.length > PREVIS_RENDER_MAX_VIEWS || requested.length * width * height > PREVIS_RENDER_MAX_PIXELS)
         throw new FilmError("Request up to 12 views, at most 1280x720 per image and 7 megapixels per batch.");
-      const { images } = await render({ projectId, stage: scene.stage, views: requested.map(({ view }) => view), width, height,
+      const { images } = await render({ projectId, stage: visibleStage(scene.stage, input.hidePeople, input.hiddenObjectIds), views: requested.map(({ view }) => view), width, height,
         showGrid: input.showGrid ?? false }, signal);
       const paths = input.saveToProject ? await film.savePrevisImages(projectId, document.revision,
-        images.map((data, index) => ({ name: `previs-${requested[index]?.view.kind ?? "view"}-${index + 1}.jpg`, bytes: Buffer.from(data, "base64") })), signal) : [];
-      return { content: [text({ sceneId: scene.id, revision: document.revision, width, height, frames: requested.map(({ view, shotId, seconds }, index) =>
-        ({ view: view.kind, shotId, seconds, path: paths[index] })) }), ...images.map((data) => image(data))], details: {} };
+        images.map((data, index) => ({ name: `previs-${requested[index]?.custom ? "custom" : requested[index]?.view.kind ?? "view"}-${index + 1}.jpg`, bytes: Buffer.from(data, "base64") })), signal) : [];
+      return { content: [text({ sceneId: scene.id, revision: document.revision, width, height, frames: requested.map(({ view, custom, shotId, seconds }, index) =>
+        ({ view: custom ? "custom" : view.kind, shotId, seconds, path: paths[index] })) }), ...images.map((data) => image(data))], details: {} };
     },
   }));
   return tools;

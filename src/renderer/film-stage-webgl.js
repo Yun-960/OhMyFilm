@@ -1,7 +1,7 @@
 import {
   AmbientLight, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, GridHelper,
-  Group, LoadingManager, Mesh, MeshStandardMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene,
-  SphereGeometry, Vector3, WebGLRenderer,
+  Group, LoadingManager, Mesh, MeshStandardMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene,
+  SphereGeometry, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -141,7 +141,9 @@ export function createFilmStageView(host, onModelState) {
         return views.map((view) => {
           const preview = view.kind === "top"
             ? topCamera(entries.values(), width / height)
-            : previewCamera(view.pose ?? DEFAULT_STAGE_CAMERA, width / height);
+            : view.kind === "shot" && view.avoidNearOcclusion
+              ? clearEyeLevelCamera(view.pose, width / height, [...entries.values()])
+              : previewCamera(view.pose ?? DEFAULT_STAGE_CAMERA, width / height);
           renderer.render(scene, preview);
           const uri = renderer.domElement.toDataURL("image/jpeg", 0.85);
           const prefix = "data:image/jpeg;base64,";
@@ -188,6 +190,34 @@ function previewCamera(pose, aspect) {
   positionCamera(camera, pose, aim);
   camera.lookAt(aim);
   return camera;
+}
+
+function clearEyeLevelCamera(pose, aspect, entries) {
+  const { position, target } = pose;
+  const inward = new Vector3(target.x - position.x, 0, target.z - position.z).normalize();
+  const right = new Vector3(-inward.z, 0, inward.x);
+  const groups = entries.map(({ group }) => group);
+  for (const group of groups) group.updateMatrixWorld(true);
+  // A ray can start inside a person's single-sided geometry without hitting it.
+  const people = entries.filter(({ kind }) => kind === "person").map(({ group }) => new Box3().setFromObject(group).expandByScalar(0.08));
+  const rays = new Raycaster(undefined, undefined, 0.04, 1.3);
+  const samples = [[0, 0, 3], [-0.32, 0, 1], [0.32, 0, 1], [0, 0.32, 1], [0, -0.32, 1]];
+  const offsets = [[0, 0], [0.65, 0], [-0.65, 0], [0.6, 0.6], [-0.6, 0.6], [0, 1], [0.95, 0], [-0.95, 0]];
+  let best;
+  let bestScore = Infinity;
+  for (const [side, forward] of offsets) {
+    const point = new Vector3(position.x, position.y, position.z).addScaledVector(right, side).addScaledVector(inward, forward);
+    const camera = previewCamera({ ...pose, position: point }, aspect);
+    camera.updateMatrixWorld(true);
+    let score = people.some((bounds) => bounds.containsPoint(point)) ? 8 : 0;
+    for (const [x, y, weight] of samples) {
+      rays.setFromCamera(new Vector2(x, y), camera);
+      if (rays.intersectObjects(groups, true).length) score += weight;
+    }
+    if (!score) return camera;
+    if (score < bestScore) { best = camera; bestScore = score; }
+  }
+  return best;
 }
 
 function positionCamera(camera, pose, aim) {

@@ -4,6 +4,17 @@ import type { StageLibraryAsset } from "./film-stage-library.js";
 type Title = { en: string; zh: string };
 type Vector = [number, number, number];
 export type StageTemplateCategory = "modern" | "period" | "exterior";
+export type StageTemplateEra = "ancient" | "republican" | "vintage" | "contemporary";
+export interface StageTemplateTags {
+  era: StageTemplateEra;
+  space: "interior" | "exterior";
+  architecture?: readonly Title[];
+  features?: readonly Title[];
+  suitableFor?: readonly Title[];
+  /** A similar layout or use, without claiming the set depicts this place. */
+  adaptableFor?: readonly Title[];
+}
+
 type PlacedObject = Omit<StageObject, "id" | "name" | "path"> & { name?: Title; assetId?: string };
 export interface StageTemplate {
   id: string;
@@ -13,8 +24,10 @@ export interface StageTemplate {
   hero: string;
   overview: StageCameraPose;
   objects: PlacedObject[];
+  tags: StageTemplateTags;
 }
 
+type StageTemplateLayout = Omit<StageTemplate, "tags">;
 const point = ([x, y, z]: Vector): StagePoint => ({ x, y, z });
 const title = (en: string, zh: string): Title => ({ en, zh });
 const overview = (position: Vector, target: Vector, focalLength = 21): StageCameraPose => ({ position: point(position), target: point(target), focalLength });
@@ -35,13 +48,13 @@ function openRoom(width: number, depth: number, height: number): PlacedObject[] 
   ];
 }
 
-function builtSet(id: string, category: StageTemplateCategory, name: Title, description: Title, sourceId: string, view: StageCameraPose, actors: PlacedObject[] = []): StageTemplate {
+function builtSet(id: string, category: StageTemplateCategory, name: Title, description: Title, sourceId: string, view: StageCameraPose, actors: PlacedObject[] = []): StageTemplateLayout {
   const hero = architecture(sourceId);
   return { id, category, title: name, description, hero, overview: view, objects: [model(hero), ...actors] };
 }
 
 // Layouts adapted from the upstream MIT setTemplates recipes. Interior shells and compounds use the original GLBs.
-const templates: StageTemplate[] = [
+const templates: StageTemplateLayout[] = [
   {
     id: "classroom", category: "modern", title: title("Classroom", "教室"), hero: architecture("2897"),
     description: title("Three-sided set with a blackboard, lectern and 12 separate desks and chairs.", "三壁敞顶，黑板、讲台与 12 套桌椅可逐个调整。"),
@@ -116,9 +129,63 @@ const templates: StageTemplate[] = [
     "3032", overview([20, 13, 27], [0, 1.5, 0], 21)),
 ];
 
+const timberRoom = [title("Chinese timber interior", "中式木结构"), title("Three-wall film set", "三壁内景")];
+const doorsAndWindows = title("Doors and windows", "门窗");
+const dialogue = title("Two-person dialogue", "双人对白");
+// Era labels describe the set's style. Model details are grounded in the bundled catalog and recipe.
+const templateTags: Readonly<Record<string, Partial<StageTemplateTags>>> = {
+  classroom: { features: [title("Separate desks and chairs", "独立课桌椅"), title("Blackboard", "黑板")] },
+  "ancient-street": {
+    era: "ancient", space: "exterior", architecture: [title("Chinese timber shopfronts", "中式木构铺楼")],
+    features: [title("Street stalls", "街巷摊位"), title("Gatehouses", "牌楼"), title("Lanterns", "灯笼")],
+    suitableFor: [title("Market crowd blocking", "市集群演调度")],
+  },
+  "water-town": {
+    era: "ancient", space: "exterior", architecture: [title("Jiangnan riverside houses", "江南水乡民居")],
+    features: [title("Stone arch bridge", "石拱桥"), title("Covered landings", "廊棚河埠")],
+  },
+  "hospital-campus": { space: "exterior" },
+  "inn-room": {
+    era: "ancient", architecture: timberRoom,
+    features: [title("Bed", "床榻"), title("Square tea table", "方桌"), title("Lattice windows", "格窗")],
+    suitableFor: [dialogue],
+  },
+  "period-study": {
+    era: "ancient", architecture: timberRoom,
+    features: [title("Writing desk", "书案"), title("Bookcases", "书架"), title("Lattice windows", "格窗")],
+    suitableFor: [title("Receive a guest", "会客"), dialogue],
+  },
+  "shanghai-parlor": {
+    era: "republican", features: [title("Sofa", "沙发"), title("Round tea table", "圆茶几"), title("Gramophone", "留声机")],
+    suitableFor: [title("Domestic scenes", "家庭戏"), title("Receive a guest", "会客")],
+  },
+  "tea-house": {
+    era: "ancient", architecture: timberRoom,
+    features: [doorsAndWindows, title("Wooden tea tables", "木桌"), title("Square tea tables and benches", "八仙桌与长凳"),
+      title("Counter", "柜台"), title("Storyteller's platform", "说书台"), title("Lanterns", "灯笼")],
+    suitableFor: [dialogue, title("Storytelling", "说书")],
+    adaptableFor: [title("Main hall", "堂屋"), title("Dining table", "饭桌"), title("Dining table", "餐桌")],
+  },
+  academy: {
+    era: "ancient", architecture: [title("Three-wall film set", "三壁内景")],
+    features: [title("Lectern", "讲台"), title("Low desks", "矮课桌"), title("Cushions", "蒲团")],
+  },
+  "period-classroom": {
+    era: "vintage", features: [title("Blackboard", "黑板"), title("Two-person desks", "双人课桌"), doorsAndWindows],
+  },
+  "period-cafe": {
+    era: "republican", features: [title("Bar counter", "吧台"), title("Round tables", "圆桌"), title("Gramophone", "留声机")],
+  },
+  "eighties-living-room": {
+    era: "vintage", features: [title("Television", "电视"), title("Sewing machine", "缝纫机")],
+    suitableFor: [title("Domestic scenes", "家庭戏")],
+  },
+};
+
 export function availableStageTemplates(assets: ReadonlyMap<string, StageLibraryAsset>): StageTemplate[] {
   return templates.filter((template) => template.objects.length <= FILM_STAGE_MAX_OBJECTS &&
-    template.objects.every(({ assetId }) => !assetId || assets.has(assetId)));
+    template.objects.every(({ assetId }) => !assetId || assets.has(assetId)))
+    .map((template) => ({ ...template, tags: { era: "contemporary", space: "interior", ...templateTags[template.id] } }));
 }
 
 export function assembleStageTemplate(template: StageTemplate, paths: ReadonlyMap<string, string>, locale: keyof Title,

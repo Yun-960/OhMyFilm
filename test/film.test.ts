@@ -19,7 +19,7 @@ import type { TextAnswer, TextModel, TextModels } from "../src/daemon/text-model
 import type { FilmStoryboardDraft } from "../src/shared/film-storyboard.js";
 import { emptyFilm, FILM_FILE, type FilmDocument } from "../src/shared/film.js";
 import { DEFAULT_STAGE_CAMERA, sampleStageCamera } from "../src/shared/film-stage.js";
-import type { FilmStageTemplateResult } from "../src/shared/film-stage-operation.js";
+import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../src/shared/film-stage-operation.js";
 import type { PrevisRender } from "../src/shared/previs-render.js";
 
 const exec = promisify(execFile);
@@ -41,7 +41,7 @@ describe("film projects", () => {
   beforeEach(async () => {
     workspace = await mkdtemp(path.join(tmpdir(), "ohmygame-film-test-"));
     app = Fastify();
-    const get = vi.fn().mockImplementation((id: string) => id === "film" ? { workspacePath: workspace } : undefined);
+    const get = vi.fn().mockImplementation((id: string) => id === "film" ? { type: "film", workspacePath: workspace } : undefined);
     const addMedia: ProjectManager["addMedia"] = async (_id, name, source) => {
       const destination = path.join(workspace, "media", name);
       await mkdir(path.dirname(destination), { recursive: true });
@@ -232,7 +232,8 @@ describe("film projects", () => {
     const preview = await call("apply_stage_template", { ...template, mode: "preview", locale: "zh" });
     expect(preview.content.slice(1)).toHaveLength(3);
     expect(render.mock.calls[0]?.[0]).toMatchObject({
-      builtinModelIds: [expect.any(String)], views: [{ kind: "overview" }, { kind: "top" }, { kind: "shot", pose: { position: { y: 1.65 } } }],
+      builtinModelIds: [expect.any(String)], views: [{ kind: "overview" }, { kind: "top" },
+        { kind: "shot", pose: { position: { y: 1.65 } }, avoidNearOcclusion: true }],
     });
     expect(await store.read("film")).toEqual(saved);
     await expect(readdir(path.join(workspace, "media"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -273,7 +274,76 @@ describe("film projects", () => {
     await expect(call("render_previs_preview", { ...frame, saveToProject: true, revision: saved.revision })).rejects.toThrow("current revision");
     await call("render_previs_preview", { ...frame, shotIds: ["shot-0"], saveToProject: true, revision: current.revision });
     expect(await readdir(path.join(workspace, "media"))).toContain("previs-shot-1.jpg");
+
+    const camera = { ...DEFAULT_STAGE_CAMERA, focalLength: 24 };
+    const previewOptions = { hidePeople: true, camera };
+    await call("apply_stage_template", { ...template, revision: current.revision, mode: "preview", ...previewOptions });
+    expect(render.mock.lastCall?.[0].views.at(-1)).toEqual({ kind: "shot", pose: camera });
+    expect(render.mock.lastCall?.[0].stage.objects.map(({ kind }) => kind)).toEqual(["model"]);
+    await expect(call("apply_stage_template", { ...template, revision: current.revision, mode: "replace", ...previewOptions })).rejects.toThrow("previews only");
+    const hiddenObjectIds = [mergedObjects.find(({ kind }) => kind === "model")!.id];
+    const custom = await call("render_previs_preview", { sceneId: "scene-one", hiddenObjectIds, ...previewOptions });
+    expect(render.mock.lastCall?.[0].views).toEqual([{ kind: "shot", pose: camera }]);
+    expect(render.mock.lastCall?.[0].stage.objects).toEqual(mergedObjects.filter(({ kind, id }) => kind === "model" && !hiddenObjectIds.includes(id)));
+    expect(custom.content[0]).toMatchObject({ type: "text", text: expect.stringContaining('"frames":[{"view":"custom"}]') });
+    await expect(call("render_previs_preview", { sceneId: "scene-one", hiddenObjectIds: ["missing"] })).rejects.toThrow("Stage object missing");
+    await expect(call("render_previs_preview", { sceneId: "scene-one", camera: { ...camera, target: camera.position } })).rejects.toThrow("different look-at target");
     expect(await store.read("film")).toEqual(current);
+  });
+
+  it("places a real catalog chair by ID, shares the project copy across placements, and protects existing shots", async () => {
+    const draft = plan();
+    draft.scenes[0]!.stage = {
+      version: 1, overview: DEFAULT_STAGE_CAMERA, objects: [{ id: "table", name: "Dining table", kind: "block", color: "#b9c3d1",
+        position: { x: 0, y: 0, z: 0 }, scale: 1, yaw: 0 }],
+    };
+    draft.shots[0]!.cameraTrack = [{ ...DEFAULT_STAGE_CAMERA, at: 0 }];
+    draft.shots[0]!.candidates = [{ id: "approved", kind: "video", path: "media/approved.mp4", name: "Approved take", createdAt: "2026-12-13" }];
+    draft.shots[0]!.selectedVideoId = "approved";
+    const saved = await store.save("film", draft);
+    const media = path.join(workspace, "media");
+    const op = {
+      revision: saved.revision, sceneId: "scene-one", assetId: "object-design-0000", name: "饭桌旁的木椅",
+      position: { x: 1.2, y: 0, z: 0.6 }, yaw: 90, scale: 1,
+    };
+    const place = (body: unknown) => app.inject({
+      method: "POST", url: "/projects/film/film/stage-model", payload: JSON.stringify(body), headers: { "Content-Type": "application/json" },
+    });
+    expect((await place({ ...op, revision: saved.revision - 1 })).statusCode).toBe(409);
+    expect((await place({ ...op, assetId: "does-not-exist" })).statusCode).toBe(404);
+    expect((await place({ ...op, scale: 0.05 })).statusCode).toBe(400);
+    await expect(readdir(media)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const tool = createFilmStageTools("film", store, stageLibrary).find(({ name }) => name === "place_library_model")!;
+    const output = await tool.execute("place", op, undefined, undefined, {} as never);
+    const result = output.content[0];
+    if (result?.type !== "text") throw new Error("Expected placement result");
+    const first = JSON.parse(result.text) as Omit<PlaceLibraryModelResult, "document"> & { revision: number };
+    expect(first).toMatchObject({ revision: saved.revision + 1, sceneId: op.sceneId, reusedAsset: false,
+      object: { kind: "model", name: op.name, position: op.position, yaw: op.yaw, scale: 0.625, path: expect.stringMatching(/^media\/stage-object-design-0000-[0-9a-f]{16}\.glb$/) } });
+    const glb = await stageLibrary.getAsset(op.assetId);
+    expect(await readFile(path.join(workspace, first.object.path!))).toEqual(await readFile(glb!.file));
+
+    const response = await place({ ...op, revision: first.revision, name: undefined, locale: "zh", scale: 0.5 });
+    expect(response.statusCode).toBe(200);
+    const second = response.json() as PlaceLibraryModelResult;
+    expect(second).toMatchObject({ reusedAsset: true, object: { path: first.object.path, name: "餐椅", scale: 0.3125 } });
+    expect(second.object.id).not.toBe(first.object.id);
+    expect(second.document.shots).toEqual(saved.shots);
+    expect(second.document.scenes[0]?.stage).toEqual({ ...saved.scenes[0]?.stage,
+      objects: [...saved.scenes[0]!.stage!.objects, first.object, second.object] });
+    expect(await readdir(media)).toEqual([path.basename(first.object.path!)]);
+    expect(await store.read("film")).toEqual(second.document);
+
+    const template = await stageLibrary.getTemplate("tea-house");
+    const merged = await store.applyStageTemplate("film", { sceneId: op.sceneId, revision: second.document.revision,
+      templateId: template!.id, mode: "merge" });
+    const imported = await readdir(media);
+    expect(imported).toHaveLength(2);
+    const sameAsset = await place({ sceneId: op.sceneId, assetId: template!.hero, revision: merged.document.revision });
+    expect(sameAsset.statusCode).toBe(200);
+    expect((sameAsset.json() as PlaceLibraryModelResult).reusedAsset).toBe(true);
+    expect(await readdir(media)).toEqual(imported);
   });
 
   it("rejects a wrong-scene track, malformed camera keys, missing GLB or stale revision without partially applying the stage", async () => {

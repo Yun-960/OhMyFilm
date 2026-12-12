@@ -65,7 +65,7 @@ export function isFilmStage(value: unknown, isLocalPath: (value: unknown) => val
   });
 }
 
-function isStageCameraPose(value: unknown): value is StageCameraPose {
+export function isStageCameraPose(value: unknown): value is StageCameraPose {
   if (!object(value) || !isPoint(value.position) || !isPoint(value.target) || !within(value.focalLength, FILM_STAGE_FOCAL_LENGTHS.min, FILM_STAGE_FOCAL_LENGTHS.max)) return false;
   const { position, target } = value;
   return FILM_STAGE_AXES.some((axis) => position[axis] !== target[axis]);

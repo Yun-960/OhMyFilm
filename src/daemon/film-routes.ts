@@ -23,6 +23,8 @@ export function registerFilmRoutes(app: FastifyInstance, store: FilmStore, stage
     replyTo(reply, () => store.attach(request.params.projectId, request.body)));
   app.post<FilmRoute>(`${FILM_ROUTE}/stage-template`, (request, reply) =>
     replyToOperation(reply, (signal) => store.applyStageTemplate(request.params.projectId, request.body, signal)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/stage-model`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.placeLibraryModel(request.params.projectId, request.body, signal)));
   if (stageLibrary) app.get<{ Params: { assetId: string } }>("/film-stage-library/assets/:assetId", async (request, reply) => {
     const asset = await stageLibrary.getAsset(request.params.assetId);
     if (!asset) return reply.code(404).send({ error: "Built-in model not found." });

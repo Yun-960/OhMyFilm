@@ -72,7 +72,7 @@ interface FilmPrevisBoardProps {
   onUpload: (file: File) => void;
   onStageChange: (stage: FilmStage) => void;
   onTrackChange: (track: StageCameraKey[]) => void;
-  onPlaceModel: (choice: StageLibraryChoice, prop: StageObject) => void;
+  onPlaceModel: (choice: StageLibraryChoice, prop: StageObject, onPlaced: (id: string) => void) => void;
   onApplyTemplate: (template: StageTemplate, destination: StageTemplateDestination) => void;
   onCapture: (capture: () => Promise<Blob>) => void;
   onExportClip: (render: (signal: AbortSignal) => Promise<Blob>) => void;
@@ -104,7 +104,7 @@ export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, 
       selectedObjectIds: selectedObjectId ? [selectedObjectId] : [],
       stageObjectCount, viewportMode,
       availableLibraries: ["builtin-model-library", "stage-templates", "project-models"],
-      tools: ["get_film", "search_stage_templates", "search_3d_library", "apply_stage_template", "save_film_previs"],
+      tools: ["get_film", "search_stage_templates", "search_3d_library", "place_library_model", "apply_stage_template", "save_film_previs"],
     };
     onContextChange({ kind: "film-previs", label, text: `${JSON.stringify(context)}\nUse get_film to read the current revision before saving. Use render_previs_preview when listed in your available tools.` });
     return () => onContextChange(undefined);

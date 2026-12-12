@@ -1,7 +1,7 @@
 import { nativeQuestions } from "./user-input.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   FULL_ACCESS_PERMISSION_MODES,
   isAgentPermissionMode,
@@ -39,13 +39,33 @@ import { NativeSessionExpiredError, type NativeUsage } from "./native-session.js
 import type { AgentContextUsage, QuestionnaireInput } from "../../shared/contracts.js";
 import { runtimeStartupError } from "./compatibility.js";
 import { importCodexImage } from "./codex-images.js";
-import { BRIDGE_SERVER_NAME } from "./tool-bridge.js";
+import { BRIDGE_SERVER_NAME, type ToolBridge } from "./tool-bridge.js";
 import { skillInstruction } from "./skills.js";
 import { EXTERNAL_MCP_SERVER_NAME } from "../../shared/external-mcp.js";
 
 /** A turn on a shared server must stop on its own: the process outlives the conversation. */
 const INTERRUPT_TIMEOUT_MS = 5_000;
 const TOOL_PREFIX = `${BRIDGE_SERVER_NAME}_`;
+
+function codexDynamicTools(bridge: ToolBridge) {
+  // Names such as mcp are reserved by Codex, so prefix the host's tools.
+  return bridge.list("all").map((tool) => ({
+    type: "function",
+    name: `${TOOL_PREFIX}${tool.name}`,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+  }));
+}
+
+/** Fingerprint the registered schema independently of tool and object key order. */
+export function codexToolCatalogHash(bridge: ToolBridge): string {
+  const tools = Object.fromEntries(codexDynamicTools(bridge).map((tool) => [tool.name, tool]));
+  const canonical = JSON.stringify(tools, (_key, value: unknown) => {
+    const object = record(value);
+    return object ? Object.fromEntries(Object.keys(object).sort().map((key) => [key, object[key]])) : value;
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
 
 /**
  * What one turn's usage reports add up to, for the figures its final message
@@ -414,20 +434,13 @@ export class CodexDriver implements NativeDriver {
       }
     }
     // Dynamic tools are fixed when the thread starts, including in planning.
-    // Names such as mcp are reserved by Codex, so prefix the host's tools.
-    const tools = this.context.bridge.list("all").map((tool) => ({
-      type: "function",
-      name: `${TOOL_PREFIX}${tool.name}`,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-    }));
     const started = await server.request<{
       thread?: { id?: string };
       activePermissionProfile?: { id?: string };
     }>("thread/start", {
       ...settings,
       ...(sealed?.ephemeral ? { ephemeral: true } : {}),
-      dynamicTools: tools,
+      dynamicTools: codexDynamicTools(this.context.bridge),
     });
     requireCodexPermissionProfile(started, this.#writeProfile);
     const id = started.thread?.id;

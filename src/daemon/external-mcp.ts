@@ -48,6 +48,7 @@ export const EXTERNAL_PROJECT_TOOLS = [
   "save_film_storyboard",
   "save_film_previs",
   "search_3d_library",
+  "place_library_model",
   "search_stage_templates",
   "apply_stage_template",
   "render_previs_preview",

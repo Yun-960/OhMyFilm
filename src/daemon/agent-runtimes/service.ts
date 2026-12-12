@@ -60,7 +60,7 @@ import type { DriverContext, HttpBridgeHandlers, SaveGeneratedImage } from "./dr
 import { AgentRuntimeSettingsStore } from "./settings.js";
 import { ClaudeCodeDriver } from "./claude-code.js";
 import { CodexAppServer } from "./codex-app-server.js";
-import { CodexDriver } from "./codex.js";
+import { CodexDriver, codexToolCatalogHash } from "./codex.js";
 import { codexServerIdentity } from "./codex-server-pool.js";
 import { OpenCodeDriver } from "./opencode.js";
 import type { ProjectSkill } from "./project-skills.js";
@@ -794,6 +794,7 @@ export class AgentRuntimeService {
       requestUserInput: request.requestUserInput,
       requestApproval: request.requestApproval,
       toolNames: bridge.names,
+      ...(request.runtime === "codex-cli" ? { toolCatalogHash: codexToolCatalogHash(bridge) } : {}),
       setActiveTools: (names) => bridge.setActive(names),
       onLimits: (limits) => this.#recordLimits(cacheKey, limits),
       accountLimits: () => this.#limits.get(cacheKey),

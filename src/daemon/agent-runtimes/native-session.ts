@@ -46,6 +46,10 @@ export interface StoredNativeSession {
   state: "active" | "ready" | "invalid";
   sessionId?: string;
   profileId?: string;
+  /** The dynamic tool definitions registered when this Codex thread started. */
+  toolCatalogHash?: string;
+  /** A new thread exists but has not acknowledged the first turn with the handoff. */
+  handoffPending?: true;
   /** The person stopped the turn that ended here, and the next message has not said so yet. */
   interrupted?: true;
   /** First user message whose delivery has not been confirmed. */
@@ -201,6 +205,8 @@ export interface NativeSessionOptions {
   ): Promise<ApprovalDecision>;
   /** OhMyGame tools offered to the agent, by the names Pi gives them. */
   toolNames: readonly string[];
+  /** Set for agents that cannot refresh their registered tools on resume. */
+  toolCatalogHash?: string;
   setActiveTools?(names: readonly string[]): void;
   skills?: () => SkillCatalogItem[];
   /** The project's own Skills in `skills`, which the agent loads itself. */
@@ -273,13 +279,15 @@ export class NativeCodingSession implements CodingSession {
       options.runtime,
       options.profileId,
     );
-    this.#nativeSessionId = stored?.sessionId;
+    // Codex only registers dynamic tools at thread creation. A pre-upgrade marker
+    // without a hash needs the handoff once, just like a changed catalog.
+    const resumable = stored && (options.toolCatalogHash === undefined || stored.toolCatalogHash === options.toolCatalogHash);
+    this.#nativeSessionId = resumable ? stored.sessionId : undefined;
     this.#interrupted = stored?.interrupted === true;
     this.#pendingUserMessageId = stored?.pendingUserMessageId;
-    // A branch with messages and no native session of this agent was held by another agent, or by this one before
-    // an edit or a restore went back past where its session began.
-    this.#handoff = !stored && hasMessages(this.sessionManager.getBranch());
-    this.#driver = options.createDriver(stored?.sessionId, {
+    // A new native thread needs the conversation context when the branch already has messages.
+    this.#handoff = stored?.handoffPending === true || (!resumable && hasMessages(this.sessionManager.getBranch()));
+    this.#driver = options.createDriver(this.#nativeSessionId, {
       model: options.model,
       reasoningLevel: options.nativeReasoningLevel,
     });
@@ -536,6 +544,7 @@ export class NativeCodingSession implements CodingSession {
       runtime: this.runtime,
       state: "active",
       sessionId,
+      ...(this.options.toolCatalogHash ? { toolCatalogHash: this.options.toolCatalogHash } : {}),
     } satisfies StoredNativeSession);
   }
 
@@ -595,7 +604,6 @@ export class NativeCodingSession implements CodingSession {
     if (this.#handoff) {
       const summary = handoffSummary(history);
       if (summary) wire = `${summary}\n\n${wire}`;
-      this.#handoff = false;
     }
     const project = new Map(this.options.projectSkills?.map((skill) => [skill.name, skill]));
     const named = invokedSkills(this.#pendingUserMessageId ? wire : text, this.getSkills().map((skill) => skill.name));
@@ -629,7 +637,6 @@ export class NativeCodingSession implements CodingSession {
           turn.sink(),
           signal,
         );
-        this.#handoff = false;
       }
     } catch (cause) {
       outcome = signal.aborted
@@ -643,6 +650,7 @@ export class NativeCodingSession implements CodingSession {
       outcome = { status: "aborted" };
     turn.finish(outcome);
     const unaccepted = outcome.status === "failed" && outcome.inputAccepted === false;
+    if (!unaccepted) this.#handoff = false;
     this.#pendingUserMessageId = unaccepted ? pendingUserMessageId : undefined;
     this.#interrupted = outcome.status === "aborted" || (unaccepted && interrupted);
     if (outcome.status === "completed") this.#storeNativeState("ready");
@@ -707,8 +715,9 @@ export class NativeCodingSession implements CodingSession {
       ...(this.options.profileId ? { profileId: this.options.profileId } : {}),
       state,
       ...(state !== "invalid" && this.#nativeSessionId
-        ? { sessionId: this.#nativeSessionId }
+        ? { sessionId: this.#nativeSessionId, ...(this.options.toolCatalogHash ? { toolCatalogHash: this.options.toolCatalogHash } : {}) }
         : {}),
+      ...(state === "ready" && this.#handoff ? { handoffPending: true as const } : {}),
       ...(state === "ready" && this.#interrupted
         ? { interrupted: true as const }
         : {}),
@@ -1236,6 +1245,10 @@ export function latestNativeSession(
           runtime,
           state: "ready",
           sessionId: data.sessionId,
+          ...(typeof data.toolCatalogHash === "string" && /^[a-f0-9]{64}$/.test(data.toolCatalogHash)
+            ? { toolCatalogHash: data.toolCatalogHash }
+            : {}),
+          ...(data.handoffPending === true ? { handoffPending: true as const } : {}),
           ...(data.interrupted === true ? { interrupted: true as const } : {}),
           ...(typeof data.pendingUserMessageId === "string"
             ? { pendingUserMessageId: data.pendingUserMessageId }

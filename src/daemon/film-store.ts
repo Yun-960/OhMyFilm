@@ -3,10 +3,10 @@ import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Check } from "typebox/value";
 import { AUDIO_KINDS } from "../shared/audio.js";
-import type { RunToolRequest, ToolRunFile, VideoGenerationReference } from "../shared/contracts.js";
-import type { FilmStageTemplateResult } from "../shared/film-stage-operation.js";
+import type { RunToolRequest, ToolRunFile, VideoGenerationReference, WorkspaceFile } from "../shared/contracts.js";
+import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../shared/film-stage-operation.js";
 import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
-import { FILM_STAGE_MAX_OBJECTS, isFilmStage, isStageCameraTrack } from "../shared/film-stage.js";
+import { FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack, type FilmStage, type StageObject } from "../shared/film-stage.js";
 import type { FilmStoryboardDraft } from "../shared/film-storyboard.js";
 import {
   emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, filmObject,
@@ -18,7 +18,7 @@ import {
 import { PROJECT_DATA_DIRECTORY } from "../shared/project-layout.js";
 import { detectFilmShots } from "./film-analysis.js";
 import { exportFilm, exportFilmSubtitles } from "./film-export.js";
-import { filmPrevisInput, filmStageTemplateInput } from "./film-previs-input.js";
+import { filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput } from "./film-previs-input.js";
 import type { FilmStageLibrary } from "./film-stage-library.js";
 import { draftFilmStoryboard, filmStoryboardRequest, type StoryboardTextModels } from "./film-storyboard.js";
 import { FILM_MAX_SOURCE_BYTES } from "./film-video.js";
@@ -160,24 +160,9 @@ export class FilmStore {
       const imported: string[] = [];
       try {
         for (const model of models) {
-          signal?.throwIfAborted();
-          const bytes = await readFile(model.file, { signal });
-          const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-          const stem = `stage-${model.id}-${hash}`;
-          const candidates = available.filter((file) => file.mediaType === "model" && file.size === bytes.length &&
-            new RegExp(`^${stem}(?:-\\d+)?\\.glb$`).test(path.posix.basename(file.path)));
-          let assetPath: string | undefined;
-          for (const candidate of candidates) {
-            const saved = await getWorkspaceMedia(workspace, candidate.path)
-              .then((file) => readFile(file.absolutePath, { signal })).catch(() => undefined);
-            signal?.throwIfAborted();
-            if (saved?.equals(bytes)) { assetPath = candidate.path; break; }
-          }
-          if (!assetPath) {
-            assetPath = await this.options.projects.addMedia(projectId, `${stem}.glb`, { bytes });
-            imported.push(assetPath);
-          }
-          paths.set(model.id, assetPath);
+          const asset = await this.#importStageModel(projectId, workspace, model, available, signal);
+          if (!asset.reused) imported.push(asset.path);
+          paths.set(model.id, asset.path);
         }
         signal?.throwIfAborted();
         const locale = body.locale ?? "en";
@@ -202,8 +187,49 @@ export class FilmStore {
         });
         return { document, sceneId: scene.id, shotId: shot.id };
       } catch (cause) {
-        await Promise.allSettled(imported.map((asset) => this.options.projects.deleteAsset?.(projectId, asset)));
-        if (imported.length) this.#notifyChanged(projectId, imported);
+        await this.#discardImportedAssets(projectId, imported);
+        throw cause;
+      }
+    });
+  }
+
+  async placeLibraryModel(projectId: string, body: unknown, signal?: AbortSignal): Promise<PlaceLibraryModelResult> {
+    if (!Check(placeLibraryModelInput, body)) throw new FilmError("Choose a valid built-in model placement.");
+    const library = this.options.stageLibrary;
+    if (!library) throw new FilmError("The built-in stage library is unavailable.", 503);
+    const project = this.#project(projectId);
+    if (project.type !== "film") throw new FilmError("Choose a film project.");
+    const model = await library.getAsset(body.assetId);
+    if (!model) throw new FilmError("Built-in model not found.", 404);
+    const scale = (model.stageScale ?? 1) * (body.scale ?? 1);
+    if (scale < FILM_STAGE_SCALE.min || scale > FILM_STAGE_SCALE.max)
+      throw new FilmError("The model's final scale is outside the supported stage range. Adjust the multiplier.");
+    return this.#mutate(projectId, async () => {
+      const current = await this.#atRevision(projectId, body.revision);
+      const scene = current.scenes.find(({ id }) => id === body.sceneId);
+      if (!scene) throw new FilmError("Film scene not found.", 404);
+      const objects = scene.stage?.objects ?? [];
+      if (objects.length >= FILM_STAGE_MAX_OBJECTS)
+        throw new FilmError(`A stage can contain at most ${FILM_STAGE_MAX_OBJECTS} objects.`, 409);
+      signal?.throwIfAborted();
+      const workspace = project.workspacePath;
+      const available = await listWorkspaceFiles(workspace);
+      const asset = await this.#importStageModel(projectId, workspace, model, available, signal);
+      try {
+        signal?.throwIfAborted();
+        const object: StageObject = {
+          id: randomUUID(), kind: "model", path: asset.path, color: "#b9c3d1", scale,
+          name: body.name?.trim() || model.name[body.locale ?? "en"].slice(0, 160),
+          position: body.position ?? { x: 0, y: 0, z: 0 }, yaw: body.yaw ?? 0,
+        };
+        const stage: FilmStage = { ...scene.stage, version: 1, objects: [...objects, object] };
+        if (!isFilmStage(stage, isFilmMediaPath)) throw new FilmError("The library model produced an invalid stage object.");
+        const document = await this.#write(projectId, {
+          ...current, scenes: current.scenes.map((item) => item === scene ? { ...scene, stage } : item),
+        });
+        return { document, sceneId: scene.id, object, reusedAsset: asset.reused };
+      } catch (cause) {
+        if (!asset.reused) await this.#discardImportedAssets(projectId, [asset.path]);
         throw cause;
       }
     });
@@ -238,8 +264,7 @@ export class FilmStore {
         signal?.throwIfAborted();
         return added;
       } catch (cause) {
-        await Promise.allSettled(added.map((asset) => this.options.projects.deleteAsset?.(projectId, asset)));
-        if (added.length) this.#notifyChanged(projectId, added);
+        await this.#discardImportedAssets(projectId, added);
         throw cause;
       }
     });
@@ -474,6 +499,31 @@ export class FilmStore {
 
   #notifyChanged(projectId: string, paths: string[]): void {
     try { this.options.onChanged?.(projectId, paths); } catch { /* The files are already committed. */ }
+  }
+
+  async #importStageModel(projectId: string, workspace: string, model: { id: string; file: string }, available: readonly WorkspaceFile[],
+    signal?: AbortSignal): Promise<{ path: string; reused: boolean }> {
+    signal?.throwIfAborted();
+    const bytes = await readFile(model.file, { signal });
+    const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+    const stem = `stage-${model.id}-${hash}`;
+    const name = new RegExp(`^${stem}(?:-\\d+)?\\.glb$`);
+    const candidates = available.filter((file) => file.mediaType === "model" && file.size === bytes.length &&
+      name.test(path.posix.basename(file.path)));
+    for (const candidate of candidates) {
+      const saved = await getWorkspaceMedia(workspace, candidate.path)
+        .then((file) => readFile(file.absolutePath, { signal })).catch(() => undefined);
+      signal?.throwIfAborted();
+      if (saved?.equals(bytes)) return { path: candidate.path, reused: true };
+    }
+    signal?.throwIfAborted();
+    return { path: await this.options.projects.addMedia(projectId, `${stem}.glb`, { bytes }), reused: false };
+  }
+
+  async #discardImportedAssets(projectId: string, paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    await Promise.allSettled(paths.map((asset) => this.options.projects.deleteAsset?.(projectId, asset)));
+    this.#notifyChanged(projectId, paths);
   }
 
   async #mutate<T>(projectId: string, operation: () => Promise<T>): Promise<T> {

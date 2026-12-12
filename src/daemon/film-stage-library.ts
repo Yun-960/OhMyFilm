@@ -2,7 +2,9 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { readStageLibraryCatalog, type StageLibraryAsset } from "../shared/film-stage-library.js";
-import { assembleStageTemplate, availableStageTemplates, stageTemplateModelIds, type StageTemplate } from "../shared/film-stage-templates.js";
+import {
+  assembleStageTemplate, availableStageTemplates, stageTemplateModelIds, type StageTemplate, type StageTemplateEra,
+} from "../shared/film-stage-templates.js";
 
 export const STAGE_LIBRARY_SEARCH_LIMIT = 12;
 
@@ -30,13 +32,23 @@ type StageAssetSource = {
   sha256?: string;
 };
 type CatalogAsset = StageLibraryAsset & StageAssetSource & { file: string };
-type CatalogTemplate = StageTemplate & { space: "interior" | "exterior" };
 type Preview = { mimeType: "image/png"; data: string };
 type Match<T> = { value: T; score: number };
 type SearchResults<T> = { items: T[]; preview?: Preview };
 
-const CHINESE_PERIOD_TEMPLATES = new Set(["ancient-street", "water-town", "inn-room", "period-study", "tea-house", "academy"]);
-const OUTDOOR_TEMPLATES = new Set(["ancient-street", "water-town", "hospital-campus"]);
+const ERA_ALIASES: Record<StageTemplateEra, readonly string[]> = {
+  ancient: ["ancient", "古装", "古代", "古建", "明清", "明代", "明朝", "清代", "清朝"],
+  republican: ["republican", "民国", "近代", "老上海"],
+  vintage: ["vintage", "年代", "近现代", "七十年代", "八十年代", "1980s", "1970s"],
+  contemporary: ["contemporary", "modern", "present day", "当代", "现代"],
+};
+
+const ERA_LEXICON: Record<StageTemplateEra, string> = {
+  ancient: "ancient 古装 古代",
+  republican: "republican 民国 近代",
+  vintage: "vintage 年代 近现代",
+  contemporary: "contemporary modern 当代 现代",
+};
 
 function normalized(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[_-]+/g, " ").trim();
@@ -80,23 +92,31 @@ function sourceMetadata(value: unknown): Map<string, StageAssetSource> {
   return records;
 }
 
-function templateGenre(template: CatalogTemplate, genre: string): boolean {
-  if (!genre) return true;
-  const period = ["historical", "period", "\u53e4\u88c5", "\u5386\u53f2", "\u5e74\u4ee3"];
-  const aliases = {
-    period,
-    modern: ["modern", "contemporary", "\u73b0\u4ee3", "\u5f53\u4ee3"],
-    exterior: ["exterior", "outdoors", "\u5916\u666f"],
-  }[template.category];
-  const labels = CHINESE_PERIOD_TEMPLATES.has(template.id) ? [...aliases, ...period, "chinese ancient"] : aliases;
-  return labels.some((label) => genre.includes(label));
+function containsTerm(text: string, term: string): boolean {
+  if (!term) return false;
+  if (/\p{Script=Han}/u.test(term)) return text.includes(term);
+  const words = (value: string) => ` ${value.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  return words(text).includes(words(term));
+}
+
+function selectedEras(text: string): StageTemplateEra[] {
+  // “近现代” belongs to the vintage catalog, while “现代” by itself means contemporary.
+  const query = text.replaceAll("近现代", "年代");
+  return (Object.keys(ERA_ALIASES) as StageTemplateEra[]).filter((era) =>
+    ERA_ALIASES[era].some((alias) => containsTerm(query, alias)));
+}
+
+function selectedSpace(genre: string): SearchStageTemplates["space"] {
+  const exterior = ["exterior", "outdoors", "室外", "外景"].some((label) => containsTerm(genre, label));
+  const interior = ["interior", "indoors", "室内", "内景"].some((label) => containsTerm(genre, label));
+  return exterior === interior ? undefined : exterior ? "exterior" : "interior";
 }
 
 /** Owns the static archive catalog used by the editor and film tools. Public search never exposes local paths. */
 export class FilmStageLibrary {
   #catalog?: Promise<{
     assets: Map<string, CatalogAsset>;
-    templates: CatalogTemplate[];
+    templates: StageTemplate[];
     thumbnails: Set<string>;
     chinesePeriodAssets: Set<string>;
   }>;
@@ -136,25 +156,57 @@ export class FilmStageLibrary {
     const { templates, assets, thumbnails } = await this.#load();
     const query = normalized(input.query ?? "");
     const genre = normalized(input.genre ?? "");
-    const requirements = (input.requirements ?? []).map((label) => ({ label, value: normalized(label) })).filter(({ value }) => value);
+    const requirements = (input.requirements ?? []).map((label) => ({
+      label, value: normalized(label).replace(/^(?:适合|包含|带有)\s*/u, ""),
+    })).filter(({ value }) => value);
+    const genreEras = selectedEras(genre);
+    const eras = genreEras.length ? genreEras : selectedEras(query);
+    const historical = ["historical", "period", "历史"].some((label) => containsTerm(genre, label));
+    const genreSpace = selectedSpace(genre);
+    const space = input.space ?? genreSpace ?? selectedSpace(query);
+    if (genre && !genreEras.length && !historical && !genreSpace) return { items: [], preview: undefined };
     const matches = templates.flatMap((template) => {
-      if (input.category && input.category !== template.category || input.space && input.space !== template.space || !templateGenre(template, genre)) return [];
+      const { tags } = template;
+      if (input.category && input.category !== template.category || space && space !== tags.space ||
+        (eras.length ? !eras.includes(tags.era) : historical && tags.era === "contemporary")) return [];
       const asset = assets.get(template.hero);
+      const models = template.objects.filter(({ kind }) => kind === "model");
+      const hasHero = models.some(({ assetId }) => assetId === template.hero);
+      const groupedSetModel = hasHero && models.length === 1;
+      const editableNames = template.objects.flatMap(({ name, assetId }) => {
+        if (groupedSetModel && assetId === template.hero) return [];
+        const label = name ?? (assetId ? assets.get(assetId)?.name : undefined);
+        return label ? [[label.en, label] as const] : [];
+      });
+      const editableParts = [...new Map(editableNames).values()];
       const text = searchText([template.id, template.title.en, template.title.zh, template.description.en, template.description.zh,
-        template.category, template.space, asset?.name.en ?? "", asset?.name.zh ?? "", ...(asset?.keywords ?? [])]);
+        ERA_LEXICON[tags.era], tags.space, tags.space === "interior" ? "室内 内景" : "室外 外景",
+        ...(hasHero ? [asset?.name.en ?? "", asset?.name.zh ?? "", ...(asset?.keywords ?? []).filter((word) => !word.startsWith("影视内景三壁置景·"))] : []),
+        ...[...tags.architecture ?? [], ...tags.features ?? [], ...tags.suitableFor ?? []].flatMap(({ en, zh }) => [en, zh])]);
       const queryScore = rank(text, query);
-      const matchedRequirements = requirements.filter(({ value }) => text.includes(value)).map(({ label }) => label);
+      const matchedRequirements = requirements.filter(({ value }) => containsTerm(text, value)).map(({ label }) => label);
+      const unmatched = requirements.filter(({ label }) => !matchedRequirements.includes(label));
+      const adaptableFor = tags.adaptableFor ?? [];
+      const matchesAdaptation = (value: string, { en, zh }: (typeof adaptableFor)[number]) =>
+        containsTerm(value, normalized(en)) || containsTerm(value, normalized(zh));
+      const relatedQueryTerms = adaptableFor.filter((term) => matchesAdaptation(query, term));
+      const relatedRequirements = unmatched.filter(({ value }) => adaptableFor.some((term) => matchesAdaptation(value, term))).map(({ label }) => label);
       const requirementScore = requirements.reduce((points, { value }) => points + rank(text, value), 0);
+      const score = queryScore + requirementScore + relatedQueryTerms.length * 6 + relatedRequirements.length * 3;
+      const direct = (!query || containsTerm(text, query)) && !unmatched.length;
+      const matchType = direct ? "direct" : score ? "related" : "fallback";
       return [{
-        value: { id: template.id, title: template.title, description: template.description, category: template.category, space: template.space,
-          heroAssetId: template.hero, objectCount: template.objects.length, modelObjectCount: template.objects.filter(({ kind }) => kind === "model").length,
-          overview: template.overview, matchedRequirements, queryMatched: Boolean(queryScore),
+        value: { id: template.id, title: template.title, description: template.description, category: template.category, space: tags.space, tags,
+          heroAssetId: template.hero, objectCount: template.objects.length, modelObjectCount: models.length, groupedSetModel, editableParts,
+          overview: template.overview, matchType, matchedRequirements, unmatchedRequirements: unmatched.map(({ label }) => label),
+          relatedQueryTerms, relatedRequirements, queryMatched: Boolean(queryScore),
           hasPreview: thumbnails.has(template.hero) },
-        score: queryScore + requirementScore,
+        score: (direct ? 1_000 : 0) + score,
       }];
     });
-    const ranked = query || requirements.length ? matches.filter(({ score }) => score > 0) : matches;
-    const found = ranked.length || !genre && !input.space && !input.category ? ranked : matches;
+    const ranked = matches.filter(({ score }) => score > 0);
+    // Fallback only broadens the text match within the requested era, category and space.
+    const found = ranked.length || !genre && !space && !eras.length && !input.category ? ranked : matches;
     const items = best(found, input.limit).map((item, index) => ({ ...item, number: index + 1 }));
     return this.#results(items, input.includePreviews && items.length ? items.map(({ heroAssetId }) => heroAssetId) : []);
   }
@@ -175,10 +227,9 @@ export class FilmStageLibrary {
     const namesSet = new Set(names);
     const assets = new Map(readStageLibraryCatalog(JSON.parse(text)).filter(({ id }) => namesSet.has(`${id}.glb`))
       .map((asset) => [asset.id, { ...asset, ...sources.get(asset.id), file: path.join(this.directory, `${asset.id}.glb`) }]));
-    const templates: CatalogTemplate[] = availableStageTemplates(assets).map((template) =>
-      ({ ...template, space: OUTDOOR_TEMPLATES.has(template.id) ? "exterior" : "interior" }));
+    const templates = availableStageTemplates(assets);
     const thumbnails = new Set([...assets.keys()].filter((id) => namesSet.has(`${id}.webp`)));
-    const chinesePeriodAssets = new Set(templates.filter(({ id }) => CHINESE_PERIOD_TEMPLATES.has(id)).flatMap(stageTemplateModelIds));
+    const chinesePeriodAssets = new Set(templates.filter(({ tags }) => tags.era === "ancient").flatMap(stageTemplateModelIds));
     return { assets, templates, thumbnails, chinesePeriodAssets };
   }
 

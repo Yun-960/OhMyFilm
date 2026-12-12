@@ -11,12 +11,11 @@ import { filmStoryboardFits, type FilmStoryboardDraft, type FilmStoryboardReques
 import { mediaFileInfo } from "../shared/media-files.js";
 import { videoReferenceAspectRatios, videoReferenceLimit, videoReferenceMode } from "../shared/video-references.js";
 import { getWorkspaceAsset, listAudioModelCatalog, listImageModelCatalog, listVideoModelCatalog, listWorkspaceFiles, MODELS_CHANGED_EVENT, uploadProjectMedia } from "./api.js";
-import { analyzeFilmVideo, applyFilmStageTemplate, attachFilmMedia, draftFilmStoryboard, exportFilm, exportFilmSubtitles, generateFilmMedia, getFilm, resumeFilmMedia, saveFilm, type GenerateFilmMedia } from "./film-api.js";
+import { analyzeFilmVideo, applyFilmStageTemplate, attachFilmMedia, draftFilmStoryboard, exportFilm, exportFilmSubtitles, generateFilmMedia, getFilm, placeFilmLibraryModel, resumeFilmMedia, saveFilm, type GenerateFilmMedia } from "./film-api.js";
 import { filmErrorMessage, useFilmDocument } from "./film-document.js";
 import { FilmPlayback } from "./film-playback.js";
 import { FilmPrevis, FilmPrevisBoard } from "./film-previs.js";
 import type { StageLibraryChoice } from "./film-stage-library.js";
-import { importBundledStageAsset } from "./film-stage-library-import.js";
 import type { StageTemplateDestination } from "./film-stage-template-picker.js";
 import type { StageTemplate } from "./film-stage-templates.js";
 import { FilmStoryboardPanel } from "./film-storyboard-panel.js";
@@ -289,25 +288,28 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
     });
   }
 
-  function placeStageModel(choice: StageLibraryChoice, prop: StageObject) {
+  function placeStageModel(choice: StageLibraryChoice, prop: StageObject, onPlaced: (id: string) => void) {
     if (!scene || activeOperation.current || (scene.stage?.objects.length ?? 0) >= FILM_STAGE_MAX_OBJECTS) return;
     const sceneId = scene.id;
-    function place(path: string) {
+    if (choice.kind === "project") {
       edit((current) => {
         const target = current.scenes.find((item) => item.id === sceneId);
         const objects = target?.stage?.objects ?? [];
         if (!target || objects.length >= FILM_STAGE_MAX_OBJECTS) return current;
         return { ...current, scenes: current.scenes.map((item) => item === target
-          ? { ...item, stage: { ...target.stage, version: 1, objects: [...objects, { ...prop, path }] } }
+          ? { ...item, stage: { ...target.stage, version: 1, objects: [...objects, { ...prop, path: choice.file.path }] } }
           : item) };
       });
+      onPlaced(prop.id);
+      return;
     }
-    if (choice.kind === "project") { place(choice.file.path); return; }
-    void run(t("filmWorkspace.stage.library.placing"), async (_current, signal) => {
-      const localPath = await importBundledStageAsset(projectId, choice.asset, signal);
-      signal.throwIfAborted();
-      place(localPath);
-      assetsChanged();
+    void run(t("filmWorkspace.stage.library.placing"), async (current, signal) => {
+      const placed = await placeFilmLibraryModel(projectId, {
+        revision: current.revision, sceneId, assetId: choice.asset.id, name: prop.name, position: prop.position, yaw: prop.yaw,
+      }, signal);
+      apply(placed.document);
+      onPlaced(placed.object.id);
+      if (!placed.reusedAsset) assetsChanged();
     });
   }
 

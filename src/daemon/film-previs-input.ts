@@ -22,10 +22,10 @@ const stageObject = Type.Object({
   size: Type.Optional(Type.Object({ x: edge, y: edge, z: edge }, { ...exact, description: "Block dimensions in stage meters." })),
 }, exact);
 const focalLength = Type.Number({ minimum: FILM_STAGE_FOCAL_LENGTHS.min, maximum: FILM_STAGE_FOCAL_LENGTHS.max, description: "Focal length in millimeters." });
+export const stageCameraPoseInput = Type.Object({ position: point, target: point, focalLength }, exact);
 const cameraKey = Type.Object({
   at: Type.Number({ minimum: 0, maximum: 1, description: "Fraction of the shot's duration. Keys must be in ascending order without duplicates." }),
-  position: point, target: point,
-  focalLength,
+  ...stageCameraPoseInput.properties,
 }, exact);
 
 export const filmPrevisInput = Type.Object({
@@ -33,7 +33,7 @@ export const filmPrevisInput = Type.Object({
   sceneId: id,
   stage: Type.Optional(Type.Union([
     Type.Object({ version: Type.Literal(1), objects: Type.Array(stageObject, { maxItems: FILM_STAGE_MAX_OBJECTS }),
-      overview: Type.Optional(Type.Object({ position: point, target: point, focalLength }, exact)) }, exact),
+      overview: Type.Optional(stageCameraPoseInput) }, exact),
     Type.Null(),
   ], { description: "Replace the selected scene's arrangement. Omit to keep it, or pass null to clear it." })),
   shotTracks: Type.Optional(Type.Array(Type.Object({
@@ -52,4 +52,16 @@ export const filmStageTemplateInput = Type.Object({
   shotTitle: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   locale: Type.Optional(Type.Union([Type.Literal("en"), Type.Literal("zh")])),
   preserveCameraTracks: Type.Optional(Type.Boolean()),
+}, exact);
+
+export const placeLibraryModelInput = Type.Object({
+  revision: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1, description: "Current revision returned by get_film." }),
+  sceneId: id,
+  assetId: Type.String({ pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$", maxLength: 44, description: "Built-in model ID returned by search_3d_library." }),
+  name: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
+  position: Type.Optional(Type.Object(point.properties, { ...exact, description: "Position in stage meters. Defaults to the origin on the floor." })),
+  yaw: Type.Optional(Type.Number({ minimum: -360, maximum: 360, description: "Rotation around the vertical axis in degrees. Defaults to 0." })),
+  scale: Type.Optional(Type.Number({ minimum: FILM_STAGE_SCALE.min, maximum: FILM_STAGE_SCALE.max,
+    description: "Multiplier of the catalog placement size. 1 keeps the catalog size." })),
+  locale: Type.Optional(Type.Union([Type.Literal("en"), Type.Literal("zh")])),
 }, exact);

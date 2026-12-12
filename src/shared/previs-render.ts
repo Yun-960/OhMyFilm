@@ -10,7 +10,7 @@ export const PREVIS_RENDER_CHANNEL = "ohmygame:previs-render";
 export type PrevisRenderView =
   | { kind: "overview"; pose?: StageCameraPose }
   | { kind: "top" }
-  | { kind: "shot"; pose: StageCameraPose };
+  | { kind: "shot"; pose: StageCameraPose; avoidNearOcclusion?: boolean };
 
 export interface PrevisRenderRequest {
   projectId: string;

@@ -22,13 +22,17 @@ it("searches the shipped models with local previews and exposes portable source 
 
 it("finds period interiors and materializes the same built-in template without changing its source", async () => {
   const { items, preview } = await library.searchTemplates({
-    query: "\u660e\u4ee3\u5e73\u6c11\u4f4f\u5b85\u5802\u5c4b", genre: "\u53e4\u88c5", space: "interior",
-    requirements: ["\u9002\u5408\u53cc\u4eba\u5bf9\u767d"], includePreviews: true,
+    query: "明代平民住宅堂屋", genre: "古装", space: "interior",
+    requirements: ["木结构", "门窗", "可放置饭桌", "适合双人对白"], includePreviews: true,
   });
-  expect(items[0]).toMatchObject({ id: "tea-house", modelObjectCount: 1, objectCount: 2, space: "interior" });
+  expect(items[0]).toMatchObject({
+    id: "tea-house", modelObjectCount: 1, objectCount: 2, space: "interior", tags: { era: "ancient" },
+    matchType: "related", queryMatched: false, groupedSetModel: true, editableParts: [{ en: "Guest", zh: "茶客" }],
+    matchedRequirements: ["木结构", "门窗", "适合双人对白"], relatedRequirements: ["可放置饭桌"], unmatchedRequirements: ["可放置饭桌"],
+    relatedQueryTerms: [expect.objectContaining({ zh: "堂屋" })],
+  });
+  expect(items.every(({ tags }) => tags.era === "ancient")).toBe(true);
   expect(preview?.mimeType).toBe("image/png");
-  const outdoors = await library.searchTemplates({ genre: "\u53e4\u88c5", space: "exterior" });
-  expect(outdoors.items.map(({ id }) => id)).toEqual(["ancient-street", "water-town"]);
   const template = (await library.getTemplate("tea-house"))!;
   expect(stageTemplateModelIds(template)).toEqual(["master-architecture-2877"]);
   const paths = new Map([["master-architecture-2877", "media/tea-house.glb"]]);
@@ -38,4 +42,30 @@ it("finds period interiors and materializes the same built-in template without c
   expect(first.objects[0].id).not.toBe(second.objects[0].id);
   first.objects[0].position.x = 17;
   expect(second.objects[0].position.x).toBe(0);
+});
+
+it("keeps styles, indoor spaces, and outdoor spaces distinct across Chinese and English search", async () => {
+  for (const genre of ["古装", "明清", "chinese_ancient"]) {
+    const { items } = await library.searchTemplates({ genre, space: "interior" });
+    expect(items.map(({ id }) => id)).toEqual(["inn-room", "period-study", "tea-house", "academy"]);
+  }
+  const searches = await Promise.all([
+    library.searchTemplates({ genre: "古装", space: "exterior" }),
+    library.searchTemplates({ genre: "民国", space: "interior" }),
+    library.searchTemplates({ genre: "近现代", space: "interior" }),
+    library.searchTemplates({ genre: "当代", space: "exterior" }),
+    library.searchTemplates({ query: "地铁站台", space: "interior" }),
+  ]);
+  expect(searches.map(({ items }) => items.map(({ id }) => id))).toEqual([
+    ["ancient-street", "water-town"], ["shanghai-parlor", "period-cafe"], ["period-classroom", "eighties-living-room"],
+    ["hospital-campus"], ["subway-platform"],
+  ]);
+});
+
+it("distinguishes direct matches from suggestions and keeps fallback within the requested filters", async () => {
+  const direct = await library.searchTemplates({ query: "古装茶馆", requirements: ["柜台"], limit: 1 });
+  expect(direct.items[0]).toMatchObject({ id: "tea-house", matchType: "direct", matchedRequirements: ["柜台"] });
+  const fallback = await library.searchTemplates({ query: "火星太空港", genre: "古代", space: "interior", limit: 2 });
+  expect(fallback.items).toHaveLength(2);
+  expect(fallback.items.every(({ matchType, tags }) => matchType === "fallback" && tags.era === "ancient" && tags.space === "interior")).toBe(true);
 });

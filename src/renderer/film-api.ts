@@ -1,6 +1,6 @@
 import type { FilmDocument, FilmExportResult, FilmGenerateRequest, FilmSubtitleExportResult } from "../shared/film.js";
 import type { FilmStoryboardDraft, FilmStoryboardRequest } from "../shared/film-storyboard.js";
-import type { FilmStageTemplateInput, FilmStageTemplateResult } from "../shared/film-stage-operation.js";
+import type { FilmStageTemplateInput, FilmStageTemplateResult, PlaceLibraryModelInput, PlaceLibraryModelResult } from "../shared/film-stage-operation.js";
 import { request } from "./api.js";
 
 function filmRoute(projectId: string) {
@@ -19,6 +19,10 @@ export function saveFilm(projectId: string, film: FilmDocument): Promise<FilmDoc
 
 export function applyFilmStageTemplate(projectId: string, input: FilmStageTemplateInput, signal: AbortSignal): Promise<FilmStageTemplateResult> {
   return request(`${filmRoute(projectId)}/stage-template`, { method: "POST", body: JSON.stringify(input), signal });
+}
+
+export function placeFilmLibraryModel(projectId: string, input: PlaceLibraryModelInput, signal: AbortSignal): Promise<PlaceLibraryModelResult> {
+  return request(`${filmRoute(projectId)}/stage-model`, { method: "POST", body: JSON.stringify(input), signal });
 }
 
 export function attachFilmMedia(projectId: string, revision: number, shotId: string, path: string): Promise<FilmDocument> {

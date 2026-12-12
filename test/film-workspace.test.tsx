@@ -6,7 +6,7 @@ import type { ModelRef, VideoModel, WorkspaceFile } from "../src/shared/contract
 import type { FilmDocument, FilmGenerateRequest, FilmShot } from "../src/shared/film.js";
 import { DEFAULT_STAGE_CAMERA, type StageCameraPose } from "../src/shared/film-stage.js";
 import type { FilmStoryboardDraft, FilmStoryboardRequest } from "../src/shared/film-storyboard.js";
-import type { FilmStageTemplateInput } from "../src/shared/film-stage-operation.js";
+import type { FilmStageTemplateInput, PlaceLibraryModelInput, PlaceLibraryModelResult } from "../src/shared/film-stage-operation.js";
 import { FilmWorkspace } from "../src/renderer/film-workspace.js";
 import { assembleStageTemplate, stageTemplateModelIds, stageTemplates } from "../src/renderer/film-stage-templates.js";
 import { t } from "../src/renderer/i18n.js";
@@ -54,6 +54,7 @@ let resumed: { revision: number; jobId: string } | undefined;
 let analyzedVideo: { revision: number; path: string } | undefined;
 let storyboardRequested: FilmStoryboardRequest | undefined;
 let templateRequested: FilmStageTemplateInput | undefined;
+let placementRequested: PlaceLibraryModelInput | undefined;
 let videoModels: VideoModel[];
 let projectFiles: WorkspaceFile[];
 let uploadedPrevis: File | undefined;
@@ -79,6 +80,7 @@ beforeEach(() => {
   analyzedVideo = undefined;
   storyboardRequested = undefined;
   templateRequested = undefined;
+  placementRequested = undefined;
   videoModels = [];
   projectFiles = [];
   uploadedPrevis = undefined;
@@ -126,6 +128,20 @@ beforeEach(() => {
         shots: body.shotId ? saved.shots : [...saved.shots, { ...shot(shotId, false), sceneId, title: body.shotTitle ?? shotId, candidates: [] }],
       };
       return Response.json({ document: saved, sceneId, shotId });
+    }
+    if (path === "/projects/project/film/stage-model") {
+      const body = JSON.parse(String(init?.body)) as PlaceLibraryModelInput;
+      placementRequested = body;
+      if (body.revision !== saved.revision) return Response.json({ error: "Revision changed" }, { status: 409 });
+      const assetPath = `assets/stage-${body.assetId}-0123456789abcdef.glb`;
+      const reusedAsset = projectFiles.some((file) => file.path === assetPath);
+      if (!reusedAsset) projectFiles.push({ path: assetPath, size: 12, mediaType: "model" });
+      const object = { id: `placed-${saved.revision}`, kind: "model" as const, path: assetPath,
+        name: body.name!, position: body.position!, yaw: body.yaw!, scale: 0.8, color: "#b9c3d1" };
+      saved = { ...saved, revision: saved.revision + 1,
+        scenes: saved.scenes.map((scene) => scene.id === body.sceneId
+          ? { ...scene, stage: { ...scene.stage, version: 1, objects: [...(scene.stage?.objects ?? []), object] } } : scene) };
+      return Response.json({ document: saved, sceneId: body.sceneId, object, reusedAsset } satisfies PlaceLibraryModelResult);
     }
     if (path === "/projects/project/film/storyboard-draft") {
       const body = JSON.parse(String(init?.body)) as FilmStoryboardRequest;
@@ -185,7 +201,6 @@ beforeEach(() => {
       return Response.json(saved);
     }
     if (path === "/projects/project/files") return Response.json(projectFiles);
-    if (path === "/assets/rehearsal-chair.glb") return new Response(new Blob(["stage-chair"]));
     if (path.startsWith("/assets/master-architecture-")) return new Response(new Blob([path]));
     if (path === "/projects/project/files/raw") {
       const assetPath = url.searchParams.get("path") ?? "";
@@ -669,14 +684,19 @@ it("filters the model library, places one bundled project copy across reloads, a
   expect(library().querySelector("img")?.getAttribute("src")).toBe("/assets/rehearsal-chair.webp");
   await click("Rehearsal chair", library());
   expect(library().textContent).toContain("Fixture Studio · MIT");
-  await click(t("filmWorkspace.stage.library.place"), library());
-  await vi.waitFor(async () => {
-    await act(async () => Promise.resolve());
-    expect(button(t("filmWorkspace.save"), previsHost).disabled).toBe(false);
+  const script = field<HTMLTextAreaElement>(t("filmWorkspace.script"));
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(script, "Revised script");
+    script.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click(t("filmWorkspace.save"), previsHost);
+  await click(t("filmWorkspace.stage.library.place"), library());
+  await act(async () => vi.waitFor(() => expect(saved.scenes[0].stage?.objects).toHaveLength(1)));
   const [first] = saved.scenes[0].stage!.objects;
   expect(first).toMatchObject({ kind: "model", name: "Rehearsal chair", scale: 0.8, path: expect.stringMatching(/^assets\/stage-rehearsal-chair-[0-9a-f]{16}\.glb$/) });
+  expect(placementRequested).toMatchObject({ revision: 2, sceneId: "scene", assetId: "rehearsal-chair", name: "Rehearsal chair" });
+  expect(saved.script).toBe("Revised script");
+  expect(field<HTMLSelectElement>(t("filmWorkspace.stage.selectedObject"), previsHost).value).toBe(first.id);
+  expect(uploadedStageModels.size).toBe(0);
   expect(projectFiles).toHaveLength(2);
 
   await act(async () => root.render(null));
@@ -687,6 +707,7 @@ it("filters the model library, places one bundled project copy across reloads, a
     await act(async () => Promise.resolve());
     expect(field<HTMLSelectElement>(t("filmWorkspace.stage.selectedObject"), previsHost).options).toHaveLength(2);
   });
+  expect(field<HTMLSelectElement>(t("filmWorkspace.stage.selectedObject"), previsHost).value).toBe(saved.scenes[0].stage?.objects[1]?.id);
   await choose(t("filmWorkspace.stage.library.source"), "project", library());
   await click("local-coach", library());
   await click(t("filmWorkspace.stage.library.place"), library());

@@ -9,7 +9,7 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalRequestDetails } from "../src/shared/agent-runtimes.js";
 import { ClaudeCodeDriver } from "../src/daemon/agent-runtimes/claude-code.js";
-import { CodexDriver } from "../src/daemon/agent-runtimes/codex.js";
+import { CodexDriver, codexToolCatalogHash } from "../src/daemon/agent-runtimes/codex.js";
 import * as discovery from "../src/daemon/agent-runtimes/discovery.js";
 import { AgentRuntimeService } from "../src/daemon/agent-runtimes/service.js";
 import { OpenCodeDriver } from "../src/daemon/agent-runtimes/opencode.js";
@@ -26,7 +26,7 @@ import { stagedSkillsRoot } from "../src/daemon/agent-runtimes/skills.js";
 import { ToolBridge } from "../src/daemon/agent-runtimes/tool-bridge.js";
 import { conversationItems } from "../src/daemon/agent.js";
 import {
-  NativeCodingSession,
+  NATIVE_SESSION_ENTRY, NativeCodingSession,
   NativeSessionExpiredError, latestNativeSession } from "../src/daemon/agent-runtimes/native-session.js";
 
 const cleanup: Array<() => Promise<unknown> | void> = [];
@@ -1803,6 +1803,84 @@ describe("Codex adapter", () => {
     expect(threads[0]!.dynamicTools).toEqual([
       expect.objectContaining({ name: "ohmygame_echo_tool" }),
     ]);
+  });
+
+  it.each(["legacy", "changed"] as const)("refreshes a %s Codex tool catalog inside the same saved conversation", async (catalog) => {
+    const ctx = await context({}, "search_3d_library");
+    const history = SessionManager.inMemory(ctx.workspacePath);
+    history.appendMessage({ role: "user", content: "Keep the old teahouse table", timestamp: 1 });
+    history.appendCustomEntry(NATIVE_SESSION_ENTRY, {
+      version: 2, runtime: "codex-cli", state: "ready", profileId: "personal", sessionId: "old-thread", interrupted: true,
+      ...(catalog === "changed" ? { toolCatalogHash: codexToolCatalogHash((await context()).bridge) } : {}),
+    });
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const toolReplies: unknown[] = [];
+    let turn = 0;
+    fakeCli((message, cli) => {
+      if (message.id === "use-new-tool") {
+        toolReplies.push(message.result);
+        cli.send({ method: "turn/completed", params: {
+          threadId: "replacement", turn: { id: `turn-${turn}`, status: "completed" },
+        } });
+        return;
+      }
+      if (typeof message.method !== "string" || message.id === undefined) return;
+      const params = message.params as Record<string, unknown>;
+      requests.push({ method: message.method, params });
+      const reply = (result: unknown) => cli.send({ id: message.id, result });
+      if (message.method === "thread/start" || message.method === "thread/resume")
+        return reply({ thread: { id: params.threadId ?? "replacement" }, activePermissionProfile: { id: params.permissions } });
+      if (message.method !== "turn/start") return reply({});
+      const id = `turn-${++turn}`;
+      if (catalog === "changed" && turn === 1)
+        return cli.send({ id: message.id, error: { code: -32602, message: "Model temporarily unavailable" } });
+      reply({ turn: { id } });
+      cli.send({ id: "use-new-tool", method: "item/tool/call", params: {
+        threadId: params.threadId, turnId: id, callId: id, tool: "ohmygame_search_3d_library", arguments: { value: "chair" },
+      } });
+    });
+    const toolCatalogHash = codexToolCatalogHash(ctx.bridge);
+    const reopen = () => {
+      const session = new NativeCodingSession({
+        runtime: "codex-cli", model: "gpt-test", profileId: "personal", sessionManager: history,
+        toolNames: ctx.bridge.names, toolCatalogHash, createDriver: (resume) => new CodexDriver({ ...ctx, resume }),
+        requestUserInput: async () => { throw new Error("Unexpected user input request"); }, requestApproval: async () => "deny",
+      });
+      cleanup.push(() => session.dispose());
+      return session;
+    };
+    const first = reopen();
+    await first.prompt("Find a chair");
+    const native = () => latestNativeSession(history.getBranch(), "codex-cli", "personal");
+    const submitted = () => requests.filter(({ method }) => method === "turn/start").at(-1)!.params;
+    expect(native()).toMatchObject({ sessionId: "replacement", toolCatalogHash });
+    expect(submitted().input).toEqual([expect.objectContaining({
+      type: "text", text: expect.stringContaining("Keep the old teahouse table"),
+    })]);
+    expect(JSON.stringify(submitted().input)).toContain("stopped the previous turn on purpose");
+    await first.dispose();
+    if (catalog === "changed") {
+      expect(native()?.handoffPending).toBe(true);
+      const retry = reopen();
+      await retry.prompt("Try again");
+      expect(JSON.stringify(submitted().input)).toContain("Keep the old teahouse table");
+      expect(JSON.stringify(submitted().input)).toContain("Find a chair");
+      expect(native()?.handoffPending).toBeUndefined();
+      await retry.dispose();
+    }
+    const next = reopen();
+    await next.prompt("Continue");
+    expect(submitted().input).toEqual([expect.objectContaining({ type: "text", text: "Continue" })]);
+    expect(requests.filter(({ method }) => method === "thread/start").map(({ params }) => params)).toEqual([
+      expect.objectContaining({
+        permissions: ":workspace", approvalPolicy: "on-request",
+        dynamicTools: [expect.objectContaining({ name: "ohmygame_search_3d_library" })],
+      }),
+    ]);
+    expect(requests.filter(({ method }) => method === "thread/resume").every(({ params }) => params.threadId === "replacement")).toBe(true);
+    expect(toolReplies).toHaveLength(2);
+    expect(toolReplies.every((reply) => JSON.stringify(reply).includes("echo chair"))).toBe(true);
+    expect(history.getBranch().filter((entry) => entry.type === "message" && entry.message.role === "user")).toHaveLength(catalog === "changed" ? 4 : 3);
   });
 
   it("counts what a resumed Codex thread spends from the total it resumed with", async () => {

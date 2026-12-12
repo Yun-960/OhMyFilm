@@ -34,7 +34,7 @@ interface FilmStageEditorProps {
   atCapacity: boolean;
   onStageChange: (stage: FilmStage) => void;
   onTrackChange: (track: StageCameraKey[]) => void;
-  onPlaceModel: (choice: StageLibraryChoice, prop: StageObject) => void;
+  onPlaceModel: (choice: StageLibraryChoice, prop: StageObject, onPlaced: (id: string) => void) => void;
   onCapture: (capture: () => Promise<Blob>) => void;
   onExportClip: (render: (signal: AbortSignal) => Promise<Blob>) => void;
   onSelectionChange?: (selection: FilmStageSelection) => void;
@@ -134,9 +134,7 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   function placeModel(choice: StageLibraryChoice) {
     if (objects.length >= FILM_STAGE_MAX_OBJECTS) return;
     const prop = stageObject("model", choice.name, nextPosition(objects.length));
-    const scale = choice.kind === "bundled" ? choice.asset.stageScale ?? prop.scale : prop.scale;
-    onPlaceModel(choice, { ...prop, scale });
-    setSelected(prop.id);
+    onPlaceModel(choice, prop, setSelected);
   }
 
   function addTemplate() {
