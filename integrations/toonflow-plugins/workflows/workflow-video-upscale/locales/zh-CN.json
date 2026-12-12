@@ -1,0 +1,6 @@
+{
+  "description": "在本地调整视频分辨率，保留原始素材。",
+  "details": "Toonflow 工具 · 部分能力\n\n指定项目视频和目标宽高，生成调整分辨率的副本。复查画面比例、黑边和清晰度后再用作候选。\n\n本地缩放使用 FFmpeg。AI 细节重建需使用超分模型。",
+  "example": "在当前电影项目使用「视频AI超分」工作流。",
+  "skill.workflow-video-upscale.description": "在本地调整视频分辨率，保留原始素材。"
+}

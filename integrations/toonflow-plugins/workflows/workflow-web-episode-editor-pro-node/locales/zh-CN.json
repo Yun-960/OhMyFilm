@@ -1,0 +1,6 @@
+{
+  "description": "在电影工作区选片、裁剪、处理音频和字幕并导出。",
+  "details": "Toonflow 节点 · 部分能力\n\n在电影工作区排列场次和镜头，挑选素材、裁剪片段并检查字幕和音轨，最后导出序列。\n\n此工作流使用 OhMyFilm 的镜头序列编辑器。",
+  "example": "在当前电影项目使用「剪辑台Pro」工作流。",
+  "skill.workflow-web-episode-editor-pro-node.description": "在电影工作区选片、裁剪、处理音频和字幕并导出。"
+}

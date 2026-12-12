@@ -29,6 +29,7 @@ export interface StartDaemonOptions {
   runtimeBin?: string;
   piAgentDirectory?: string;
   bundledPluginsDirectory?: string;
+  bundledToonflowPluginsDirectory?: string;
   pluginUiDirectory?: string;
   preinstalledPluginsDirectory?: string;
   /** How external agents start `ohmyfilm-mcp`, and the Skill they are given. */
@@ -79,6 +80,7 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
       OHMYGAME_PROJECT_PROCESS_IPC: "1",
       ...(options.piAgentDirectory ? { PI_CODING_AGENT_DIR: path.resolve(options.piAgentDirectory) } : {}),
       ...(options.bundledPluginsDirectory ? { OHMYGAME_BUNDLED_PLUGINS_DIR: path.resolve(options.bundledPluginsDirectory) } : {}),
+      ...(options.bundledToonflowPluginsDirectory ? { OHMYGAME_BUNDLED_TOONFLOW_PLUGINS_DIR: path.resolve(options.bundledToonflowPluginsDirectory) } : {}),
       ...(options.pluginUiDirectory ? { OHMYGAME_PLUGIN_UI_DIR: path.resolve(options.pluginUiDirectory) } : {}),
       ...(options.preinstalledPluginsDirectory ? { OHMYGAME_PREINSTALLED_PLUGINS_DIR: path.resolve(options.preinstalledPluginsDirectory) } : {}),
       ...(options.logDirectory ? { OHMYGAME_LOG_DIR: path.resolve(options.logDirectory) } : {}),

@@ -1,0 +1,6 @@
+{
+  "description": "把剧情意图拆成主体动作、机位、光线、运镜和构图。",
+  "details": "Toonflow 工具 · 原生工作流\n\n先明确叙事目标，再写出主体动作、机位、焦段或景别、光线、时长和连续性要求。根据所选模型和参考素材调整提示词。",
+  "example": "在当前电影项目使用「导演之眼 · 提示词润色」工作流。",
+  "skill.workflow-compose-cinematic-prompt.description": "把剧情意图拆成主体动作、机位、光线、运镜和构图。"
+}

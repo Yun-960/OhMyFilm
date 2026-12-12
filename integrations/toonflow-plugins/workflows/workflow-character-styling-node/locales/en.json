@@ -1,0 +1,5 @@
+{
+  "description": "Choose an approved character reference in the image editor. Describe only the intended wardrobe, styling or makeup change, keep identity and framing fixed in the prompt, then compare generated candidates.",
+  "details": "Toonflow · Configuration required\n\nChoose an approved character reference in the image editor. Describe only the intended wardrobe, styling or makeup change, keep identity and framing fixed in the prompt, then compare generated candidates.",
+  "example": "Apply the 换装捏人 workflow to this film project."
+}

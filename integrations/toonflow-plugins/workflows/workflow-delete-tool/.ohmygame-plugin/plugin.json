@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-delete-tool",
+  "version": "1.3.1",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "文件删除增强",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "workflow"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

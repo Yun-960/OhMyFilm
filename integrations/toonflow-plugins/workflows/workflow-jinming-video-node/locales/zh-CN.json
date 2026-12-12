@@ -1,0 +1,6 @@
+{
+  "description": "使用分镜、首尾帧、镜头候选和已配置的视频模型完成导演链。",
+  "details": "Toonflow 节点 · 需要配置\n\n在电影工作区规划场次和镜头，选择批准的参考帧，设置视频模型与时长，再生成并挑选镜头候选。\n\n此流程使用 OhMyFilm 已配置的生成服务。JinMing 本地服务需单独配置。",
+  "example": "在当前电影项目使用「JinMing · 导演链」工作流。",
+  "skill.workflow-jinming-video-node.description": "使用分镜、首尾帧、镜头候选和已配置的视频模型完成导演链。"
+}

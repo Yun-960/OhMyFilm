@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/daemon/app.js";
+import { PluginIndex } from "../src/daemon/plugin-index.js";
 import { PluginServices } from "../src/daemon/plugin-services.js";
 import { releaseMessage } from "../src/daemon/plugin-releases.js";
 import { createPluginArchive } from "../src/daemon/plugin-archive.js";
 import type { ConversationCapabilities } from "../src/shared/contracts.js";
+import type { StorePlugin } from "../src/shared/plugins.js";
 
 /** The Godot release the app ships, as pinned in the lock. */
 
@@ -27,8 +29,46 @@ async function addPlugin(app: ReturnType<typeof createApp>, source: string) {
 }
 
 describe("plugin catalog API", () => {
+  it("indexes the bundled Toonflow library for a fresh profile without granting plugin execution", async () => {
+    const dataDirectory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-toonflow-bundled-"));
+    const bundledToonflowPluginsDirectory = path.resolve("integrations/toonflow-plugins");
+    const app = createApp({ dataDirectory, bundledToonflowPluginsDirectory });
+    apps.push(app);
+
+    const store = await app.inject({ method: "GET", url: "/plugin-store/plugins?locale=zh-CN" });
+    expect(store.statusCode, store.body).toBe(200);
+    const plugins = store.json<StorePlugin[]>().filter(({ id }) => id.startsWith("toonflow-local/"));
+    for (const plugin of plugins) {
+      expect(plugin, plugin.id).toMatchObject({
+        bundled: true, appliesTo: ["film"], capabilities: [], grants: null, adds: { skills: 1, tools: 0 },
+      });
+    }
+    expect(plugins).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "toonflow-local/drama-script-review", displayName: "短剧剧本合规审查" }),
+      expect.objectContaining({ id: "toonflow-local/workflow-batch-generate-node", longDescription: expect.stringContaining("Toonflow 节点") }),
+      expect.objectContaining({ id: "toonflow-local/workflow-shot-review", longDescription: expect.stringContaining("Toonflow 工具") }),
+      expect.objectContaining({ id: "toonflow-local/workflow-html-preview", longDescription: expect.stringContaining("Toonflow 文件拓展") }),
+    ]));
+
+    // The catalog coalesces equivalent workflows, while their IDs stay indexed for existing projects.
+    const index = new PluginIndex(path.join(dataDirectory, "plugin-store", "index.json"));
+    await index.load();
+    const entries = index.entries().filter(({ id }) => id.startsWith("toonflow-local/"));
+    expect(entries).toHaveLength(62);
+    for (const [group, count] of [["skills", 26], ["workflows", 36]] as const) {
+      const groupDirectory = path.join(bundledToonflowPluginsDirectory, group);
+      expect(entries.filter(({ root }) => path.dirname(root) === groupDirectory)).toHaveLength(count);
+    }
+    const entry = plugins.find(({ id }) => id === "toonflow-local/workflow-html-preview")!;
+    const skillUrl = `/plugins/${encodeURIComponent(entry.id)}/skill-content?id=${encodeURIComponent(entry.skills[0]!.id)}&locale=zh-CN`;
+    const content = await app.inject({ method: "GET", url: skillUrl });
+    expect(content.statusCode, content.body).toBe(200);
+    expect(content.json().content).toContain("在代码工作区打开项目中的 HTML 或 HTM 文件");
+  });
+
   it("lists one copy of an equivalent workflow and preserves a project's existing choice", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-toonflow-alias-"));
+    const bundledToonflowPluginsDirectory = path.join(directory, "bundled-toonflow");
     const localToonflowPluginsDirectory = path.join(directory, "toonflow");
     const primary = "workflow-batch-generate-node";
     const legacy = "workflow-shanmao-batch-generate";
@@ -49,11 +89,20 @@ describe("plugin catalog API", () => {
       await writeFile(path.join(skill, "SKILL.zh-CN.md"), "# 批量生成\n\n打开生成队列。\n");
       await writeFile(path.join(locales, "zh-CN.json"), JSON.stringify({ [`skill.${name}.description`]: skillDescription }));
     }
-    const app = createApp({ dataDirectory: path.join(directory, "data"), localToonflowPluginsDirectory });
+    const bundledRoot = path.join(bundledToonflowPluginsDirectory, "workflows", primary);
+    await mkdir(path.join(bundledRoot, ".ohmygame-plugin"), { recursive: true });
+    await mkdir(path.join(bundledRoot, "skills", primary), { recursive: true });
+    await writeFile(path.join(bundledRoot, ".ohmygame-plugin", "plugin.json"), JSON.stringify({
+      id: ids[0], version: "1.0.0", engines: { "ohmygame-api": "^2.0.0" },
+      displayName: "Bundled batch generation", description: "Bundled instructions.", appliesTo: ["film"],
+      activation: "project", contributes: { skills: "./skills/" },
+    }));
+    await writeFile(path.join(bundledRoot, "skills", primary, "SKILL.md"), `---\nname: ${primary}\ndescription: Bundled instructions.\n---\nOpen the queue.\n`);
+    const app = createApp({ dataDirectory: path.join(directory, "data"), bundledToonflowPluginsDirectory, localToonflowPluginsDirectory });
     apps.push(app);
     const store = await app.inject({ method: "GET", url: "/plugin-store/plugins?locale=zh-CN" });
     expect(store.json<Array<{ id: string }>>().filter(({ id }) => ids.includes(id))).toEqual([
-      expect.objectContaining({ id: ids[0], skills: [expect.objectContaining({ description: skillDescription })] }),
+      expect.objectContaining({ id: ids[0], description: "Run a generation queue.", skills: [expect.objectContaining({ description: skillDescription })] }),
     ]);
     const contentUrl = `/plugins/${encodeURIComponent(ids[1]!)}/skill-content?id=skills/${legacy}/SKILL.md`;
     const content = await app.inject({ method: "GET", url: contentUrl + "&locale=zh-CN" });

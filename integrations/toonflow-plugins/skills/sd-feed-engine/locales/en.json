@@ -1,0 +1,5 @@
+{
+  "displayName": "sd-feed-engine",
+  "description": "Convert a shot brief and approved references into a model-ready video prompt and review its consistency.",
+  "example.1": "Apply the sd-feed-engine workflow to this film project."
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Use Film's ordered shots and selected takes for Export. For standalone project clips outside the sequence, use join_film_clips with an explicit ordered list.",
+  "details": "Toonflow · Native workflow\n\nUse Film's ordered shots and selected takes for Export. For standalone project clips outside the sequence, use join_film_clips with an explicit ordered list.",
+  "example": "Apply the 合并导出视频 workflow to this film project."
+}

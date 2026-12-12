@@ -1,0 +1,5 @@
+{
+  "description": "Select the source nodes and the destination in Asset Canvas. Right-click the destination and choose Connect selected references here. Undo reverts the batch as one change.",
+  "details": "Toonflow · Partial support\n\nSelect the source nodes and the destination in Asset Canvas. Right-click the destination and choose Connect selected references here. Undo reverts the batch as one change.\n\nThe native action attaches compatible sources to one destination. Arbitrary grid pairing is not included.",
+  "example": "Apply the 批量连线 workflow to this film project."
+}

@@ -1,0 +1,6 @@
+{
+  "description": "估算镜头或试生成的预算，比较候选方案的成本。",
+  "details": "Toonflow 工具 · 原生工作流\n\n录入镜头时长、尝试次数和计费单价，按镜头估算预算，再对照「设置 → 用量」核对实际消耗。",
+  "example": "在当前电影项目使用「漫剧镜头成本台账」工作流。",
+  "skill.workflow-shot-cost-ledger.description": "估算镜头或试生成的预算，比较候选方案的成本。"
+}

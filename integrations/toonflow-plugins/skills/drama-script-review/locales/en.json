@@ -1,0 +1,5 @@
+{
+  "displayName": "短剧剧本合规审查",
+  "description": "Review a short-drama script against the supplied production and submission criteria, with evidence and actionable revisions.",
+  "example.1": "Apply the 短剧剧本合规审查 workflow to this film project."
+}

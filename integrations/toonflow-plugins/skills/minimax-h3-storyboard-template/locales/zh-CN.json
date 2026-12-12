@@ -1,0 +1,6 @@
+{
+  "displayName": "Dyeven-H3资产分镜全流程",
+  "description": "把短剧梗概拆成镜头，锁定角色、道具和场景参考，为 MiniMax H3 准备分镜与视频提示词。",
+  "example.1": "整理这个场次的角色和场景参考，按 MiniMax H3 的参考方式写分镜提示词。",
+  "skill.minimax-h3-storyboard-template.description": "把短剧梗概拆成镜头，锁定角色、道具和场景参考，为 MiniMax H3 准备分镜与视频提示词。"
+}

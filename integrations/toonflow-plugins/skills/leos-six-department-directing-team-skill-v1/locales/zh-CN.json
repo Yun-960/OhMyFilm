@@ -1,0 +1,6 @@
+{
+  "displayName": "六部门导演组",
+  "description": "从总导演、表演、镜内调度、摄影、提示词和连续性六个角度会诊一场戏或一组镜头。",
+  "example.1": "请六部门会诊这段开场，按各部门列出证据与最小返工建议。",
+  "skill.leos-six-department-directing-team-skill-v1.description": "从总导演、表演、镜内调度、摄影、提示词和连续性六个角度会诊一场戏或一组镜头。"
+}

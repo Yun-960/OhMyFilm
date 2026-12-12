@@ -1,0 +1,34 @@
+{
+  "id": "S01",
+  "name": "（场景名）",
+  "primary": true,
+  "summary": "设计意图：这个空间在戏里承担什么功能、情绪与权力关系；全剧它必须始终是同一个空间，变体只在状态上变。",
+  "setting": {
+    "interior_exterior": "（内景/外景）",
+    "time_of_day": "（时段：上午/午后/傍晚/深夜）",
+    "weather": "（天气，可空）",
+    "view_out": "（窗外/门外可见景观，可空）",
+    "era_note": "（对照项目时代锚点：建筑形制/器物/材质是否同代，有无串代风险）"
+  },
+  "anchors": [
+    { "name": "（锚点1 单数家具/构件）", "desc": "（位置、形状、材质、可见特征）" },
+    { "name": "（锚点2）", "desc": "" },
+    { "name": "（锚点3）", "desc": "" },
+    { "name": "（锚点4）", "desc": "" },
+    { "name": "（锚点5）", "desc": "" }
+  ],
+  "lighting": [
+    { "state": "（时段/光态名，如：上午自然光）", "prompt_en": "Empty [space] in [time of day]: [光源方向], [阴影落在何处], [材质高光], [色温], no people anywhere" }
+  ],
+  "ambient_sound": "（常驻环境底噪：空调/键盘/大厅人声/街道/雨声/鸟鸣；移交段级 overall_soundscape）",
+  "image": {
+    "prompt_en": "Empty [space] interior seen from [机位], absolutely no people anywhere: [锚点逐一带位置], [色板], [材质与真实磨损点]",
+    "negative_en": "people, human figures, characters, crowds, silhouettes of people, any person anywhere, readable text, watermark, signature, oversaturated colours, sterile showroom cleanliness, warped perspective, melted geometry, floating objects",
+    "sheet_en": "Environment reference sheet, 16:9 horizontal layout with an L-shaped detail border: the master view occupies the upper-left area at about 72 percent width and 70 percent height under its first lighting state; the right column holds 2 detail panels and the bottom row holds 3 detail panels, each a cropped close-up of an existing part of the master view, separated by thin hairlines, nothing invented that is not present in the master view, THE SPACE MUST BE IDENTICAL ACROSS ALL PANELS, ABSOLUTELY no people anywhere, stable one-point perspective, atmospheric depth with soft haze where the space allows",
+    "tags": ["environment sheet", "[space type]", "[palette]", "[light state]"]
+  },
+  "variants": [
+    { "label": "（变体名）", "derivedFrom": "S01", "diff": "同机位同结构，只写状态差异：加/减了什么物、材质变脏还是变净、光态变化" }
+  ],
+  "usage": { "episodes": [], "beats": [] }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-depth-capture-node",
+  "version": "1.0.8",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "深度动作捕捉",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "3d"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

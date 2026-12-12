@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-compose-cinematic-prompt",
+  "version": "1.2.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "导演之眼 · 提示词润色",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "design"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "description": "在资产画布用文字备注整理拍摄与分镜任务。",
+  "details": "Toonflow 节点 · 原生工作流\n\n在资产画布添加文本节点，用短句记录镜头待办、导演决定或交接事项，把便签放到相关镜头旁。",
+  "example": "在当前电影项目使用「便利贴」工作流。",
+  "skill.workflow-sticky-note.description": "在资产画布用文字备注整理拍摄与分镜任务。"
+}

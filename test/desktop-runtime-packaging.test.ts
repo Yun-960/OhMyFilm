@@ -16,7 +16,7 @@ import type { Configuration } from "app-builder-lib";
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { indexPluginPackage } from "../src/daemon/plugin-index.js";
-import { FILM_BUNDLED_PLUGIN_IDS } from "../src/shared/film.js";
+import { FILM_BUNDLED_PLUGIN_IDS, LOCAL_TOONFLOW_PUBLISHER } from "../src/shared/film.js";
 
 const { isolateDesktopArchive } = await import(
   pathToFileURL(path.resolve("scripts/isolated-desktop-archive.mjs")).href
@@ -125,6 +125,47 @@ describe("desktop runtime packaging", () => {
     }
   });
 
+  it("ships all 62 tracked Toonflow adapters with only their static package files", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-toonflow-packaging-"));
+    try {
+      const config = parse(await readFile("electron-builder.yml", "utf8")) as Configuration;
+      const source = path.resolve("integrations", "toonflow-plugins");
+      const matchers = getFileMatchers(config, "extraResources", directory, {
+        defaultSrc: process.cwd(),
+        macroExpander: (value: string) => value,
+        customBuildOptions: {},
+        globalOutDir: path.join(directory, "release"),
+      }).filter((matcher: { from: string }) => matcher.from === source);
+      expect(matchers).toHaveLength(1);
+      await copyFiles(matchers);
+      const bundled = path.join(directory, "integrations", "toonflow-plugins");
+      const files = async (root: string) => (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+        .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name))).sort();
+      const original = await files(source);
+      expect(original).toContain("NOTICE.md");
+      expect(await files(bundled)).toEqual(original);
+      for (const file of original) expect(await readFile(path.join(bundled, file))).toEqual(await readFile(path.join(source, file)));
+      for (const [group, count] of [["skills", 26], ["workflows", 36]] as const) {
+        const roots = await readdir(path.join(bundled, group));
+        expect(roots).toHaveLength(count);
+        for (const slug of roots) {
+          const checked = await indexPluginPackage(path.join(bundled, group, slug));
+          expect(checked).toMatchObject({ ok: true, entry: {
+            id: `${LOCAL_TOONFLOW_PUBLISHER}/${slug}`,
+            manifest: { appliesTo: ["film"], contributes: { skills: "./skills/" } },
+            skills: [{ name: slug }],
+          } });
+          if (!checked.ok) throw new Error(`Invalid packaged Toonflow adapter ${slug}`);
+          expect(checked.entry.manifest.entrypoints).toBeUndefined();
+          expect(checked.entry.manifest.capabilities).toBeUndefined();
+          expect(checked.entry.strings["zh-CN"]?.[`skill.${slug}.description`]).toMatch(/\p{Script=Han}/u);
+        }
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("ships the film daemon without obsolete renderer entries or multiplayer assets", async () => {
     const film = "dist/daemon/film-routes.js";
     const gameFiles = ["dist/multiplayer-sdk/resources.json", "web-game-host.html"];
@@ -198,6 +239,10 @@ describe("desktop runtime packaging", () => {
         const sharedFiles = {
           "integrations/skills/ohmyfilm-production/SKILL.md":
             "integrations/skills/ohmyfilm-production/SKILL.md",
+          "integrations/toonflow-plugins/NOTICE.md":
+            "integrations/toonflow-plugins/NOTICE.md",
+          "integrations/toonflow-plugins/skills/fixture/skills/fixture/references/template.json":
+            "integrations/toonflow-plugins/skills/fixture/skills/fixture/references/template.json",
           ".runtime/film-plugins/skill.txt":
             "preinstalled-plugins/skill.txt",
           ".runtime/desktop-config.json": "desktop-config.json",
@@ -210,6 +255,11 @@ describe("desktop runtime packaging", () => {
           ...runtimeFiles.map((file) => `.runtime/node/${file}`),
           ...Object.keys(sharedFiles),
           ".runtime/node-archive.zip",
+          ".runtime/toonflow-market-downloads/verified/original.zip",
+          ".runtime/toonflow-plugins/skills/fixture/skills/fixture/SKILL.md",
+          "integrations/toonflow-plugins/skills/fixture/skills/fixture/source.tool.js",
+          "integrations/toonflow-plugins/skills/fixture/skills/fixture/package.json",
+          "integrations/toonflow-plugins/skills/fixture/skills/fixture/scripts/deployment.json",
           "integrations/skills/ohmygame-studio/SKILL.md",
           "packages/plugin-ui/gallery/index.html",
           ".runtime/examples/pond/files/index.html",
@@ -248,6 +298,9 @@ describe("desktop runtime packaging", () => {
         }
         expect(await readdir(resources)).not.toContain("plugins");
         expect(await readdir(path.join(resources, "integrations", "skills"))).toEqual(["ohmyfilm-production"]);
+        const toonflow = path.join(resources, "integrations", "toonflow-plugins");
+        expect(await readdir(path.join(toonflow, "skills", "fixture", "skills", "fixture"))).toEqual(["references"]);
+        expect(await readdir(resources)).not.toContain("toonflow-market-downloads");
         expect(await readdir(path.join(resources, "plugin-ui"))).not.toContain("gallery");
         expect(await readdir(resources)).not.toContain("preinstalled-plugin-sources");
         expect(await readdir(resources)).not.toContain("examples");

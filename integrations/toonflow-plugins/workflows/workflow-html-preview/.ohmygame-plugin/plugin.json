@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-html-preview",
+  "version": "0.1.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "html预览",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "workflow"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

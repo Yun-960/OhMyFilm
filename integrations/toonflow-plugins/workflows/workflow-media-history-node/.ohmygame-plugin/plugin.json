@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-media-history-node",
+  "version": "1.2.3",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "提交记录",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "workflow"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

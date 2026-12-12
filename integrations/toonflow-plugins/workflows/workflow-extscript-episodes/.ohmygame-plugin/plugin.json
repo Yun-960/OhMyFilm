@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-extscript-episodes",
+  "version": "0.2.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "剧本分集编辑器",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "story"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "description": "通过已配置的图像模型生成项目角色、布景和参考图。",
+  "details": "Toonflow 节点 · 需要配置\n\n打开镜头的图像生成入口，或在画布创建图像生成节点。选择已配置的图像模型，添加参考图后生成角色、布景或分镜候选。\n\nJinMing 本地图像服务需单独配置。",
+  "example": "在当前电影项目使用「JinMing · 本地生图」工作流。",
+  "skill.workflow-jinming-image-node.description": "通过已配置的图像模型生成项目角色、布景和参考图。"
+}

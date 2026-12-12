@@ -1,0 +1,6 @@
+{
+  "description": "通过已配置的语音或音效模型制作镜头音轨。",
+  "details": "Toonflow 节点 · 需要配置\n\n打开镜头的音频生成入口，选择已配置的语音或音效模型，填写对白或声音提示词，再生成并比较候选音轨。\n\nJinMing 本地服务需单独配置。",
+  "example": "在当前电影项目使用「JinMing · 本地配音」工作流。",
+  "skill.workflow-jinming-audio-node.description": "通过已配置的语音或音效模型制作镜头音轨。"
+}

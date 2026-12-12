@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-batch-generate-node",
+  "version": "1.3.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "批量生成",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "workflow"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

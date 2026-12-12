@@ -1,0 +1,5 @@
+{
+  "description": "Select multiple independent media generator nodes and use Asset Canvas Generation Queue. Choose sequential or bounded parallel processing. Review completed and failed items per node.",
+  "details": "Toonflow · Native workflow\n\nSelect multiple independent media generator nodes and use Asset Canvas Generation Queue. Choose sequential or bounded parallel processing. Review completed and failed items per node.",
+  "example": "Apply the 批量执行 workflow to this film project."
+}

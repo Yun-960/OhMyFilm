@@ -1,0 +1,25 @@
+{
+  "$schema": "https://www.ohmygame.ai/schema/plugin-2.json",
+  "id": "toonflow-local/leos-six-department-directing-team-skill-v1",
+  "version": "1.0.0",
+  "engines": {
+    "ohmygame-api": "^2.0.0"
+  },
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "examples": [
+    "%example.1%"
+  ],
+  "categories": [
+    "workflow"
+  ],
+  "appliesTo": [
+    "film"
+  ],
+  "contributes": {
+    "skills": "./skills/"
+  },
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  }
+}

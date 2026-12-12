@@ -1,0 +1,5 @@
+{
+  "description": "Use resize_film_video on the project video and specify the target dimensions. Inspect for stretching, artifacts or lost detail before choosing the derivative.",
+  "details": "Toonflow · Partial support\n\nUse resize_film_video on the project video and specify the target dimensions. Inspect for stretching, artifacts or lost detail before choosing the derivative.\n\nFFmpeg resize does not recover detail with an AI super-resolution model.",
+  "example": "Apply the 视频AI超分 workflow to this film project."
+}

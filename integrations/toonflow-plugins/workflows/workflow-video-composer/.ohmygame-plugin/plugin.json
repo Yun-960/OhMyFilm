@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-video-composer",
+  "version": "4.5.1",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "视频拼接",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "video"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

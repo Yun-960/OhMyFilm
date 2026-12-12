@@ -1,0 +1,5 @@
+{
+  "description": "Select the project media for delivery and use Film export or asset file export where available. Keep original files and note their order.",
+  "details": "Toonflow · Partial support\n\nSelect the project media for delivery and use Film export or asset file export where available. Keep original files and note their order.\n\nBulk fetch from arbitrary external URLs is not included.",
+  "example": "Apply the 批量下载 workflow to this film project."
+}

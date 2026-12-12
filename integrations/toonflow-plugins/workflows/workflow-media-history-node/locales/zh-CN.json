@@ -1,0 +1,6 @@
+{
+  "description": "在画布查看项目内的提交记录，筛选状态并导出 CSV。",
+  "details": "Toonflow 节点 · 原生工作流\n\n打开「资产画布 → 提交历史」，按任务、服务商或状态检索。可导出 CSV，在「设置 → 用量」查看费用。",
+  "example": "在当前电影项目使用「提交记录」工作流。",
+  "skill.workflow-media-history-node.description": "在画布查看项目内的提交记录，筛选状态并导出 CSV。"
+}

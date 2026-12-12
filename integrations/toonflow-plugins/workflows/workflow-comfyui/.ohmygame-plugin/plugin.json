@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-comfyui",
+  "version": "0.12.12",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "ComfyUI 本地工作流",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "video"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

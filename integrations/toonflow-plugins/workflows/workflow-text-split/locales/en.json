@@ -1,0 +1,5 @@
+{
+  "description": "Read the project document and split on the intended episode headings or paragraph boundaries. Preserve paragraph ordering and dialogue. Use split_film_episodes for recognized screenplay/episode headings.",
+  "details": "Toonflow · Native workflow\n\nRead the project document and split on the intended episode headings or paragraph boundaries. Preserve paragraph ordering and dialogue. Use split_film_episodes for recognized screenplay/episode headings.",
+  "example": "Apply the 段落拆分 workflow to this film project."
+}

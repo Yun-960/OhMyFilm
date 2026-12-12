@@ -1,0 +1,5 @@
+{
+  "description": "Use Film to order scenes and shots, select takes, trim clips, and review subtitles and sound. Export the sequence using the native Film export workflow.",
+  "details": "Toonflow · Partial support\n\nUse Film to order scenes and shots, select takes, trim clips, and review subtitles and sound. Export the sequence using the native Film export workflow.\n\nThis uses the native Film editor; the upstream multitrack editor is not loaded.",
+  "example": "Apply the 剪辑台Pro workflow to this film project."
+}

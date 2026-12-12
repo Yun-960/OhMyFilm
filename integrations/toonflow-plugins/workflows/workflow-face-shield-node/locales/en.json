@@ -1,0 +1,5 @@
+{
+  "description": "Identify relevant time windows and rectangles for each person. Use mask_film_video_regions to make a new project clip and add it to the canvas for review.",
+  "details": "Toonflow · Partial support\n\nIdentify relevant time windows and rectangles for each person. Use mask_film_video_regions to make a new project clip and add it to the canvas for review.\n\nAutomatic face detection and tracking are not available in this adapter.",
+  "example": "Apply the 人脸遮挡 workflow to this film project."
+}

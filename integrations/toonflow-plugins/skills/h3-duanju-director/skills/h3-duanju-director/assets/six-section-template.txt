@@ -1,0 +1,33 @@
+subject_definitions
+<Subject 1> is 〔人物名〕 in Picture 1: a 〔年龄〕-year-old 〔族裔〕 〔性别〕, 〔发型〕, 〔脸型〕, 〔服装〕, 〔饰品〕, and 〔随身物〕.
+<Subject 2> is 〔场景名〕 in Picture 2, used as the space reference: one 〔家具1〕, one 〔家具2〕, one 〔家具3〕, and one 〔光源/门窗〕.
+<Subject 3> is 〔道具名〕 in Picture 3: one 〔颜色〕 〔材质〕 〔物件〕 with 〔状态〕.
+
+summary
+reference generation — 〔一句本段发生了什么〕.
+
+retention_analysis
+<Subject 1> (image): fully_preserved — face, hair, clothing and accessories retained.
+<Subject 2> (image): fully_preserved — furniture layout and light position retained; the room stays empty of people.
+<Subject 3> (image): attribute_transfer — body shape, colour and case only.
+
+detailed_description
+〔风格句：材质/颗粒/整体气质，不写空词〕
+〔光位句：one 〔光源〕 comes from the 〔方向〕 at 〔色温〕 K, 〔硬/软〕, laying 〔阴影/亮边〕 on 〔位置〕.〕
+〔空气句：thin 〔dust/smoke/steam〕 hangs in the beam above 〔位置〕, visible as a faint column.〕
+〔前景句：a blurred 〔物件〕 sits in the near foreground at the 〔方位〕, the room behind it falling soft.〕
+〔锚点句：The 〔空间〕 holds one 〔家具1〕, one 〔家具2〕 and one 〔家具3〕; these pieces stay in place for every shot.〕
+
+[Shot 1] 〔景别〕, 〔角度〕, 〔运镜〕; <Subject 1> 〔位置 + 动作 + 依托物〕; 〔一处光/空气短语〕; 〔维持句〕; and the 〔人物描述〕 (S1) says at a 〔语速〕 pace: <d>[Chinese] 〔台词1〕</d>
+
+[Shot 2] At 00:0〔N〕.000, 〔景别〕, 〔角度〕, 〔运镜〕; <Subject 1> 〔动作〕; 〔光/空气〕; 〔维持句〕; and a 〔音色〕 voice from 〔声源〕 (S2) says in an off-screen voiceover: <d>[Chinese] 〔台词2〕</d> while her lips remain completely closed.
+
+[Shot 3] At 00:0〔N〕.000, 〔景别〕, 〔角度〕, 〔运镜〕; <Subject 1> 〔动作 + 表情肌肉〕; 〔光/空气〕; 〔维持句〕; and the 〔人物描述〕 (S1) says at a 〔语速〕 pace: <d>[Chinese] 〔台词3〕</d>
+
+[Shot 4] At 00:0〔N〕.000, 〔景别〕, 〔角度〕, static; <Subject 1> 〔余势动作〕; 〔光/空气〕; 〔维持句〕, and the movement stops and the picture holds still for the last second.
+
+overall_soundscape
+〔环境底噪贯穿〕; 〔物理音 + 时间点〕; 〔非语言人声〕; 〔收尾余响〕.
+
+non_diegetic_music
+N/A

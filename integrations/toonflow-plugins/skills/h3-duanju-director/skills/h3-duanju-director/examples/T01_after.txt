@@ -1,0 +1,33 @@
+subject_definitions
+<Subject 1> is the woman in Picture 1: a fifty-six-year-old East Asian woman, small dark-chestnut curls with grey at the roots, a round full face with deep nasolabial folds and a double chin, a dark-red short-sleeve shirt with a large floral print, a small gold butterfly brooch at the collar, a small sequinned faux-leather shoulder bag, and a thick gold bangle on her right wrist.
+<Subject 2> is the reception lounge in Picture 2, used as the space reference: one pale grey sofa facing the viewer, one low table in front of it, one floor lamp at the left wall, and one tall window along the right side.
+<Subject 3> is the phone in Picture 3: one black slab touchscreen phone with a dark grey protective case.
+
+summary
+reference generation — the woman sinks into the lounge sofa and sends a voice message, talking with her chin up while a group member answers from the phone speaker.
+
+retention_analysis
+<Subject 1> (image): fully_preserved — face, curls, shirt print, brooch and gold jewellery retained.
+<Subject 2> (image): fully_preserved — sofa, low table, lamp and window retained; the room stays empty of people.
+<Subject 3> (image): attribute_transfer — body shape, colour and case only.
+
+detailed_description
+Grounded corporate realism, fine film grain, cool grey daylight.
+One overcast window light comes from the right rear at 5600 K, hard-edged, laying a pale rim along the sofa back and one long soft shadow across the floor.
+Thin dust hangs in the window beam above the low table, visible as a faint column.
+A blurred partition edge sits in the near foreground at the lower left, the room behind it falling soft.
+The lounge holds one pale grey sofa facing the viewer, one low table at its front and one floor lamp at the left wall; these pieces stay in place for every shot.
+
+[Shot 1] Medium shot, 45-degree side angle, static; <Subject 1> sits deep in the pale grey sofa of <Subject 2>, leaning left, one leg drawn up on the cushion edge, her right hand holding the phone against her chin, her chin lifting; the window light cuts across her right cheek, her left cheek flat in shadow; the sofa and the low table stay unchanged; and the woman with a loud, rising, small-town voice (S1) says at a quick pace: <d>[Chinese] 我在大老板公司！</d>
+
+[Shot 2] At 00:02.700, close-up, slightly high angle, static; <Subject 1> lowers <Subject 3> into her lap, the phone resting flat on her thigh, her right thumb pressing the screen, shoulders sinking back, her jaw shifting once; the window light holds a thin edge along her jaw; the floor lamp stays in place; and a thin, crackling, hurried male voice from the phone speaker (S2) says in an off-screen voiceover: <d>[Chinese] 收到，就去。</d> while her lips remain completely closed.
+
+[Shot 3] At 00:04.200, medium close-up, slightly low angle, the camera sliding forward 10 cm over one second on a rail; <Subject 1> lifts her chin, one eyebrow rising, her mouth corners pulling back, her eyes on <Subject 3>; the window light leaves a pale edge on her right cheekbone; the sofa and the low table stay unchanged; and the woman with a loud, rising, small-town voice (S1) says at a quick pace: <d>[Chinese] 侄子说了算！</d>
+
+[Shot 4] At 00:05.900, close-up, slightly high angle, static; <Subject 1> keeps her chin up, her lower lip pressed flat, her eyelids narrowing to two slits, one slow breath lifting her shoulder edge, the phone still resting on her thigh; the window light stays a pale edge on her right cheekbone, her left cheek flat in shadow; the sofa and the floor lamp stay unchanged, and the movement stops and the picture holds still for the last second.
+
+overall_soundscape
+The lounge air carries a low ventilation hum through the whole segment; fabric creaks once as the sofa cushion takes her weight at 1.4 seconds; one thumbnail tap lands on the phone glass at 2.9 seconds; a keyboard clatters somewhere behind the partition; after the last phrase the room settles back into the ventilation hum.
+
+non_diegetic_music
+N/A

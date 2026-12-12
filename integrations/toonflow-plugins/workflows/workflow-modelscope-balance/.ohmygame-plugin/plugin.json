@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-modelscope-balance",
+  "version": "1.3.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "魔搭魔粒余额",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "integration"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-batch-connect",
+  "version": "1.6.3",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "批量连线",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "workflow"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "note": "项目级一张，全剧复用，顺序一次钉死，不按段/集重排。一个资产一张设定板（人物/场景为单张合板），一资产一画布节点；资产放「资产 · 第X季」画布，各集只引用编号，不重复出图。空槽必须放中性灰占位图，images 数组永远 9 元素，Picture N = images[N-1]。连线由技能批量完成，用户不手工拖线。规则见 references/12-canvas.md。",
+  "naming": {
+    "canvas_asset": "资产 · 第{season}季",
+    "canvas_episode": "EP0X · 第X集-{title}",
+    "node_pattern": "[类型] 编号 · 名称",
+    "node_character": "[人物] C01 · {name}-设定板",
+    "node_scene": "[场景] S01 · {name}-{light}",
+    "node_prop": "[道具] P01 · {name}",
+    "node_placeholder": "[空槽] {slot} · 占位",
+    "node_shot": "[分镜] T01 · {概述}",
+    "node_video": "[视频] T01 · {秒}s",
+    "node_compose": "[合成] EP01 · 完整视频"
+  },
+  "placeholder_image": { "aspect": "16:9", "size": "1024x576", "color": "#3A3A3A", "no_text": true },
+  "slots": [
+    { "slot": 1, "asset": "C01", "view": "设定板/主锁", "role": "主角", "empty": false },
+    { "slot": 2, "asset": "", "view": "", "role": "占位", "empty": true },
+    { "slot": 3, "asset": "", "view": "", "role": "占位", "empty": true },
+    { "slot": 4, "asset": "S01", "view": "场景设定板", "role": "主场景", "empty": false },
+    { "slot": 5, "asset": "", "view": "", "role": "占位", "empty": true },
+    { "slot": 6, "asset": "P01", "view": "道具板", "role": "关键道具", "empty": false },
+    { "slot": 7, "asset": "", "view": "", "role": "占位", "empty": true },
+    { "slot": 8, "asset": "", "view": "", "role": "占位", "empty": true },
+    { "slot": 9, "asset": "", "view": "", "role": "占位", "empty": true }
+  ],
+  "voice_slots": [
+    {
+      "slot": "V01",
+      "character": "C01",
+      "mode": "seed-audio | h3-auto",
+      "locked": true,
+      "voice_en": "（静态声音身份：年龄性别/音色/音区/共鸣/音量/语速/口音/默认情绪）"
+    }
+  ]
+}

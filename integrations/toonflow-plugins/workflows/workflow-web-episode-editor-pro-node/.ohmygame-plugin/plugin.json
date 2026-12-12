@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-web-episode-editor-pro-node",
+  "version": "0.2.87",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "剪辑台Pro",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "video"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

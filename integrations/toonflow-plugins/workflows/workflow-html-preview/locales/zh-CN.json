@@ -1,0 +1,6 @@
+{
+  "description": "在代码工作区安全预览项目 HTML 和 HTM 文件。",
+  "details": "Toonflow 文件拓展 · 原生工作流\n\n在代码工作区打开项目中的 HTML 或 HTM 文件，再选择「预览」。可检查页面排版和项目内关联的样式与图片。",
+  "example": "在当前电影项目使用「html预览」工作流。",
+  "skill.workflow-html-preview.description": "在代码工作区安全预览项目 HTML 和 HTM 文件。"
+}

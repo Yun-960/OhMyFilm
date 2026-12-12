@@ -1,0 +1,6 @@
+{
+  "description": "在魔搭官方控制台核对账户余额，使用 OhMyFilm 管理项目生成用量。",
+  "details": "Toonflow 节点 · 部分能力\n\n在魔搭账户控制台查询魔粒余额，在 OhMyFilm 的「设置 → 用量」查看工作室消耗。两处记录分别核对。\n\n魔粒余额由魔搭控制台提供。",
+  "example": "在当前电影项目使用「魔搭魔粒余额」工作流。",
+  "skill.workflow-modelscope-balance.description": "在魔搭官方控制台核对账户余额，使用 OhMyFilm 管理项目生成用量。"
+}

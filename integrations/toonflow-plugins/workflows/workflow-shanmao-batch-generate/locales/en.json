@@ -1,0 +1,5 @@
+{
+  "description": "Create or select independent media generation nodes in Asset Canvas. Review provider, source and prompt for each node, then open Generation Queue. Use Sequential when provider capacity is limited.",
+  "details": "Toonflow · Native workflow\n\nCreate or select independent media generation nodes in Asset Canvas. Review provider, source and prompt for each node, then open Generation Queue. Use Sequential when provider capacity is limited.",
+  "example": "Apply the 批量生成 workflow to this film project."
+}

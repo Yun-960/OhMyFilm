@@ -826,6 +826,7 @@ try {
     piAgentDirectory: process.env.PI_CODING_AGENT_DIR ?? path.join(app.getPath("userData"), "pi-agent"),
     pluginUiDirectory: app.isPackaged ? path.join(process.resourcesPath, "plugin-ui") : undefined,
     bundledPluginsDirectory: path.join(app.isPackaged ? process.resourcesPath : repositoryRoot, "integrations", "film-plugins"),
+    bundledToonflowPluginsDirectory: path.join(app.isPackaged ? process.resourcesPath : repositoryRoot, "integrations", "toonflow-plugins"),
     preinstalledPluginsDirectory: app.isPackaged
       ? path.join(process.resourcesPath, "preinstalled-plugins")
       : path.join(repositoryRoot, ".runtime", "film-plugins"),

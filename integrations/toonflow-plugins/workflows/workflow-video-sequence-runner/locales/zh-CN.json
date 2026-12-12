@@ -1,0 +1,6 @@
+{
+  "description": "按选定顺序串行运行画布中的视频生成任务。",
+  "details": "Toonflow 节点 · 原生工作流\n\n在资产画布选中视频生成节点，打开「生成队列」，选择「仅视频」和「串行」。查看逐项结果，再决定是否重试失败项。",
+  "example": "在当前电影项目使用「视频串行队列」工作流。",
+  "skill.workflow-video-sequence-runner.description": "按选定顺序串行运行画布中的视频生成任务。"
+}

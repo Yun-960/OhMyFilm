@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-volcengine-media-erase",
+  "version": "1.0.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "火山视频擦除",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "video"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

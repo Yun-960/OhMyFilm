@@ -1,0 +1,139 @@
+{
+  "_comment": "画布清单：canvas_lint.py 的唯一输入。技能在交付前生成此文件（人工填全或从画布工具回读），机检 FAIL=0 才允许出片。字段说明见 references/12-canvas.md 第九节。本模板是 8 段 / 60s / 24fps 的正确样例：8 个视频节点、9 槽全填、声槽已绑音频并逐段接线。",
+  "season": 2,
+  "episode": 1,
+  "episode_seconds": 60,
+  "fps": 24,
+  "canvas_name": "EP01 · 第1集-倒带·名字",
+  "asset_canvas_name": "资产 · 第二季",
+  "segment_count": 8,
+  "characters": ["C01"],
+  "missing_assets": [],
+  "voice_mode": "seed-audio",
+  "voice_slots": [
+    {
+      "slot": "V01",
+      "character": "C01",
+      "mode": "seed-audio",
+      "locked": true,
+      "node": "n10",
+      "audio_asset": "V01_C01_陈默.wav",
+      "has_audio": true
+    }
+  ],
+  "nodes": [
+    { "id": "n01", "label": "[人物] C01 · 陈默-设定板", "type": "image", "asset": "C01", "has_image": true, "preview_count": 1 },
+    { "id": "n02", "label": "[空槽] 2 · 占位", "type": "image", "asset": "", "has_image": true, "preview_count": 1 },
+    { "id": "n03", "label": "[空槽] 3 · 占位", "type": "image", "asset": "", "has_image": true, "preview_count": 1 },
+    { "id": "n04", "label": "[场景] S01 · 办公区-深夜", "type": "image", "asset": "S01", "has_image": true, "preview_count": 1 },
+    { "id": "n05", "label": "[空槽] 5 · 占位", "type": "image", "asset": "", "has_image": true, "preview_count": 1 },
+    { "id": "n06", "label": "[道具] P01 · 旧账本", "type": "image", "asset": "P01", "has_image": true, "preview_count": 1 },
+    { "id": "n07", "label": "[道具] P02 · 录音机", "type": "image", "asset": "P02", "has_image": true, "preview_count": 1 },
+    { "id": "n08", "label": "[空槽] 8 · 占位", "type": "image", "asset": "", "has_image": true, "preview_count": 1 },
+    { "id": "n09", "label": "[道具] P05 · 手机", "type": "image", "asset": "P05", "has_image": true, "preview_count": 1 },
+    { "id": "n10", "label": "[音频] V01 · 陈默", "type": "audio", "character": "C01", "has_audio": true },
+    { "id": "v01", "label": "[视频] T01 · 7s", "type": "video", "segment": "T01" },
+    { "id": "v02", "label": "[视频] T02 · 8s", "type": "video", "segment": "T02" },
+    { "id": "v03", "label": "[视频] T03 · 8s", "type": "video", "segment": "T03" },
+    { "id": "v04", "label": "[视频] T04 · 7s", "type": "video", "segment": "T04" },
+    { "id": "v05", "label": "[视频] T05 · 8s", "type": "video", "segment": "T05" },
+    { "id": "v06", "label": "[视频] T06 · 8s", "type": "video", "segment": "T06" },
+    { "id": "v07", "label": "[视频] T07 · 7s", "type": "video", "segment": "T07" },
+    { "id": "v08", "label": "[视频] T08 · 7s", "type": "video", "segment": "T08" },
+    { "id": "c01", "label": "[合成] EP01 · 完整视频", "type": "compose", "segment": "ALL" }
+  ],
+  "segments": [
+    {
+      "id": "T01", "duration": 7, "overview": "倒带重听",
+      "characters": ["C01"], "speakers": ["C01"],
+      "picture_refs": [1, 4, 7],
+      "images": [
+        "[人物] C01 · 陈默-设定板",
+        "[空槽] 2 · 占位",
+        "[空槽] 3 · 占位",
+        "[场景] S01 · 办公区-深夜",
+        "[空槽] 5 · 占位",
+        "[道具] P01 · 旧账本",
+        "[道具] P02 · 录音机",
+        "[空槽] 8 · 占位",
+        "[道具] P05 · 手机"
+      ],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    },
+    {
+      "id": "T02", "duration": 8, "overview": "父亲来电",
+      "characters": ["C01"], "speakers": ["C01"],
+      "picture_refs": [1, 4, 6, 9],
+      "images": [
+        "[人物] C01 · 陈默-设定板",
+        "[空槽] 2 · 占位",
+        "[空槽] 3 · 占位",
+        "[场景] S01 · 办公区-深夜",
+        "[空槽] 5 · 占位",
+        "[道具] P01 · 旧账本",
+        "[道具] P02 · 录音机",
+        "[空槽] 8 · 占位",
+        "[道具] P05 · 手机"
+      ],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    },
+    {
+      "id": "T03", "duration": 8, "overview": "（略）",
+      "characters": ["C01"], "speakers": ["C01"], "picture_refs": [1, 4],
+      "images": ["[人物] C01 · 陈默-设定板", "[空槽] 2 · 占位", "[空槽] 3 · 占位", "[场景] S01 · 办公区-深夜", "[空槽] 5 · 占位", "[道具] P01 · 旧账本", "[道具] P02 · 录音机", "[空槽] 8 · 占位", "[道具] P05 · 手机"],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    },
+    {
+      "id": "T04", "duration": 7, "overview": "（略）",
+      "characters": ["C01"], "speakers": ["C01"], "picture_refs": [1, 4],
+      "images": ["[人物] C01 · 陈默-设定板", "[空槽] 2 · 占位", "[空槽] 3 · 占位", "[场景] S01 · 办公区-深夜", "[空槽] 5 · 占位", "[道具] P01 · 旧账本", "[道具] P02 · 录音机", "[空槽] 8 · 占位", "[道具] P05 · 手机"],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    },
+    {
+      "id": "T05", "duration": 8, "overview": "（略）",
+      "characters": ["C01"], "speakers": ["C01"], "picture_refs": [1, 4],
+      "images": ["[人物] C01 · 陈默-设定板", "[空槽] 2 · 占位", "[空槽] 3 · 占位", "[场景] S01 · 办公区-深夜", "[空槽] 5 · 占位", "[道具] P01 · 旧账本", "[道具] P02 · 录音机", "[空槽] 8 · 占位", "[道具] P05 · 手机"],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    },
+    {
+      "id": "T06", "duration": 8, "overview": "（略）",
+      "characters": ["C01"], "speakers": ["C01"], "picture_refs": [1, 4],
+      "images": ["[人物] C01 · 陈默-设定板", "[空槽] 2 · 占位", "[空槽] 3 · 占位", "[场景] S01 · 办公区-深夜", "[空槽] 5 · 占位", "[道具] P01 · 旧账本", "[道具] P02 · 录音机", "[空槽] 8 · 占位", "[道具] P05 · 手机"],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    },
+    {
+      "id": "T07", "duration": 7, "overview": "（略）",
+      "characters": ["C01"], "speakers": ["C01"], "picture_refs": [1, 4],
+      "images": ["[人物] C01 · 陈默-设定板", "[空槽] 2 · 占位", "[空槽] 3 · 占位", "[场景] S01 · 办公区-深夜", "[空槽] 5 · 占位", "[道具] P01 · 旧账本", "[道具] P02 · 录音机", "[空槽] 8 · 占位", "[道具] P05 · 手机"],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    },
+    {
+      "id": "T08", "duration": 7, "overview": "（略）",
+      "characters": ["C01"], "speakers": ["C01"], "picture_refs": [1, 4],
+      "images": ["[人物] C01 · 陈默-设定板", "[空槽] 2 · 占位", "[空槽] 3 · 占位", "[场景] S01 · 办公区-深夜", "[空槽] 5 · 占位", "[道具] P01 · 旧账本", "[道具] P02 · 录音机", "[空槽] 8 · 占位", "[道具] P05 · 手机"],
+      "connected": true, "edge_count": 9,
+      "audio_refs": ["V01"], "audio_connected": true, "audio_edge_count": 1,
+      "subtitle": "none"
+    }
+  ],
+  "compose": {
+    "label": "[合成] EP01 · 完整视频",
+    "order": "T01,T02,T03,T04,T05,T06,T07,T08",
+    "subtitle": "none",
+    "fps": 24
+  }
+}

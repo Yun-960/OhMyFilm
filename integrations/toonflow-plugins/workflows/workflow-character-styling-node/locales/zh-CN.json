@@ -1,0 +1,6 @@
+{
+  "description": "保留角色参考图，通过图像编辑生成不同服装和造型。",
+  "details": "Toonflow 节点 · 需要配置\n\n在图像编辑里选用已确认的角色参考图，描述要更换的服装、妆造或配件，保留角色身份和构图，再并排对比候选。",
+  "example": "在当前电影项目使用「换装捏人」工作流。",
+  "skill.workflow-character-styling-node.description": "保留角色参考图，通过图像编辑生成不同服装和造型。"
+}

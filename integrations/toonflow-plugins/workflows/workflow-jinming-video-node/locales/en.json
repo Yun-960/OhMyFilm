@@ -1,0 +1,5 @@
+{
+  "description": "Use Film to plan scenes and shots. Choose approved reference images, configure the video model and shot duration, then generate and select a take.",
+  "details": "Toonflow · Configuration required\n\nUse Film to plan scenes and shots. Choose approved reference images, configure the video model and shot duration, then generate and select a take.\n\nThis workflow uses OhMyFilm's provider pipeline; JinMing's local host is not bundled.",
+  "example": "Apply the JinMing · 导演链 workflow to this film project."
+}

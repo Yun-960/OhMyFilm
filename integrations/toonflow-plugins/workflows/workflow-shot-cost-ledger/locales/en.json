@@ -1,0 +1,5 @@
+{
+  "description": "Use estimate_shot_budget with the planned shot durations, attempts and rate. Use compare_shot_trials to compare estimates, and check actual model consumption in Settings → Usage. Keep quotes and actual charges distinct.",
+  "details": "Toonflow · Native workflow\n\nUse estimate_shot_budget with the planned shot durations, attempts and rate. Use compare_shot_trials to compare estimates, and check actual model consumption in Settings → Usage. Keep quotes and actual charges distinct.",
+  "example": "Apply the 漫剧镜头成本台账 workflow to this film project."
+}

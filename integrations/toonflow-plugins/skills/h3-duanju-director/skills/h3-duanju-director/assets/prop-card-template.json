@@ -1,0 +1,23 @@
+{
+  "id": "P01",
+  "name": "（道具名）",
+  "scale": "handheld",
+  "summary": "戏剧功能：这个物件推动什么情节、承载什么情绪或证据；谁拿着、在哪场戏出现。",
+  "anchors": [
+    { "name": "（锚点1）", "desc": "（位置、材质、颜色、新旧状态）" },
+    { "name": "（锚点2）", "desc": "" },
+    { "name": "（锚点3）", "desc": "" }
+  ],
+  "states": [
+    { "state": "（状态名，如：拿着）", "prompt_en": "A [object] at handheld/tabletop scale, [state], on pure white: [锚点可见特征], [材质与新旧], no hands, no people, pure white background" }
+  ],
+  "relatedScenes": ["S01"],
+  "carriedBy": "（谁持有/存放于何处）",
+  "image": {
+    "prompt_en": "A [object] at [scale] on pure white, three-quarter view with absolutely no hands and no people: [锚点], weathered lived-in materials where worn, no legible characters",
+    "negative_en": "hands, fingers, arms, people, human figures, any person, readable text, legible characters, watermark, signature, oversaturated colours, warped perspective, melted geometry, floating objects",
+    "sheet_en": "Prop reference sheet at [scale] on pure white background: 16:9 horizontal layout with an L-shaped detail border, the master view in the upper-left at about 72 percent width and 70 percent height, the right column holds 2 detail panels and the bottom row holds 3 detail panels, separated by thin hairlines, nothing invented that is not present in the master view, no hands and no people anywhere, pure white background in every panel for clean cut-out",
+    "tags": ["prop sheet", "[object type]", "pure white background", "[scale]", "[condition]"]
+  },
+  "usage": { "episodes": [], "beats": [] }
+}

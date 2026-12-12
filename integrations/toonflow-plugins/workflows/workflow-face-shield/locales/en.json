@@ -1,0 +1,5 @@
+{
+  "description": "Use mask_film_video_regions with the project clip, time windows, and rectangles. Review before exporting.",
+  "details": "Toonflow · Partial support\n\nUse mask_film_video_regions with the project clip, time windows, and rectangles. Review before exporting.\n\nThe adapter requires the person to specify regions and timings.",
+  "example": "Apply the 人脸遮挡 workflow to this film project."
+}

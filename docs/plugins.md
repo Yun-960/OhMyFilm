@@ -36,14 +36,13 @@ lists its keywords; picking one searches for it. An
 installed plugin without an icon shows its first letter on a colour its id
 picks (`PluginMonogram`), and `ohmygame-plugin check` warns about it.
 
-### Local Toonflow library
+### Toonflow library
 
-In a source checkout, **Plugins → Discover** includes the Toonflow library
-prepared in `.runtime/toonflow-plugins/`. Search for **Toonflow** or for the
-marketplace name. Open a card to read its supported workflow and select a Film
-project to try it. Skill packages carry adapted instructions and references.
-Node, tool, and file-extension cards use OhMyFilm's native features and show
-any steps that need provider configuration or have a limited equivalent.
+**Plugins → Discover** includes the [bundled Toonflow adaptations](../integrations/toonflow-plugins/NOTICE.md).
+Search for **Toonflow** or a marketplace name. The library contains 26 Skills
+and 36 workflow cards based on the marketplace's nodes, tools, and file
+extensions. Open a card for its OhMyFilm workflow, requirements, and limits,
+then select a Film project to use it.
 
 Equivalent workflows share one listing. This covers the generation queue,
 comic-drama production, face masking, and 3D direction. Project-specific
@@ -54,19 +53,19 @@ In Simplified Chinese, the store and composer use the Chinese Skill
 descriptions supplied by a pack. Opening a Skill shows its translated usage
 guide when the pack ships a `SKILL.zh-CN.md` alongside `SKILL.md`.
 
-The preparation scripts read the verified download inventory and original
-packages under `.runtime/toonflow-market-downloads/`:
+The optional preparation scripts use separately acquired packages and a
+verified inventory under `.runtime/toonflow-market-downloads/`:
 
 ```bash
 bun scripts/prepare-toonflow-skills.ts
 bun scripts/prepare-toonflow-workflows.ts
 ```
 
-Restart the studio after preparing the library. The catalog accepts only
-Skill contributions without runtime entrypoints or permission grants. The
-original downloads and locally prepared packages remain in the ignored
-runtime directory. The preparation receipts record each source SHA-256, the
-local package version, and files omitted from the Skill conversion.
+Restart the studio to load those local adaptations from
+`.runtime/toonflow-plugins/`. For the same plugin ID and version, the local
+adaptation takes precedence over the bundled copy. The catalog accepts static
+Skill contributions. Downloaded original packages, local adaptations, and
+preparation receipts are stored in the ignored runtime directory.
 
 The marks beside a plugin's name are defined once (`src/renderer/plugin-marks.tsx`).
 **Official** is the only icon: a solid blue seal on OhMyGame's own plugins,

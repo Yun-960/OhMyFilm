@@ -1,0 +1,5 @@
+{
+  "displayName": "NGGAIGC",
+  "description": "Use the NGGAIGC workflow references to plan a Film pipeline with the configured OhMyFilm tools.",
+  "example.1": "Apply the NGGAIGC workflow to this film project."
+}

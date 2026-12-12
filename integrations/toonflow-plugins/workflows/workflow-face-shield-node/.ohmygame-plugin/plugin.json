@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-face-shield-node",
+  "version": "1.4.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "人脸遮挡",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "video"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

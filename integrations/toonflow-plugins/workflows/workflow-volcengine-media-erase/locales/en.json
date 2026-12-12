@@ -1,0 +1,5 @@
+{
+  "description": "Use mask_film_video_regions on a project media file with the person's rectangles and time windows. Save a separate derivative and inspect the result.",
+  "details": "Toonflow · Partial support\n\nUse mask_film_video_regions on a project media file with the person's rectangles and time windows. Save a separate derivative and inspect the result.\n\nLocal masking does not perform the provider's object removal or inpainting.",
+  "example": "Apply the 火山视频擦除 workflow to this film project."
+}

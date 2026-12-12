@@ -1,0 +1,5 @@
+{
+  "displayName": "sd-asset-engine",
+  "description": "Extract recurring characters, props, and locations and track the approved references used by Film shots.",
+  "example.1": "Apply the sd-asset-engine workflow to this film project."
+}

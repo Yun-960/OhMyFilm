@@ -68,6 +68,17 @@ extraResources:
         - film-*/README.md
         - film-*/LICENSE*
         - film-*/NOTICE*
+  - from: integrations/toonflow-plugins
+    to: integrations/toonflow-plugins
+    filter:
+      - NOTICE.md
+      - "{skills,workflows}/*/.ohmygame-plugin/plugin.json"
+      - "{skills,workflows}/*/locales/{en,zh-CN}.json"
+      - "{skills,workflows}/*/skills/**/*.{md,txt,json}"
+      - "{skills,workflows}/*/skills/**/{LICENSE,LICENSE-Toonflow}"
+      - "{skills,workflows}/*/{README.md,NOTICE.md,LICENSE,LICENSE.md,LICENSE.txt,LICENSE-Toonflow}"
+      - "!**/{node_modules,dist,runtime,scripts}/**"
+      - "!{skills,workflows}/*/skills/**/{package,plugin,team}.json"
   - from: .runtime/film-plugins
     to: preinstalled-plugins
   # Match from the parent so electron-builder retains Node's root node_modules.

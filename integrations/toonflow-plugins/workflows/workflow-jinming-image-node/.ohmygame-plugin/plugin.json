@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-jinming-image-node",
+  "version": "1.1.5",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "JinMing · 本地生图",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "art"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

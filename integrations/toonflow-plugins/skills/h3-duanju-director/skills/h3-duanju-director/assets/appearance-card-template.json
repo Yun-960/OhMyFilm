@@ -1,0 +1,64 @@
+{
+  "id": "C01",
+  "name": "（内部使用，不出现在任何出图/视频提示词里）",
+  "look": "BASE_LIVE",
+  "layers": {
+    "L1_bone_face": {
+      "text": "（脸型轮廓、颧骨、下颌、额头；左右略不对称处）",
+      "en": "（English equivalent）",
+      "source": "stated",
+      "destination": "image_static"
+    },
+    "L2_features": {
+      "text": "（眼型/眼皮/眉形、鼻、唇、耳、牙；年龄纹路顺表情肌走向）",
+      "en": "（English equivalent）",
+      "source": "stated",
+      "destination": "image_static"
+    },
+    "L3_hair": {
+      "text": "（发型、长度、卷直、发色、发根、发际线、碎发；胡须/体毛）",
+      "en": "（English equivalent）",
+      "source": "stated",
+      "destination": "image_static"
+    },
+    "L4_build": {
+      "text": "（身高比例、胖瘦、肩背、站姿、躯干与四肢比例）",
+      "en": "（English equivalent）",
+      "source": "stated",
+      "destination": "image_static"
+    },
+    "L5_skin": {
+      "text": "（肤色基调、毛孔、皱纹分布、干/油、瑕疵、绒毛、皮下血色；写实档质感参数见 realistic-look.json）",
+      "en": "（English equivalent）",
+      "source": "stated",
+      "destination": "image_static"
+    },
+    "L6_outfit": {
+      "default": {
+        "top": { "text": "（上衣：形制 → 面料 → 收边配饰 → 使用痕迹）", "en": "（English equivalent）", "source": "stated" },
+        "bottom": { "text": "（下装、鞋履）", "en": "（English equivalent）", "source": "stated" },
+        "details": [
+          { "slot": "neck", "text": "（领口/最上扣）", "en": "（English equivalent）" },
+          { "slot": "hair", "text": "（发间细节）", "en": "（English equivalent）" },
+          { "slot": "feet", "text": "（鞋与裤脚/裙摆）", "en": "（English equivalent）" }
+        ]
+      },
+      "variants": [
+        { "label": "（场次装束名，如：正装/狼狈态）", "text": "（与常态的差异处）", "en": "（English equivalent）" }
+      ]
+    },
+    "L7_markers": {
+      "text": "（首饰、手表、包、疤痕、纹身、眼镜、固定随身物；至少一处识别锚点）",
+      "en": "（English equivalent）",
+      "source": "stated",
+      "destination": "image_static"
+    },
+    "L8_mannerisms": {
+      "text": "（姿态小动作、步态、表情习惯、手势；动态层，只进视频正文，不进静态图）",
+      "en": "（English equivalent）",
+      "source": "stated",
+      "destination": "video_body"
+    }
+  },
+  "anchor": "（全片唯一识别锚点：拿掉它就认不出这个人；可画、可认、可核对）"
+}

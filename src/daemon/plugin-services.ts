@@ -232,6 +232,8 @@ export interface PluginServicesOptions {
   hosts?: ExtensionHostOptions;
   /** The plugins that ship with the app, indexed by `ready()` before anything is served. */
   bundled?: string;
+  /** Static Toonflow adaptations that ship with the studio. */
+  bundledToonflow?: string;
   /** Local documentation-only Toonflow adaptations prepared from the person's downloads. */
   localToonflow?: string;
   /** IDs moving to preinstalled packages retain state but no longer load from bundled folders. */
@@ -324,7 +326,7 @@ export class PluginServices {
   readonly #copies = new Map<string, CarriedCopies>();
   /** Holds each plugin's data folder, `<publisher>/<name>`. */
   readonly dataDirectory: string;
-  readonly #bundled: Pick<PluginServicesOptions, "bundled" | "localToonflow" | "onBundledError" | "bundledReplacements">;
+  readonly #bundled: Pick<PluginServicesOptions, "bundled" | "bundledToonflow" | "localToonflow" | "onBundledError" | "bundledReplacements">;
   #files: Promise<void> | undefined;
   #loaded: Promise<void> | undefined;
   readonly #listeners = new Set<(folder?: string) => void>();
@@ -375,10 +377,13 @@ export class PluginServices {
    * plugin on a fresh start.
    */
   ready(): Promise<void> {
-    const { bundled, localToonflow, onBundledError } = this.#bundled;
+    const { bundled, bundledToonflow, localToonflow, onBundledError } = this.#bundled;
     this.#loaded ??= this.#load().then(async () => {
       if (bundled) await this.addBundled(bundled).catch((error: unknown) => onBundledError?.(error));
-      if (localToonflow) await this.#indexLocalToonflow(localToonflow).catch((error: unknown) => onBundledError?.(error));
+      // A locally prepared package takes precedence when it has the same ID and version.
+      for (const directory of [bundledToonflow, localToonflow]) {
+        if (directory) await this.#indexToonflow(directory).catch((error: unknown) => onBundledError?.(error));
+      }
       await this.#consolidateManagedVersions();
     });
     this.#loaded.catch(() => (this.#loaded = undefined));
@@ -1229,8 +1234,8 @@ export class PluginServices {
     return results;
   }
 
-  /** The local catalog contains Skills that call native studio tools, with no plugin runtime or grants. */
-  async #indexLocalToonflow(directory: string): Promise<void> {
+  /** Toonflow packages contribute Skills that call native studio tools, with no plugin runtime or grants. */
+  async #indexToonflow(directory: string): Promise<void> {
     const current = new Set<string>();
     const previous = this.index.entries().filter((entry) => {
       const relative = path.relative(directory, entry.root);

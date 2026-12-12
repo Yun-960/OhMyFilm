@@ -1,0 +1,5 @@
+{
+  "description": "Use the film-video-direction Skill. Build a focused prompt with the subject, decisive action, camera, framing, light, duration, and continuity constraints. Adapt language and supported controls to the selected model.",
+  "details": "Toonflow · Native workflow\n\nUse the film-video-direction Skill. Build a focused prompt with the subject, decisive action, camera, framing, light, duration, and continuity constraints. Adapt language and supported controls to the selected model.",
+  "example": "Apply the 导演之眼 · 提示词润色 workflow to this film project."
+}

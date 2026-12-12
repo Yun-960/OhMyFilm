@@ -1,0 +1,5 @@
+{
+  "description": "Extract the final usable frame of the prior take using the Film frame-analysis tools. Select it as a reference for the next shot in Film. For start/end control, choose a model and mode that explicitly support both endpoints.",
+  "details": "Toonflow · Configuration required\n\nExtract the final usable frame of the prior take using the Film frame-analysis tools. Select it as a reference for the next shot in Film. For start/end control, choose a model and mode that explicitly support both endpoints.",
+  "example": "Apply the 视频尾帧/视频结尾参考 workflow to this film project."
+}

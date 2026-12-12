@@ -1,0 +1,5 @@
+{
+  "description": "Run the approved workflow in the person's existing ComfyUI instance. Import its generated image or video into the Film shot or Asset Canvas. Record the workflow and model settings with the candidate.",
+  "details": "Toonflow · Partial support\n\nRun the approved workflow in the person's existing ComfyUI instance. Import its generated image or video into the Film shot or Asset Canvas. Record the workflow and model settings with the candidate.\n\nArbitrary ComfyUI graphs are not run inside the studio.",
+  "example": "Apply the ComfyUI 本地工作流 workflow to this film project."
+}

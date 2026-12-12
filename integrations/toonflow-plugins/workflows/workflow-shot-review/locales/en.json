@@ -1,0 +1,5 @@
+{
+  "description": "Use review_film_video on the selected project video. Use compare_film_dialogue only with supplied script and transcript. Record timecodes for fixes and keep provider generation a separate decision.",
+  "details": "Toonflow · Native workflow\n\nUse review_film_video on the selected project video. Use compare_film_dialogue only with supplied script and transcript. Record timecodes for fixes and keep provider generation a separate decision.",
+  "example": "Apply the 视频自动审片 workflow to this film project."
+}

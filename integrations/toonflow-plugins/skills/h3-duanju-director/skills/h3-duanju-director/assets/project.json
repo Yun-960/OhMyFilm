@@ -1,0 +1,51 @@
+{
+  "title": "（项目名）",
+  "era": {
+    "era": "（年代/朝代：当代/民国/某朝/架空）",
+    "region": "（地域：城市/乡镇/乡村）",
+    "season_weather": "（季节与天气基调）",
+    "setting_type": "（室内为主/室外为主/混合）",
+    "material_system": "（器物材质体系）",
+    "costume_system": "（服制体系，移交人物卡）",
+    "clues": ["（人名/地名/称谓/器物/货币/饮食/节令/建筑/交通工具线索）"],
+    "source": "stated"
+  },
+  "season": 1,
+  "episode_count": 0,
+  "episode_seconds": 60,
+  "aspect": "9:16",
+  "mode": "ref2va",
+  "style_base": "BASE_LIVE",
+  "segment_seconds": [],
+  "canvas": {
+    "_comment": "画布工程（v1.1）：三层画布 + 一资产一节点 + 自动连线 + 不自动生成。规则见 references/12-canvas.md",
+    "season_canvas": "资产 · 第2季",
+    "episode_canvas_pattern": "EP0X · 第X集-{title}",
+    "asset_shared_across_episodes": true,
+    "node_naming_pattern": "[类型] 编号 · 名称",
+    "placeholder_image": "[空槽] N-占位",
+    "slot_count": 9,
+    "auto_connect": true,
+    "auto_generate": false,
+    "subtitle": "none"
+  },
+  "space_anchor": {},
+  "voice_slots": {
+    "V01": {
+      "character": "C01",
+      "name": "（角色名）",
+      "mode": "seed-audio",
+      "audio_asset": "（音频资产引用）",
+      "locked": true
+    }
+  },
+  "slot_map": {},
+  "asset_registry": {
+    "_comment": "项目级资产库：一资产一节点，图生成一次后挂到 Toonflow「资产 · 第X季」画布，各集复用，不重复生成。编号与 slot_map 一致。节点名 `[类型] 编号 · 名称`。",
+    "C01": { "kind": "character", "label": "（角色名）", "locked_images": { "front-full": "（图引用/槽位）", "face-front": "（图引用/槽位）" }, "first_ep": 1, "status": "locked" },
+    "S01": { "kind": "scene", "label": "（场景名）", "locked_images": { "main": "（图引用/槽位）" }, "first_ep": 1, "status": "locked" },
+    "P01": { "kind": "prop", "label": "（道具名）", "locked_images": { "main": "（图引用/槽位）" }, "first_ep": 1, "status": "locked" }
+  },
+  "written_carrier": "screen-off",
+  "status": {}
+}

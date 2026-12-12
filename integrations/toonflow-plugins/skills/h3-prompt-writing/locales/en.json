@@ -1,0 +1,5 @@
+{
+  "displayName": "MiniMax H3 提示词写作技能包",
+  "description": "Convert a shot brief and approved references into a model-ready video prompt and review its consistency.",
+  "example.1": "Apply the MiniMax H3 提示词写作技能包 workflow to this film project."
+}

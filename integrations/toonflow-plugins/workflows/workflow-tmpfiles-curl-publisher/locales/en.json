@@ -1,0 +1,5 @@
+{
+  "description": "Locate the project files to deliver. Use the local asset export workflow to prepare copies. Ask for a destination and explicit approval before sending files to an external provider.",
+  "details": "Toonflow · Partial support\n\nLocate the project files to deliver. Use the local asset export workflow to prepare copies. Ask for a destination and explicit approval before sending files to an external provider.\n\nAutomatic public temporary hosting is not included.",
+  "example": "Apply the 本地素材发布（curl） workflow to this film project."
+}

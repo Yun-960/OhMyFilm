@@ -1,0 +1,6 @@
+{
+  "displayName": "MiniMax H3 提示词写作技能包",
+  "description": "根据镜头意图和参考素材编写 MiniMax H3 视频提示词，明确动作、摄影和生成参考模式。",
+  "example.1": "为这个镜头写一版 H3 首尾帧提示词，并列出所需参考图。",
+  "skill.h3-prompt-writing.description": "根据镜头意图和参考素材编写 MiniMax H3 视频提示词，明确动作、摄影和生成参考模式。"
+}

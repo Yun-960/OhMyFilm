@@ -1,0 +1,6 @@
+{
+  "description": "通过已配置的外部 Agent 或 MCP 连接协作。",
+  "details": "Toonflow 工具 · 需要配置\n\n在「设置 → 连接」选择已授权的 MCP 服务，或在项目中使用已经配置的外部智能体。启动工作前确认使用哪个连接。\n\n此入口通过 MCP 或外部智能体协作，WorkBuddy 扫码登录需在原服务完成。",
+  "example": "在当前电影项目使用「WorkBuddy 连接」工作流。",
+  "skill.workflow-workbuddy-connect.description": "通过已配置的外部 Agent 或 MCP 连接协作。"
+}

@@ -1,0 +1,6 @@
+{
+  "description": "准备媒体交付包，并检查远程服务需要的文件和地址。",
+  "details": "Toonflow 工具 · 部分能力\n\n找出需要发布的素材，核对服务要求的格式、大小和地址。保留本地交付副本，确认上传目标后使用已授权的发布服务。\n\n此入口用于整理交付素材，APIPATH 托管需在对应服务完成。",
+  "example": "在当前电影项目使用「APIPATH 本地素材发布」工作流。",
+  "skill.workflow-apipath-public-media.description": "准备媒体交付包，并检查远程服务需要的文件和地址。"
+}

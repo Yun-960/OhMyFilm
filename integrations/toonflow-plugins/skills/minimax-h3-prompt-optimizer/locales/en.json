@@ -1,0 +1,5 @@
+{
+  "displayName": "minimaxh3",
+  "description": "Convert a shot brief and approved references into a model-ready video prompt and review its consistency.",
+  "example.1": "Apply the minimaxh3 workflow to this film project."
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Use Settings → Models to configure and test a compatible provider that the person is authorized to access. Select that model in the composer.",
+  "details": "Toonflow · Configuration required\n\nUse Settings → Models to configure and test a compatible provider that the person is authorized to access. Select that model in the composer.\n\nNo free quota, browser-session reuse, or provider account rotation is supplied.",
+  "example": "Apply the 免费对话连接 workflow to this film project."
+}

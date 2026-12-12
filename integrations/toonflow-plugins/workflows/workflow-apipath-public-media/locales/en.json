@@ -1,0 +1,5 @@
+{
+  "description": "Identify the asset for delivery, its owner, and the provider's documented media URL requirements. Prepare a local copy. Use the person's approved upload service only when the intended destination and upload were explicitly requested.",
+  "details": "Toonflow · Partial support\n\nIdentify the asset for delivery, its owner, and the provider's documented media URL requirements. Prepare a local copy. Use the person's approved upload service only when the intended destination and upload were explicitly requested.\n\nAPIPATH hosting and automatic upload are not included.",
+  "example": "Apply the APIPATH 本地素材发布 workflow to this film project."
+}

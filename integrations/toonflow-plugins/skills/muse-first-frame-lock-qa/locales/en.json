@@ -1,0 +1,5 @@
+{
+  "displayName": "Muse首帧审核",
+  "description": "Review the opening frame against the approved reference and record a concrete pass, revise, or insufficient-evidence decision.",
+  "example.1": "Apply the Muse首帧审核 workflow to this film project."
+}

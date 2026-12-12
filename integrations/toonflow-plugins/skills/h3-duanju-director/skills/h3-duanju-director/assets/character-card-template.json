@@ -1,0 +1,35 @@
+{
+  "source": "（剧本名/项目名）",
+  "lang": "zh",
+  "characters": [
+    {
+      "id": "C01",
+      "name": "（原文最常用称呼）",
+      "aliases": [],
+      "importance": "protagonist",
+      "oneLiner": "（身份 + 核心处境/矛盾，一句话）",
+      "identity": {
+        "age": "（年龄区间，如：约三十出头）",
+        "gender": "（男/女）",
+        "text": "（职业、年代地域、与主线关系，中文）",
+        "en": "（English equivalent, reused downstream for image/video prompts）",
+        "source": "stated"
+      },
+      "desire": "（本阶段外部目标：要拿到什么）",
+      "need": "（内在缺失，可空）",
+      "fear": "（软肋：怕失去什么，可空）",
+      "secret": "（隐瞒的底牌：谁不知道/藏什么，可空）",
+      "bottomLine": "（不可让步的底线，可空）",
+      "personality": ["（性格词1）", "（性格词2）", "（性格词3）"],
+      "temperament": "（默认状态 + 对人对事的反应方式，静态基调）",
+      "catchphrase": "（口头禅/惯用句式/尾音/口音习惯，可空；移交声槽表）",
+      "habits": ["（姿态/小动作/步态/表情习惯；动态层，进视频正文，不进静态图）"],
+      "relationships": [
+        { "name": "C02", "relation": "（关系性质）", "stance": "（盟友/对手/利用/亏欠/依附/暗中提防）" }
+      ],
+      "arc": "（起点状态 → 终点状态；单集角色可空）",
+      "appearanceIndex": "（年龄段/身形/唯一识别锚点一句；详细分层移交形态描述块）",
+      "evidence": ["（逐字引文，原文语言；没有则空数组）"]
+    }
+  ]
+}

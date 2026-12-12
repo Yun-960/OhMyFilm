@@ -1,0 +1,29 @@
+{
+  "id": "toonflow-local/workflow-apipath-public-media",
+  "version": "1.0.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "APIPATH 本地素材发布",
+  "description": "%description%",
+  "longDescription": "%details%",
+  "appliesTo": [
+    "film"
+  ],
+  "activation": "project",
+  "categories": [
+    "integration"
+  ],
+  "keywords": [
+    "Toonflow"
+  ],
+  "examples": [
+    "%example%"
+  ],
+  "links": {
+    "homepage": "https://api.toonflow.net/console/plugIn"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

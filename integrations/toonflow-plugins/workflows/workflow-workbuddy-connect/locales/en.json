@@ -1,0 +1,5 @@
+{
+  "description": "Open Settings → Connections for an explicitly authorized MCP server, or use the project's External Agent integration. Choose a configured connection before starting.",
+  "details": "Toonflow · Configuration required\n\nOpen Settings → Connections for an explicitly authorized MCP server, or use the project's External Agent integration. Choose a configured connection before starting.\n\nThe Toonflow WorkBuddy QR sign-in and browser session reuse are not implemented.",
+  "example": "Apply the WorkBuddy 连接 workflow to this film project."
+}

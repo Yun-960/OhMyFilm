@@ -1,0 +1,5 @@
+{
+  "description": "Use convert_film_source_text with a project-relative DOCX, EPUB, KEPUB, UTF-8 TXT, Markdown, HTML, XHTML or FB2 file. Save a new TXT or Markdown copy and inspect it before developing a script.",
+  "details": "Toonflow · Partial support\n\nUse convert_film_source_text with a project-relative DOCX, EPUB, KEPUB, UTF-8 TXT, Markdown, HTML, XHTML or FB2 file. Save a new TXT or Markdown copy and inspect it before developing a script.\n\nPDF, OCR, DRM and MOBI are outside the native converter.",
+  "example": "Apply the 小说转换器 workflow to this film project."
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Open a TXT, Markdown or Fountain screenplay with numbered episode headings in the Code workspace. Use Script episodes to preview each episode, or use split_film_episodes to save selected episode text in the project.",
+  "details": "Toonflow · Partial support\n\nOpen a TXT, Markdown or Fountain screenplay with numbered episode headings in the Code workspace. Use Script episodes to preview each episode, or use split_film_episodes to save selected episode text in the project.\n\nThe workflow uses the project source editor and does not load the upstream standalone rich editor or its format.",
+  "example": "Apply the 剧本分集编辑器 workflow to this film project."
+}

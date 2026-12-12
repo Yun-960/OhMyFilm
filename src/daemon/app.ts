@@ -229,6 +229,7 @@ export interface AppOptions {
   modelDiscoveryFetch?: typeof fetch;
   createModelRuntime?: () => Promise<ModelRuntime>;
   bundledPluginsDirectory?: string;
+  bundledToonflowPluginsDirectory?: string;
   localToonflowPluginsDirectory?: string;
   /** The `@ohmygame/plugin-ui` package that plugin pages load their styles and bridge from. */
   pluginUiDirectory?: string;
@@ -841,6 +842,7 @@ export function createApp(options: AppOptions = {}) {
   /** Plugins: their index, the person's decisions, and the hosts that run native code. */
   // Desktop and standalone hosts supply the directory with the studio's built-in Skill plugins.
   const bundledPlugins = options.bundledPluginsDirectory;
+  const bundledToonflowPlugins = options.bundledToonflowPluginsDirectory;
   const localToonflowPlugins = options.localToonflowPluginsDirectory;
   // Plugins' `appliesTo` matches what a folder's project is in the app (a Web
   // game, an Asset Canvas), which its `ohmygame.json` doesn't tell apart.
@@ -873,6 +875,7 @@ export function createApp(options: AppOptions = {}) {
     settingsWrites,
     directory: path.join(dataDirectory, "plugin-store"),
     bundled: bundledPlugins,
+    bundledToonflow: bundledToonflowPlugins,
     localToonflow: localToonflowPlugins,
     bundledOff: BUNDLED_PLUGINS_OFF,
     bundledReplacements: () => preinstalledPlugins.bundledReplacements(),
@@ -1877,7 +1880,7 @@ export function createApp(options: AppOptions = {}) {
   const storeReply = (reply: { code(status: number): { send(body: unknown): unknown } }, cause: unknown) =>
     reply.code(cause instanceof PluginReleaseError || cause instanceof PluginConfigurationError ? 400 : 409).send({ error: cause instanceof Error ? cause.message : String(cause) });
   // Bundled plugins are indexed where the app keeps them and come back when it starts, so they only turn off.
-  const bundledPluginEntry = (root: string) => [bundledPlugins, localToonflowPlugins].some((directory) => {
+  const bundledPluginEntry = (root: string) => [bundledPlugins, bundledToonflowPlugins, localToonflowPlugins].some((directory) => {
     if (!directory) return false;
     const inside = path.relative(directory, root);
     return !!inside && inside.split(path.sep)[0] !== ".." && !path.isAbsolute(inside);

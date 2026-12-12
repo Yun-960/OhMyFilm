@@ -1,0 +1,5 @@
+{
+  "description": "In the Asset Canvas select the video generation nodes, open Generation Queue and use the video-only sequential mode. Review progress and failed items before retrying.",
+  "details": "Toonflow · Native workflow\n\nIn the Asset Canvas select the video generation nodes, open Generation Queue and use the video-only sequential mode. Review progress and failed items before retrying.",
+  "example": "Apply the 视频串行队列 workflow to this film project."
+}

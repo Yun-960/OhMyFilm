@@ -1,0 +1,5 @@
+{
+  "description": "Use the Code workspace file explorer to locate the project's exact path. Confirm the intended file in the existing Delete action. Review references before removing any asset.",
+  "details": "Toonflow · Partial support\n\nUse the Code workspace file explorer to locate the project's exact path. Confirm the intended file in the existing Delete action. Review references before removing any asset.\n\nThe original tool's enhanced batch or cross-directory deletion is not included.",
+  "example": "Apply the 文件删除增强 workflow to this film project."
+}

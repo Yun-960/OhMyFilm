@@ -1,0 +1,5 @@
+{
+  "description": "Use join_film_clips with the ordered project-relative clip paths and a new output name. Review the cut and the output audio.",
+  "details": "Toonflow · Native workflow\n\nUse join_film_clips with the ordered project-relative clip paths and a new output name. Review the cut and the output audio.",
+  "example": "Apply the 视频拼接 workflow to this film project."
+}

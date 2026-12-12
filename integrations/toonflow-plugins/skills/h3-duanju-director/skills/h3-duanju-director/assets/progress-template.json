@@ -1,0 +1,50 @@
+{
+  "_comment": "进度状态机：跨会话、跨天不丢进度。技能每轮开工第一件事读它，回一句『第X集·第N步·接着T0K』。规则见 references/12-canvas.md 第十一节。",
+  "project": "（剧名·季）",
+  "season": 2,
+  "updated_at": "（YYYY-MM-DD HH:MM）",
+  "current_ep": 1,
+  "current_stage": 9,
+  "stage_names": {
+    "0": "G0 立项锁",
+    "1": "剧本拆解",
+    "2": "角色卡",
+    "3": "形态卡",
+    "4": "资产设定板提示词（人审1）",
+    "5": "子镜表",
+    "6": "镜头与光位",
+    "7": "英文六段式（人审2）",
+    "8": "清洗机检",
+    "9": "画布工程",
+    "10": "分段出片",
+    "11": "按序合并"
+  },
+  "gates": {
+    "asset_prompt_approved": false,
+    "asset_images_qc_passed": false,
+    "video_prompt_approved": false,
+    "lint_fail_zero": false,
+    "canvas_lint_fail_zero": false
+  },
+  "episodes": {
+    "EP01": {
+      "stage": 9,
+      "segments_total": 8,
+      "done_segments": ["T01"],
+      "failed_segments": [],
+      "pending_assets": ["C02"],
+      "retry": { "T01": 1 },
+      "cost": { "images": 0, "videos": 0, "note": "（接口未返报价则记 0 并标注 unknown）" },
+      "blocked_by": "缺 C02 定妆板，视频节点锁定中"
+    },
+    "EP02": { "stage": 0, "segments_total": 0, "done_segments": [], "pending_assets": [], "retry": {}, "cost": {} }
+  },
+  "last_interrupt": {
+    "at": "（YYYY-MM-DD HH:MM）",
+    "ep": "EP01",
+    "segment": "T02",
+    "reason": "画布关闭 / 用户停止",
+    "resume_hint": "先 getGenerationStatus 核对 T02，再决定续跑或重跑"
+  },
+  "blacklist_ref": "（同目录 blacklist.md 路径）"
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Send the person to the ModelScope account console for their balance. Use Settings → Usage for OhMyFilm job usage. Keep the two figures separate.",
+  "details": "Toonflow · Partial support\n\nSend the person to the ModelScope account console for their balance. Use Settings → Usage for OhMyFilm job usage. Keep the two figures separate.\n\nOhMyFilm does not query the Magic Beans balance or read the browser's account session.",
+  "example": "Apply the 魔搭魔粒余额 workflow to this film project."
+}

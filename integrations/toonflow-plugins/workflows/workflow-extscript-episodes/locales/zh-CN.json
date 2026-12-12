@@ -1,0 +1,6 @@
+{
+  "description": "在代码工作区按集浏览剧本，并按需导出每集文本。",
+  "details": "Toonflow 文件拓展 · 部分能力\n\n在代码工作区打开带分集标题的 TXT、Markdown 或 Fountain 文件，从「剧本分集」逐集检查。需要拆成独立文件时，在项目内导出所选分集。\n\n分集保存在项目可编辑的文本中。",
+  "example": "在当前电影项目使用「剧本分集编辑器」工作流。",
+  "skill.workflow-extscript-episodes.description": "在代码工作区按集浏览剧本，并按需导出每集文本。"
+}

@@ -1,0 +1,6 @@
+{
+  "description": "使用已授权的 OpenAI 兼容语言模型连接。",
+  "details": "Toonflow 工具 · 需要配置\n\n在「设置 → 服务商」添加已获授权的 OpenAI 兼容服务，保存并启用模型，再从对话模型选单选择它。\n\n模型的使用额度与权限由所配置的服务商决定。",
+  "example": "在当前电影项目使用「免费对话连接」工作流。",
+  "skill.workflow-free-chat-connect.description": "使用已授权的 OpenAI 兼容语言模型连接。"
+}

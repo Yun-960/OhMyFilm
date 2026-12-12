@@ -1,0 +1,6 @@
+{
+  "description": "在 ComfyUI 运行自己的工作流，再将生成结果接回电影项目。",
+  "details": "Toonflow 节点 · 部分能力\n\n在自己的 ComfyUI 实例运行工作流，把生成的图像或视频导入电影镜头或资产画布，并记录模型与工作流设置。\n\nComfyUI 工作流在 ComfyUI 中执行，OhMyFilm 接收生成结果。",
+  "example": "在当前电影项目使用「ComfyUI 本地工作流」工作流。",
+  "skill.workflow-comfyui.description": "在 ComfyUI 运行自己的工作流，再将生成结果接回电影项目。"
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Open Film → shot → Image or an Image generation node in Asset Canvas. Select a configured image model and add reference assets for character and set continuity.",
+  "details": "Toonflow · Configuration required\n\nOpen Film → shot → Image or an Image generation node in Asset Canvas. Select a configured image model and add reference assets for character and set continuity.\n\nThe JinMing local image server is not bundled.",
+  "example": "Apply the JinMing · 本地生图 workflow to this film project."
+}

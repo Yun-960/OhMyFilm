@@ -1,0 +1,6 @@
+{
+  "description": "在本地遮挡指定视频区域，保留原始片段。",
+  "details": "Toonflow 工具 · 部分能力\n\n选中项目中的视频，确定每个需要遮挡的时间范围和矩形区域。生成副本并逐段复看。\n\n本地工具提供矩形遮挡。物体擦除或补全画面需使用对应服务。",
+  "example": "在当前电影项目使用「火山视频擦除」工作流。",
+  "skill.workflow-volcengine-media-erase.description": "在本地遮挡指定视频区域，保留原始片段。"
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Review keyframes from the reference video. Stage the characters and props in Film → 3D Previs and keyframe the relevant movement and camera. Compare playback to the reference.",
+  "details": "Toonflow · Partial support\n\nReview keyframes from the reference video. Stage the characters and props in Film → 3D Previs and keyframe the relevant movement and camera. Compare playback to the reference.\n\nAutomatic depth estimation and motion-capture inference are not included.",
+  "example": "Apply the 深度动作捕捉 workflow to this film project."
+}

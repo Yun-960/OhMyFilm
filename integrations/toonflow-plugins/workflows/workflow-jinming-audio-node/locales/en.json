@@ -1,0 +1,5 @@
+{
+  "description": "Open Film → shot → Audio. Select a configured voice or audio provider. Enter dialogue or cues and generate a candidate. Keep voice, pacing and tone notes with the shot.",
+  "details": "Toonflow · Configuration required\n\nOpen Film → shot → Audio. Select a configured voice or audio provider. Enter dialogue or cues and generate a candidate. Keep voice, pacing and tone notes with the shot.\n\nThe JinMing local service requires its own connection and is not bundled.",
+  "example": "Apply the JinMing · 本地配音 workflow to this film project."
+}

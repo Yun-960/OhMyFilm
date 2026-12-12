@@ -1,0 +1,6 @@
+{
+  "displayName": "Muse首帧审核",
+  "description": "对照已批准的参考图审核视频首帧，定位人物、构图、光线和连续性偏差。",
+  "example.1": "检查第三镜首帧是否符合已确认参考图，标出具体偏差和修改建议。",
+  "skill.muse-first-frame-lock-qa.description": "对照已批准的参考图审核视频首帧，定位人物、构图、光线和连续性偏差。"
+}

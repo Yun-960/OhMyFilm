@@ -83,6 +83,8 @@ try {
     piAgentDirectory,
     bundledPluginsDirectory: process.env.OHMYGAME_BUNDLED_PLUGINS_DIR
       ?? path.join(repositoryRoot, "integrations", "film-plugins"),
+    bundledToonflowPluginsDirectory: process.env.OHMYGAME_BUNDLED_TOONFLOW_PLUGINS_DIR
+      ?? path.join(repositoryRoot, "integrations", "toonflow-plugins"),
     localToonflowPluginsDirectory: path.join(repositoryRoot, ".runtime", "toonflow-plugins"),
     pluginUiDirectory: process.env.OHMYGAME_PLUGIN_UI_DIR,
     ...(process.env.OHMYGAME_SAFE_MODE === "1" ? { pluginSafeMode: true } : {}),

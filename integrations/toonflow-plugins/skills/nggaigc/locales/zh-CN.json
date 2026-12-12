@@ -1,0 +1,6 @@
+{
+  "displayName": "NGGAIGC 制作流程参考",
+  "description": "把 NGGAIGC 工作流参考拆成当前项目可执行的输入、素材、生成步骤和审核节点。",
+  "example.1": "把这份 NGGAIGC 工作流拆成 OhMyFilm 可执行的分镜与生成步骤。",
+  "skill.nggaigc.description": "把 NGGAIGC 工作流参考拆成当前项目可执行的输入、素材、生成步骤和审核节点。"
+}
