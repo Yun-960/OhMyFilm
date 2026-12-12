@@ -11,7 +11,6 @@ import { loadEnvironmentFiles } from "./environment.js";
 import { NetworkSettingsService } from "./network-settings.js";
 import { requestSystemProxy } from "./system-proxy-resolver.js";
 import { PLUGIN_INDEX_URL } from "./plugin-market.js";
-import { isLocalDebugEnabled, isLoopbackHostname } from "../shared/local-debug.js";
 import type { ExternalMcpLauncher } from "../shared/external-mcp.js";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -84,6 +83,7 @@ try {
     piAgentDirectory,
     bundledPluginsDirectory: process.env.OHMYGAME_BUNDLED_PLUGINS_DIR
       ?? path.join(repositoryRoot, "integrations", "film-plugins"),
+    localToonflowPluginsDirectory: path.join(repositoryRoot, ".runtime", "toonflow-plugins"),
     pluginUiDirectory: process.env.OHMYGAME_PLUGIN_UI_DIR,
     ...(process.env.OHMYGAME_SAFE_MODE === "1" ? { pluginSafeMode: true } : {}),
     pluginIndexUrl: process.env.OHMYGAME_PLUGIN_INDEX_URL ?? PLUGIN_INDEX_URL,
@@ -104,12 +104,6 @@ try {
         : {}),
     logger: true,
     logDirectory: process.env.OHMYGAME_LOG_DIR,
-    cloudApiUrl: process.env.CLOUD_API_URL,
-    localDebug: isLocalDebugEnabled(
-      development && isLoopbackHostname(host),
-      process.env.VITE_SUPABASE_URL,
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-    ),
     browserDriver: process.env.OHMYGAME_BROWSER_IPC === "1" && process.connected ? new ProcessBrowserDriver() : undefined,
     ...externalAgentOptions(),
   });

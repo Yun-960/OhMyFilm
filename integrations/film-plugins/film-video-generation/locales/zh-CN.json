@@ -1,0 +1,6 @@
+{
+  "plugin.name": "视频生成",
+  "plugin.description": "使用文生视频、参考图或首尾帧生成镜头，保留已选素材和历史版本。",
+  "plugin.example": "用这两张首尾帧生成当前镜头，保留已选版本以供比对。",
+  "skill.film-video-generation.description": "使用已配置的视频模型生成镜头候选，支持按模型能力使用参考图、首尾帧和同步声音，并查询记录过的中断任务。"
+}

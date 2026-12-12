@@ -2,6 +2,7 @@ import amazonBedrock from "@lobehub/icons-static-svg/icons/bedrock-color.svg";
 import antGroup from "@lobehub/icons-static-svg/icons/antgroup-color.svg";
 import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
 import azureAI from "@lobehub/icons-static-svg/icons/azureai-color.svg";
+import bailian from "@lobehub/icons-static-svg/icons/bailian-color.svg";
 import baseten from "@lobehub/icons-static-svg/icons/baseten.svg";
 import cerebras from "@lobehub/icons-static-svg/icons/cerebras-color.svg";
 import cloudflare from "@lobehub/icons-static-svg/icons/cloudflare-color.svg";
@@ -53,6 +54,7 @@ export const PROVIDER_ICONS: Readonly<Partial<Record<string, ProviderIcon>>> = {
   azure: color(azureAI),
   baseten: monochrome(baseten),
   cerebras: color(cerebras),
+  dashscope: color(bailian),
   "cloudflare-ai-gateway": color(cloudflare),
   "cloudflare-workers-ai": color(cloudflare),
   deepseek: color(deepSeek),

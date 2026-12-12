@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { FILM_BODY_BYTES, filmObject } from "../shared/film.js";
+import { FilmAnalysisError } from "./film-analysis.js";
 import { FilmExportError } from "./film-export.js";
+import { FilmStoryboardError } from "./film-storyboard.js";
 import { FilmError, type FilmStore } from "./film-store.js";
 import { ProjectAssetError } from "./projects.js";
 import { ToolRunError } from "./tools.js";
@@ -19,10 +21,17 @@ export function registerFilmRoutes(app: FastifyInstance, store: FilmStore): void
     replyTo(reply, () => store.attach(request.params.projectId, request.body)));
   app.post<FilmRoute>(`${FILM_ROUTE}/generate`, (request, reply) =>
     replyToOperation(reply, (signal) => store.generate(request.params.projectId, request.body, signal)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/analyze-video`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.analyzeVideo(request.params.projectId, request.body, signal)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/storyboard-draft`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.draftStoryboard(request.params.projectId, request.body, signal)));
   app.post<FilmRoute>(`${FILM_ROUTE}/resume`, (request, reply) =>
     replyToOperation(reply, (signal) => store.resume(request.params.projectId, request.body, signal)));
   app.post<FilmRoute>(`${FILM_ROUTE}/export`, (request, reply) =>
     replyToOperation(reply, (signal) => store.export(request.params.projectId,
+      filmObject(request.body) ? request.body.revision : undefined, signal)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/export-subtitles`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.exportSubtitles(request.params.projectId,
       filmObject(request.body) ? request.body.revision : undefined, signal)));
 }
 
@@ -40,7 +49,9 @@ async function replyTo<T>(reply: FastifyReply, operation: () => Promise<T>) {
     return await operation();
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
-    if (cause instanceof FilmError || cause instanceof FilmExportError || cause instanceof ToolRunError || cause instanceof ProjectAssetError) {
+    if (cause instanceof FilmStoryboardError) return reply.code(cause.statusCode).send({ error: message, ...(cause.code ? { code: cause.code } : {}) });
+    if (cause instanceof FilmError || cause instanceof FilmExportError || cause instanceof FilmAnalysisError ||
+      cause instanceof ToolRunError || cause instanceof ProjectAssetError) {
       return reply.code(cause.statusCode).send({ error: message });
     }
     if (cause instanceof WorkspaceError) return reply.code(cause.code === "ENOENT" ? 404 : 400).send({ error: message });

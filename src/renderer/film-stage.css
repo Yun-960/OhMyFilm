@@ -1,0 +1,201 @@
+.film-stage-editor,
+.film-stage-view,
+.film-stage-controls,
+.film-previs-board-content,
+.film-workspace .film-stage-fields {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.film-stage-editor {
+  margin-block-start: var(--space-2);
+}
+
+.film-stage-view,
+.film-stage-controls,
+.film-previs-board-content {
+  align-content: start;
+  min-width: 0;
+}
+
+.film-previs-context {
+  min-width: 0;
+}
+
+@container (min-width: 660px) {
+  .film-previs-board .film-stage-editor {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .film-previs-board .film-stage-view {
+    position: sticky;
+    top: var(--space-3);
+    align-self: start;
+  }
+}
+
+.film-stage-library,
+.film-stage-library-selection {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.film-stage-library {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.film-stage-library h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.film-stage-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  max-height: 260px;
+  min-width: 0;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-1);
+  overflow: auto;
+  list-style: none;
+}
+
+.film-stage-library-item {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.film-stage-library-item:hover,
+.film-stage-library-item[aria-pressed="true"] {
+  background: var(--color-selected);
+}
+
+.film-stage-library-item:focus-visible,
+.film-stage-library:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.film-stage-library-item > strong,
+.film-stage-library-item > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.film-stage-template-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  margin-block: var(--space-3);
+}
+
+.film-stage-template-details p {
+  margin-block: var(--space-1);
+  color: var(--color-text-secondary);
+}
+
+.film-stage-template-replace {
+  display: flex;
+  align-items: start;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+
+.film-stage-library-item > span:last-child {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.film-stage-library-thumb {
+  display: grid;
+  aspect-ratio: 4 / 3;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: var(--color-app);
+}
+
+.film-stage-library-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.film-stage-library-selection .film-stage-actions {
+  justify-content: space-between;
+}
+
+.film-stage-library-selection p,
+.film-stage-library-notices {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.film-stage-library-notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.film-stage-viewport {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.film-stage-viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.film-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.film-stage-actions .ui-field {
+  flex: 1 1 min(100%, 128px);
+  min-width: 0;
+}
+
+.film-workspace .film-stage-fields {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.film-stage-fields legend {
+  padding: 0 var(--space-1);
+  color: var(--color-text-secondary);
+}
+
+.film-workspace .film-stage-coordinates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 92px), 1fr));
+  gap: var(--space-2);
+}

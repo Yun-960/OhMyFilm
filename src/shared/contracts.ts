@@ -183,7 +183,7 @@ export interface CustomProviderSettings {
   modelConfigurationVersion?: 2;
 }
 
-export type CustomProviderPreset = "gateway" | "ollama" | "lmstudio" | "google" | "openrouter" | "seedance" | "meshy" | "tripo" | "hyper3d";
+export type CustomProviderPreset = "gateway" | "ollama" | "lmstudio" | "google" | "openrouter" | "seedance" | "dashscope" | "dashscope-audio" | "meshy" | "tripo" | "hyper3d";
 
 export interface CustomImageModelSettings {
   protocol: ImageProtocol;
@@ -202,7 +202,7 @@ export interface CustomImageModelSettings {
 export type ImageOutputFormat = "webp" | "endpoint";
 export const IMAGE_OUTPUT_FORMATS = ["webp", "endpoint"] as const satisfies readonly ImageOutputFormat[];
 
-export type VideoProtocol = "openrouter-videos" | "seedance";
+export type VideoProtocol = "openrouter-videos" | "seedance" | "dashscope-video";
 export interface CustomVideoModelSettings {
   protocol: VideoProtocol;
   baseUrl?: string;
@@ -211,6 +211,11 @@ export interface CustomVideoModelSettings {
   durations: number[];
   maxReferenceImages: number;
   referenceModes: Array<"frame" | "reference">;
+}
+
+export interface CustomAudioModelSettings {
+  protocol: "dashscope-tts" | "dashscope-audio-generation";
+  baseUrl?: string;
 }
 
 /** Broad request/store bound; a selected model enforces its own stricter range. */
@@ -260,6 +265,7 @@ export interface CustomModelUsages {
   language?: boolean;
   image?: CustomImageModelSettings;
   video?: CustomVideoModelSettings;
+  audio?: CustomAudioModelSettings;
   "3d"?: CustomModel3DSettings;
 }
 
@@ -1420,6 +1426,8 @@ export interface ImageGenerationOption {
 }
 
 export const VIDEO_ASPECT_RATIOS = ["adaptive", "21:9", "16:9", "4:3", "3:2", "1:1", "2:3", "3:4", "9:16", "9:21"] as const;
+export const VIDEO_MAX_DURATION_SECONDS = 45;
+export const VIDEO_MAX_REFERENCE_IMAGES = 50;
 export type VideoAspectRatio = (typeof VIDEO_ASPECT_RATIOS)[number];
 export type VideoModelRef = ModelRef;
 export const VIDEO_REFERENCE_MODES = ["frame", "reference"] as const;
@@ -1437,6 +1445,7 @@ export interface VideoModel extends VideoModelRef {
   /** A narrower ratio set used when image references are present. */
   imageAspectRatios?: readonly VideoAspectRatio[];
   frameAspectRatios?: readonly VideoAspectRatio[];
+  supportsGenerateAudio?: boolean;
 }
 export const VIDEO_RESOLUTIONS = ["480p", "720p", "768p", "1080p", "1K", "2K", "4K"] as const;
 export type VideoResolution = (typeof VIDEO_RESOLUTIONS)[number];
@@ -1506,6 +1515,7 @@ export interface RunVideoToolRequest {
   duration?: number;
   aspectRatio?: VideoAspectRatio;
   resolution?: VideoResolution;
+  generateAudio?: boolean;
 }
 
 export interface VideoGenerationReference {

@@ -10,7 +10,6 @@ const api = { balance: vi.fn(), providers: vi.fn(), custom: vi.fn(), enabled: vi
 vi.doMock(path.resolve("src/renderer/api.ts"), () => ({
   setProviderEnabled: api.enabled, model3DBalance: api.balance, listProviders: api.providers, getCustomProvider: api.custom, removeProvider: api.remove, readPluginMarket: api.market, listStorePlugins: api.storePlugins, setStorePluginEveryProject: api.everyProject, MODELS_CHANGED_EVENT: "ohmygame-models-changed",
 }));
-vi.doMock(path.resolve("src/renderer/auth.tsx"), () => ({ useAuth: () => ({ state: { status: "signed-in", user: { id: "u", name: "Player" } }, openSignIn: vi.fn() }) }));
 vi.doMock(path.resolve("src/renderer/provider-models.tsx"), () => ({ ProviderModels: ({ providerId }: { providerId: string }) => <div data-model-provider={providerId}>Models</div> }));
 vi.doMock(path.resolve("src/renderer/custom-provider-model-list.tsx"), () => ({ CustomProviderModels: ({ settings }: { settings: { id: string } }) => <div data-model-provider={settings.id}>Models</div> }));
 vi.doMock(path.resolve("src/renderer/plugin-media-models.tsx"), () => ({ PluginMediaModels: () => <div>Plugin models</div> }));
@@ -37,34 +36,10 @@ afterEach(async () => {
 const provider = (id: string, custom = false): ProviderSummary => ({ id, name: id, configured: true, status: "connected", capabilities: ["3d"], methods: [{ type: "api_key", label: "API key" }], custom });
 const render = (value: ProviderSummary) => act(async () => root.render(<ModelsSettings view={{ page: "provider", provider: value }} onViewChange={() => {}} onOpenAgents={() => {}} />));
 
-it.each(["meshy", "tripo"])("shows %s account credits with a stable connection ID", async (id) => {
+it.each(["meshy", "tripo", "hyper3d"])("shows %s API-key balance with a stable connection ID", async (id) => {
   await render(provider(id));
   expect(api.balance).toHaveBeenCalledWith({ provider: id, id: "connection" });
   expect(container.querySelector('[aria-label="API balance"]')?.textContent).toContain("10 credits");
-});
-
-it("keeps Hyper3D's free daily quota separate from its API-key balance", async () => {
-  const hyper3d = provider("hyper3d");
-  api.providers.mockResolvedValue([hyper3d, { ...provider("cloud-hyper3d"), cloud: { userId: "u", availability: "ready", quota: {
-    unit: "credits", personal: { remaining: 3, limit: 5, reserved: 0, resetsAt: "2026-10-12T00:00:00Z" },
-  } } }]);
-  await render(hyper3d);
-  expect(container.querySelector('[aria-label="Daily quota"]')?.textContent).toContain("3 / 5 credits");
-  expect(container.querySelector('[aria-label="API balance"]')?.textContent).toContain("10 credits");
-  expect(api.balance).toHaveBeenCalledWith({ provider: "hyper3d", id: "connection" });
-});
-
-it("opens the free cloud model settings after the native Hyper3D connection retires", async () => {
-  const cloud = { ...provider("cloud-hyper3d"), managed: "free_cloud" as const };
-  api.providers.mockResolvedValue([cloud]);
-  api.enabled.mockResolvedValue({ ...cloud, enabled: false });
-  await render(cloud);
-  expect(container.querySelector("[data-model-provider]")?.getAttribute("data-model-provider")).toBe(cloud.id);
-  expect(api.balance).not.toHaveBeenCalled();
-  const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]');
-  expect(toggle).toBeTruthy();
-  await act(async () => toggle!.click());
-  expect(api.enabled).toHaveBeenCalledWith("cloud-hyper3d", false);
 });
 
 it("deduplicates custom balances while keeping distinct model-level endpoints separate", async () => {
@@ -88,9 +63,8 @@ it("suspends provider checks while hidden and reconciles missed changes on retur
   vi.useFakeTimers();
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   try {
-    const hyper3d = provider("hyper3d");
-    api.providers.mockResolvedValue([hyper3d]);
-    await render(hyper3d);
+    api.providers.mockResolvedValue([provider("hyper3d")]);
+    await act(async () => root.render(<ModelsSettings view={{ page: "providers" }} onViewChange={() => {}} onOpenAgents={() => {}} />));
     const initial = api.providers.mock.calls.length;
     hidden.mockReturnValue(true);
     await act(async () => {
@@ -140,9 +114,7 @@ it("offers a connection's actions on right-click, and deletes it there after ask
     return [...document.querySelectorAll<HTMLButtonElement>(".ui-popover-menu [role^='menuitem']")];
   };
   await list();
-  // OhMyGame's free models have no delete.
-  expect((await menuFor("cloud-hyper3d")).map((item) => item.textContent)).toEqual(["Manage", "Enabled"]);
-  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  expect(container.textContent).not.toContain("cloud-hyper3d");
   let items = await menuFor("meshy");
   expect(items.map((item) => item.textContent)).toEqual(["Manage", "Enabled", "Delete"]);
   expect(items[1]!.getAttribute("aria-checked")).toBe("true");

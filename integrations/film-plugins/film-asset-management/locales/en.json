@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Production Asset Management",
+  "plugin.description": "Find and reuse approved production assets across Film, Asset Canvas, and the previsualization board.",
+  "plugin.example": "Reuse the approved costume and room references for scene two and keep their source links."
+}

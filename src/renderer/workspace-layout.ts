@@ -14,7 +14,7 @@ const projectKey = (projectId: string) => `${LATEST_KEY}:${projectId}`;
 const VERSION = 3;
 const AREAS = ["left", "center", "right", "bottom"] as const;
 
-export type WorkspacePanel = "chat" | "film" | "code" | "assets" | "canvas" | "plugin" | "browser";
+export type WorkspacePanel = "chat" | "film" | "previs" | "code" | "assets" | "canvas" | "plugin" | "browser";
 /** What a built-in panel is called, on its tab and wherever it says something about itself. */
 export function panelTitle(panel: WorkspacePanel): string {
   return panel === "code" || panel === "assets" ? t(`workspace.tab.${panel}`) : t(`panels.${panel}`);
@@ -28,7 +28,7 @@ export type OnRequestPanels = ReadonlySet<PanelId>;
 export type Preset = "default" | "art" | "code";
 
 const TYPE_PANELS: Record<ProjectType, readonly WorkspacePanel[]> = {
-  film: ["chat", "film", "canvas", "assets", "code"],
+  film: ["chat", "film", "previs", "canvas", "assets", "code"],
   "web-game": ["chat", "canvas", "assets", "code"],
   general: ["chat", "canvas", "assets", "code"],
   "godot-game": ["chat", "canvas", "assets", "code"],

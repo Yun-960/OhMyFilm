@@ -10,6 +10,7 @@ import { PluginDevelopment } from "../src/daemon/plugin-development.js";
 import { PluginServices } from "../src/daemon/plugin-services.js";
 import { DeclinedUnreadableError, parseGitHubUrl, PluginSourceError, PluginSources, type PluginSourceNetwork } from "../src/daemon/plugin-sources.js";
 import { createPluginArchive } from "../src/daemon/plugin-archive.js";
+import { prepareToonflowSkill } from "../src/daemon/toonflow-skill-import.js";
 import type { MarketPlugin, PluginMarketListing } from "../src/shared/plugins.js";
 
 const cleanup: string[] = [];
@@ -164,14 +165,17 @@ describe("PluginSources", () => {
     return { services, sources, requested, directory, close: () => services.close() };
   }
   const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-  /** A plugin package as a release attaches it: its folder, zipped. */
-  async function zipped(id = "acme/maker", version = "1.0.0", extra: object = {}, more: Record<string, string> = {}): Promise<Buffer> {
+  async function archiveFiles(files: Record<string, string>): Promise<Buffer> {
     const folder = await temporary();
-    for (const [file, text] of Object.entries({ ".ohmygame-plugin/plugin.json": manifest(id, version, extra), "skills/make/SKILL.md": skill, ...more })) {
+    for (const [file, text] of Object.entries(files)) {
       await mkdir(path.dirname(path.join(folder, file)), { recursive: true });
       await writeFile(path.join(folder, file), text);
     }
     return createPluginArchive(folder);
+  }
+  /** A plugin package as a release attaches it: its folder, zipped. */
+  function zipped(id = "acme/maker", version = "1.0.0", extra: object = {}, more: Record<string, string> = {}): Promise<Buffer> {
+    return archiveFiles({ ".ohmygame-plugin/plugin.json": manifest(id, version, extra), "skills/make/SKILL.md": skill, ...more });
   }
   /** What the market says of a release of `bytes`: its signed record, the mirror's copy then GitHub's, and the release it is. */
   const marketRelease = (bytes: Buffer, { id = "acme/maker", version = "1.0.0", repository = id }: { id?: string; version?: string; repository?: string } = {}): MarketRelease => {
@@ -203,6 +207,91 @@ describe("PluginSources", () => {
   const gitHubBranch = (repository: string, sha: string) => ({
     [`https://api.github.com/repos/${repository}`]: () => Response.json({ default_branch: "main" }),
     [`https://api.github.com/repos/${repository}/git/ref/heads/main`]: () => Response.json({ object: { type: "commit", sha } }),
+  });
+
+  it("converts a standalone Skill ZIP with deterministic review and no runtime permissions", async () => {
+    const { sources, services, close, requested } = await setup();
+    try {
+      const entry = "---\nname: portable-shots\ndescription: Review shot direction.\nmetadata:\n  version: v1.2.0\n  displayName: 连续性检查\n---\nUse [notes](references/notes.md).\n";
+      const root = await archiveFiles({ "SKILL.md": entry, "references/notes.md": "Keep screen direction." });
+      const wrapped = await archiveFiles({ "different-download-name/SKILL.md": entry, "different-download-name/references/notes.md": "Keep screen direction." });
+      const changed = await archiveFiles({ "SKILL.md": entry, "references/notes.md": "An updated reference." });
+      const preview = await sources.inspectFile(root, "zh-CN");
+      expect(preview).toMatchObject({ id: "imported-skills/portable-shots", version: "1.2.0", displayName: "连续性检查", appWide: true,
+        asks: [], adds: { skills: 1, tools: 0 }, convertedSkillArchive: true, installedVersions: [] });
+      expect(preview.origin).toBeUndefined();
+      expect(await sources.inspectFile(wrapped, "zh-CN")).toEqual(preview);
+      expect(services.index.get(preview.id)).toBeUndefined();
+      await expect(sources.installFile(changed, preview.digest)).rejects.toThrow("changed after you reviewed it");
+      expect(services.index.get(preview.id)).toBeUndefined();
+      const installed = await sources.installFile(wrapped, preview.digest);
+      const installedSkill = path.join(installed.root, "skills", "portable-shots");
+      expect(await readFile(path.join(installedSkill, "references", "notes.md"), "utf8")).toBe("Keep screen direction.");
+      expect(await readFile(path.join(installedSkill, "SKILL.md"), "utf8")).toContain("[notes](references/notes.md)");
+      expect(services.grants.plugin(preview.id)?.allowed).toEqual([]);
+      expect(requested).toEqual([]);
+    } finally { await close(); }
+  });
+
+  it("refuses executable or ambiguous portable Skill archives before any package is installed", async () => {
+    const { sources, services, close } = await setup();
+    try {
+      const runtime = await archiveFiles({ "SKILL.md": skill, "director3dNode.umd.js": "throw new Error('must not execute')" });
+      const multiple = await archiveFiles({ "SKILL.md": skill, "other/SKILL.md": skill });
+      const unnamed = await archiveFiles({ "SKILL.md": "A missing frontmatter" });
+      await expect(sources.inspectFile(runtime, "en")).rejects.toThrow("executable packages");
+      await expect(sources.inspectFile(multiple, "en")).rejects.toThrow("one SKILL.md");
+      await expect(sources.inspectFile(unnamed, "en")).rejects.toThrow("name and description");
+      await expect(sources.inspectFile(Buffer.from("export default function(){}"), "en")).rejects.toThrow("file extension packages require a native port");
+      expect(services.index.get("imported-skills/make")).toBeUndefined();
+    } finally { await close(); }
+  });
+
+  it("prepares a verified Toonflow skill with native tools and documentation only", async () => {
+    const { services, sources, close } = await setup();
+    try {
+      const source = "---\nname: video-analysis-frames\ndescription: Build a cut table.\nversion: 1.2.0\n---\nUse [notes](references/notes.md). Run the optional Python helper.\n";
+      const bytes = await archiveFiles({
+        "bundle/SKILL.md": source,
+        "bundle/references/notes.md": "Keep source timecodes.",
+        "bundle/scripts/frames.py": "raise RuntimeError('must not execute')",
+        "bundle/scripts/__pycache__/frames.pyc": "compiled placeholder",
+        "bundle/package.json": '{"scripts":{"prepare":"node untrusted.js"}}',
+      });
+      const directory = await temporary();
+      const archive = path.join(directory, "toonflow.zip");
+      await writeFile(archive, bytes);
+      const listing = { title: "视频抽帧分析", id: "videoAnalysisFrames", marketVersion: "v1.0.0", sha256: createHash("sha256").update(bytes).digest("hex") };
+      const prepared = await prepareToonflowSkill(archive, directory, listing);
+      expect(prepared.entry).toMatchObject({ id: "toonflow-local/video-analysis-frames", version: "1.2.0", manifest: { appliesTo: ["film"], contributes: { skills: "./skills/" } } });
+      expect(prepared.entry.manifest.entrypoints).toBeUndefined();
+      expect(prepared.entry.manifest.capabilities).toBeUndefined();
+      expect(prepared.omitted).toEqual(["bundle/package.json", "bundle/scripts/__pycache__/frames.pyc", "bundle/scripts/frames.py"]);
+      const skillRoot = path.join(prepared.root, "skills", "video-analysis-frames");
+      const wrapper = await readFile(path.join(skillRoot, "SKILL.md"), "utf8");
+      expect(wrapper).toContain("`sample_film_shot`");
+      expect(wrapper).toContain("`analyze_film_video`");
+      expect(wrapper).not.toContain("Run the optional Python helper");
+      const localized = await readFile(path.join(skillRoot, "SKILL.zh-CN.md"), "utf8");
+      expect(localized).toContain("## 使用步骤");
+      expect(localized).toContain("复拍镜头表");
+      expect(prepared.entry.strings["zh-CN"]).toMatchObject({
+        description: expect.stringContaining("切点拆解参考视频"),
+        "example.1": expect.stringContaining("拆解这条参考视频"),
+        "skill.video-analysis-frames.description": expect.stringContaining("复拍镜头表"),
+      });
+      expect(await readFile(path.join(skillRoot, "toonflow-original-workflow.md"), "utf8")).toBe(source);
+      expect(await readFile(path.join(skillRoot, "references", "notes.md"), "utf8")).toBe("Keep source timecodes.");
+      await expect(stat(path.join(skillRoot, "scripts", "frames.py"))).rejects.toMatchObject({ code: "ENOENT" });
+      const once = await sources.inspect({ type: "directory", path: prepared.root }, "zh-CN");
+      expect(once).toMatchObject({ id: prepared.entry.id, description: expect.stringContaining("复拍镜头表"), asks: [], adds: { skills: 1, tools: 0 } });
+      await sources.install(once.source!, once.digest);
+      expect(services.index.get(prepared.entry.id)?.version).toBe("1.2.0");
+
+      const second = await temporary();
+      expect((await prepareToonflowSkill(archive, second, listing)).entry.digest).toBe(prepared.entry.digest);
+      await expect(prepareToonflowSkill(archive, await temporary(), { ...listing, sha256: "0".repeat(64) })).rejects.toThrow("after download verification");
+    } finally { await close(); }
   });
 
   it("reviews, then adds a release from the market, allowing what the review listed and recording where it came from", async () => {

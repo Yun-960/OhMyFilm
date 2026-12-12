@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Image Generation",
+  "plugin.description": "Generate editable production stills and consistent references with your connected image models.",
+  "plugin.example": "Create an alternate keyframe while preserving the approved character reference."
+}

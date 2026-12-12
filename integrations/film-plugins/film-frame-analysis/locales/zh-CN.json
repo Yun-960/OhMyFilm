@@ -1,0 +1,6 @@
+{
+  "plugin.name": "逐帧拉片",
+  "plugin.description": "离线检测切点并生成可编辑镜头，再检查镜头取样帧、景别和运镜。",
+  "plugin.example": "把这条项目视频拆成镜头，找出相邻镜头需要延续的造型和运动方向。",
+  "skill.film-frame-analysis.description": "离线检测参考视频的切点，生成可编辑镜头并用抽样画面审查构图、运镜和连续性。"
+}

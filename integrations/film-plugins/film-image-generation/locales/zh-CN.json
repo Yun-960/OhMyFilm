@@ -1,0 +1,6 @@
+{
+  "plugin.name": "图片生成",
+  "plugin.description": "调用已配置的图像模型生成资产图、首帧和多角度参考图。",
+  "plugin.example": "沿用已确认的角色参考，为这个镜头做一张候选关键帧。",
+  "skill.film-image-generation.description": "为电影镜头或素材画布制作关键帧、视觉参考和不同机位下的画面。"
+}

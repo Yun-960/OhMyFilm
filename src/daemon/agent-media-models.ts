@@ -55,6 +55,8 @@ function describeModel(model: Models[MediaKind], audioCatalog?: AudioModelCatalo
     ...identity,
     resolutions: model.resolutions, aspectRatios: model.aspectRatios, durationsSeconds: model.durations,
     maxImageReferences: model.maxImageReferences, imageReferenceMode: model.imageReferenceMode,
+    referenceModes: model.referenceModes ?? (model.imageReferenceMode ? [model.imageReferenceMode] : undefined),
+    supportsGenerateAudio: model.supportsGenerateAudio,
     imageAspectRatios: model.imageAspectRatios, frameAspectRatios: model.frameAspectRatios,
   };
   const caps = model.capabilities;

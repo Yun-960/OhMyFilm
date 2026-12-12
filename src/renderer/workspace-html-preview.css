@@ -1,0 +1,29 @@
+.workspace-html-preview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.workspace-html-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.workspace-html-actions [aria-pressed="true"] {
+  color: var(--color-accent);
+}
+
+.workspace-html-preview iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: white;
+}
+
+.workspace-html-preview p {
+  padding: var(--space-3);
+}

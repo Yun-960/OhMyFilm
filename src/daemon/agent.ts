@@ -103,6 +103,8 @@ export class CheckpointNotFoundError extends Error {
 export interface SkillCatalogItem {
   name: string;
   description: string;
+  pluginId?: string;
+  chinese?: PluginSkillRegistration["chinese"];
   pluginDisplayName?: string;
   marketplaceDisplayName?: string;
   /** From the project's own folders, which the conversation's coding agent reads. */
@@ -3361,6 +3363,8 @@ function skillCatalog(
       name,
       description,
       ...(source ? {
+        pluginId: source.pluginId,
+        chinese: source.chinese,
         pluginDisplayName: source.pluginDisplayName,
         marketplaceDisplayName: source.marketplaceDisplayName,
       } : {}),

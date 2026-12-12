@@ -1,12 +1,10 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowLeft, Cloud, ExternalLink } from "./icons.js";
 import githubMark from "@lobehub/icons-static-svg/icons/github.svg";
-import { useAuth } from "./auth.js";
 import { ModelsSettings, type ModelsView } from "./models-settings.js";
 import { AgentsSettings } from "./agents-settings.js";
 import { PageFrame } from "./page-frame.js";
 import type { SettingsSection } from "./routes.js";
-import { UserAvatar } from "./user-avatar.js";
 import { BrandLogo } from "./brand-logo.js";
 import { WindowDragRegion } from "./window-drag-region.js";
 import { installingText, useDesktopUpdate } from "./use-desktop-update.js";
@@ -30,12 +28,10 @@ import { readGeneralPreferences, setGeneralPreference, type GeneralPreferences }
 import { Badge, Button, Disclosure, Progress, SegmentedControl, Select, Spinner, Switch, Tooltip } from "./ui/index.js";
 import { SettingsGroup, SettingsNote, SettingsRow } from "./settings-parts.js";
 import { FileHistoryAutoClear } from "./project-file-history.js";
-import { ExternalLinkFallback, useExternalLink } from "./external-link.js";
 import { TokenUsage } from "./usage-stats.js";
 import "./settings.css";
 import { readUsageDataEnabled, setUsageDataEnabled } from "./analytics.js";
 
-const BILLING_DASHBOARD_URL = "https://account.ohmygame.ai/account/billing";
 const LANGUAGE_OPTIONS: readonly { value: LanguagePreference; label: string }[] = [
   { value: "system", label: t("settings.appearance.system") },
   // Language names stay in their own language so people can find theirs.
@@ -61,9 +57,7 @@ export function SettingsPage({ section, agent, kind, onSectionChange, onLeave, o
     onSectionChange(next);
   }
 
-  // Billing is hidden from the list but still answers its link.
-  const current = NAV.flatMap((group) => group.items).find((item) => item.section === section)
-    ?? (section === "billing" ? { label: t("settings.nav.billing") } : undefined);
+  const current = NAV.flatMap((group) => group.items).find((item) => item.section === section);
   // An agent's own page draws its own head.
   const inDetail = section === "agents" && Boolean(agent);
   return (
@@ -104,8 +98,6 @@ export function SettingsPage({ section, agent, kind, onSectionChange, onLeave, o
           ) : null}
           {section === "general" ? <GeneralSettings /> : null}
           {section === "appearance" ? <AppearanceSettings /> : null}
-          {section === "account" ? <AccountSettings /> : null}
-          {section === "billing" ? <BillingSettings /> : null}
           {section === "providers" ? <ModelsSettings view={modelsView} kind={kind} onViewChange={setModelsView} onOpenAgents={() => chooseSection("agents")} /> : null}
           {section === "agents" ? <AgentsSettings agent={agent} onOpen={(id) => onSectionChange("agents", id)} onBack={() => onSectionChange("agents")} onOpenSection={chooseSection} /> : null}
           {section === "web-search" ? <WebSearchSettingsPanel /> : null}
@@ -437,51 +429,6 @@ function AppearanceSettings() {
         </SettingsRow>
       </SettingsGroup>
     </>
-  );
-}
-
-// ---------- account and billing ----------
-
-function AccountSettings() {
-  const auth = useAuth();
-  const [error, setError] = useState<string>();
-  if (auth.state.status !== "signed-in") {
-    const loading = auth.state.status === "loading";
-    return (
-      <SettingsGroup>
-        <SettingsRow title={loading ? t("settings.account.loading") : t("settings.account.signedOut")} description={t("settings.account.signedOutHint")}>
-          <Button variant="primary" disabled={loading} onClick={auth.openSignIn}>{t("common.signIn")}</Button>
-        </SettingsRow>
-      </SettingsGroup>
-    );
-  }
-  const { user } = auth.state;
-  return (
-    <>
-      <SettingsGroup>
-        <div className="settings-identity">
-          <UserAvatar className="settings-avatar" name={user.name} avatarUrl={user.avatarUrl} />
-          <div className="settings-identity-text">
-            <strong>{user.name}</strong>
-            <span>{user.email ? t("settings.account.signedInWith", { email: user.email }) : t("settings.account.signedInAs")}</span>
-          </div>
-          <Button onClick={() => void auth.signOut().catch((cause) => setError(errorMessage(cause)))}>{t("common.signOut")}</Button>
-        </div>
-      </SettingsGroup>
-      {error ? <SettingsNote tone="danger">{error}</SettingsNote> : null}
-    </>
-  );
-}
-
-function BillingSettings() {
-  const link = useExternalLink();
-  return (
-    <SettingsGroup>
-      <SettingsRow title={t("settings.billing.title")} description={t("settings.billing.description")}>
-        <Button icon={<ExternalLink size="sm" />} onClick={() => void link.open(BILLING_DASHBOARD_URL)}>{t("settings.billing.open")}</Button>
-      </SettingsRow>
-      <ExternalLinkFallback url={link.failedUrl} />
-    </SettingsGroup>
   );
 }
 

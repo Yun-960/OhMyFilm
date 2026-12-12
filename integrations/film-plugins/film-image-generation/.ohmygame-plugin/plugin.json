@@ -1,0 +1,32 @@
+{
+  "$schema": "https://www.ohmygame.ai/schema/plugin-2.json",
+  "id": "ohmygame/film-image-generation",
+  "version": "1.0.0",
+  "engines": {
+    "ohmygame-api": "^2.5.0"
+  },
+  "displayName": "%plugin.name%",
+  "description": "%plugin.description%",
+  "examples": [
+    "%plugin.example%"
+  ],
+  "categories": [
+    "art"
+  ],
+  "keywords": [
+    "image generation",
+    "keyframe",
+    "首帧",
+    "生图",
+    "参考图"
+  ],
+  "appliesTo": [
+    "film"
+  ],
+  "links": {
+    "homepage": "https://github.com/HBAI-Ltd/Toonflow-app"
+  },
+  "contributes": {
+    "skills": "./skills/"
+  }
+}

@@ -61,6 +61,54 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
+it("grades a still image into a new asset with its original dimensions and alpha", async () => {
+  const sourceBytes = await sharp({
+    create: { width: 3, height: 2, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
+  }).png().toBuffer();
+  const source = await addAsset("transparent.png", sourceBytes);
+  const response = await app.inject({
+    method: "POST",
+    url: `/projects/${project.id}/canvas/media`,
+    payload: { operation: "grade-image", assetIds: [source.id], options: { brightness: 120, contrast: 80, saturation: 0 } },
+  });
+  expect(response.statusCode, response.body).toBe(200);
+  const { kind, asset } = response.json();
+  expect(kind).toBe("asset");
+  expect(asset).toMatchObject({ name: "color-graded.png", mediaType: "image", contentType: "image/png" });
+  expect(asset.id).not.toBe(source.id);
+  const manifest = await readCanvasAssets(project.workspacePath);
+  const { data, info } = await sharp(path.join(project.workspacePath, manifest.assets[asset.id]!.path)).raw().toBuffer({ resolveWithObject: true });
+  expect(info).toMatchObject({ width: 3, height: 2, channels: 4 });
+  expect([...data.subarray(0, 4)]).toEqual([77, 77, 77, 128]);
+  expect(await readFile(path.join(project.workspacePath, manifest.assets[source.id]!.path))).toEqual(sourceBytes);
+
+  const noisyPixels = Buffer.alloc(5 * 5 * 4, 80);
+  for (let channel = 3; channel < noisyPixels.length; channel += 4) noisyPixels[channel] = channel * 2;
+  noisyPixels.fill(240, 48, 51);
+  const noisySource = await addAsset("noisy.png", await sharp(noisyPixels, { raw: { width: 5, height: 5, channels: 4 } }).png().toBuffer());
+  const beforePreview = await readCanvasAssets(project.workspacePath);
+  const grade = { saturation: 0, temperature: 50, sharpness: 65, denoise: 1 };
+  const preview = await app.inject({ method: "POST", url: `/projects/${project.id}/canvas/media/grade-preview`, payload: { assetId: noisySource.id, grade } });
+  expect(preview.statusCode, preview.body).toBe(200);
+  const previewPixels = await sharp(Buffer.from(preview.json().imageBase64, "base64")).raw().toBuffer();
+  expect(previewPixels[0]).toBeGreaterThan(previewPixels[2]!);
+  expect(previewPixels[48]).toBeLessThan(125);
+  expect(previewPixels.filter((_, index) => index % 4 === 3)).toEqual(noisyPixels.filter((_, index) => index % 4 === 3));
+  expect(Object.keys((await readCanvasAssets(project.workspacePath)).assets)).toEqual(Object.keys(beforePreview.assets));
+  const enhanced = await app.inject({ method: "POST", url: `/projects/${project.id}/canvas/media`, payload: { operation: "grade-image", assetIds: [noisySource.id], options: grade } });
+  expect(enhanced.statusCode, enhanced.body).toBe(200);
+  const saved = (await readCanvasAssets(project.workspacePath)).assets[enhanced.json().asset.id]!;
+  expect(await sharp(path.join(project.workspacePath, saved.path)).raw().toBuffer()).toEqual(previewPixels);
+});
+
+it("rejects out-of-range image grades and multiple inputs", async () => {
+  const url = `/projects/${project.id}/canvas/media`;
+  const settings = await app.inject({ method: "POST", url, payload: { operation: "grade-image", assetIds: [assetId], options: { saturation: 201 } } });
+  expect(settings.statusCode).toBe(400);
+  const selection = await app.inject({ method: "POST", url, payload: { operation: "grade-image", assetIds: [assetId, assetId] } });
+  expect(selection.statusCode).toBe(400);
+});
+
 it("keeps a density group from an earlier template across saving and reopening", async () => {
   const boardId = (await store.workspace(project.id)).boards[0]!.id;
   const current = await store.board(project.id, boardId);

@@ -687,7 +687,7 @@ export function ProjectRail({ projectId, project, conversations, menu, onNavigat
 
 /**
  * The narrow rail of a full-window workspace: the way home, the workspace's
- * own items, then search and the account.
+ * own items, then search and Settings.
  */
 export function AppRail({ label, onNavigate, onLeave = (go) => go(), children }: {
   label: string;
@@ -722,7 +722,7 @@ export function AppRail({ label, onNavigate, onLeave = (go) => go(), children }:
   );
 }
 
-function openSettings(section: "account" | "about"): void {
+function openSettings(section: "about"): void {
   window.location.hash = settingsHash(section);
 }
 
@@ -731,7 +731,7 @@ function StudioSettings({ active, onNavigate }: { active: boolean; onNavigate: (
 }
 
 // A desktop update needs you only twice, to start it and to restart, so it is a
-// small pill beside the account: its name opens on hover, it fills while the
+// small pill beside Settings: its name opens on hover, it fills while the
 // release downloads, and it is gone otherwise. A failure leads to About, which says why.
 function UpdatePill() {
   const status = useDesktopUpdate()?.status;

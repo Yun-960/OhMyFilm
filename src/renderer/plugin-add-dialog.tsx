@@ -136,7 +136,7 @@ export function PluginAddDialog({ listed, source, preview, onClose, onAdded }: {
           </div>
             : <Field label={t("pluginAdd.folder")} hint={t("pluginAdd.folderHint")}>{(props) => <Input {...props} disabled={busy} value={folderPath} placeholder="/Users/me/my-plugin" spellCheck={false} onChange={(event) => { setFolderPath(event.target.value); if (event.target.value) setFile(undefined); setError(undefined); }} />}</Field>}
           <Checkbox checked={development} disabled={busy} onChange={(next) => { setDevelopment(next); setError(undefined); }} label={t("pluginAdd.develop")} description={t("pluginAdd.developHint")} />
-          <PluginFilePicker label={t("pluginAdd.packageFile")} inputLabel={t("pluginAdd.packageFile")} chooseLabel={t("pluginAdd.chooseFile")} emptyLabel={t("pluginAdd.noFile")} file={file} accept=".tgz,.tar.gz,application/gzip" disabled={busy} onChange={chooseFile} />
+          <PluginFilePicker label={t("pluginAdd.packageFile")} inputLabel={t("pluginAdd.packageFile")} chooseLabel={t("pluginAdd.chooseFile")} emptyLabel={t("pluginAdd.noFile")} file={file} accept=".tgz,.tar.gz,.zip,application/gzip,application/zip" disabled={busy} onChange={chooseFile} />
         </> : null}
       </>}
       {error ? <Alert tone="danger" title={issue === "needs-app-update" ? t("pluginAdd.needsAppUpdate") : issue === "needs-plugin-update" ? t("pluginAdd.needsPluginUpdate") : issue === "official-publisher" ? t("pluginAdd.officialPublisher") : error} action={issue === "needs-app-update" && desktop?.updates ? <Button size="sm" onClick={() => {
@@ -153,6 +153,7 @@ function PluginAddReview({ review, listed }: { review: Review; listed?: MarketPl
   const adds = pluginAddRows(preview.adds);
   return <div className="plugin-add-review">
     <p>{preview.description}</p>
+    {preview.convertedSkillArchive ? <Alert tone="info" title={t("pluginAdd.convertedSkillArchive")} /> : null}
     <dl>
       <dt>{t("pluginAdd.plugin")}</dt><dd>{preview.id} {preview.version}</dd>
       <dt>{t("pluginAdd.from")}</dt><dd>{sourceLabel(preview, folder ?? file?.name)}</dd>

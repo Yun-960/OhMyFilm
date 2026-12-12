@@ -20,6 +20,8 @@ bun install --frozen-lockfile
 bun run dev:desktop
 ```
 
+Windows 安装项目依赖后，可双击 [OhMyFilm.cmd](OhMyFilm.cmd) 构建并启动桌面工作台。
+
 运行 `bun run package:win` 构建 Windows x64 安装包，或运行 `bun run package:win:dir` 构建免安装版。供应商配置、项目文件和旧项目迁移说明见[电影工作台指南](docs/film-workspace.md)。
 
 ## 许可证与致谢

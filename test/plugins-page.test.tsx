@@ -127,6 +127,18 @@ describe("PluginsSettings", () => {
     });
     const cards = () => [...host.querySelectorAll(".installed-plugin-name")].map((card) => card.textContent);
 
+    it("opens local Toonflow cards in Discover when the remote market is unavailable", async () => {
+      store = [{ ...pluginRow("toonflow-local/workflow-director3d-node", "3D导演台", "2.0.1", ""), bundled: true, categories: ["3d"] }];
+      market = { status: "unavailable", plugins: [], blocked: [] };
+      await act(async () => {
+        root.render(<PluginsSettings onPluginChange={onPluginChange} onTryPlugin={async () => undefined} />);
+      });
+      const card = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes("3D导演台"));
+      expect(card).toBeDefined();
+      await act(async () => card?.click());
+      expect(onPluginChange).toHaveBeenCalledWith("toonflow-local/workflow-director3d-node");
+    });
+
     it("marks every-project plugins, groups updates first, and switches a plugin from its page", async () => {
       store = [
         { ...store[0]!, everyProject: true },

@@ -88,7 +88,7 @@ export interface ProviderSettingsRouteOptions {
   openAIImages: OpenAIImageSettingsStore;
   doubaoSpeechProvider: AudioProviderAdapter;
   providerEnabled: (id: string) => boolean;
-  cloudModels: CloudModelsClient;
+  cloudModels?: CloudModelsClient;
   modelAuth: ModelAuthManager;
   /** Providers installed plugins add; they are set up on the plugin's page. */
   pluginModelProviders: Pick<PluginModelProviders, "has">;
@@ -355,7 +355,7 @@ export function registerProviderSettingsRoutes(app: FastifyInstance, options: Pr
   });
 
   const hasModelProvider = async (runtime: ModelRuntime, id: string) => isNative3DProvider(id) || Boolean(runtime.getProvider(id))
-    || id.startsWith("cloud-") && cloudModels.hasProvider(id);
+    || id.startsWith("cloud-") && Boolean(cloudModels?.hasProvider(id));
   const providerModels = async (runtime: ModelRuntime, providerId: string): Promise<ProviderModelSettings> => {
     if (isNative3DProvider(providerId)) {
       const native = native3DProviders.find(([id]) => id === providerId)!;
@@ -367,7 +367,7 @@ export function registerProviderSettingsRoutes(app: FastifyInstance, options: Pr
       catalogNotice: `Official presets · reviewed ${MODEL_3D_CATALOG_REVIEWED}. No model-list API; new versions arrive with app updates or can be added manually. Key access is determined by the provider.`,
       catalogDocsUrl: MODEL_3D_CATALOG_DOCS[providerId] };
     }
-    if (providerId.startsWith("cloud-")) {
+    if (cloudModels && providerId.startsWith("cloud-")) {
       void cloudModels.refresh();
       const catalog = cloudModels.catalogSnapshot();
       const provider = catalog.providers.find((provider) => provider.id === providerId);

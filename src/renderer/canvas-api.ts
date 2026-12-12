@@ -3,7 +3,7 @@ import type { AgentModelRef, AssetCanvasTextGenerationResponse, AssetCanvasTextG
 import type { CanvasDocumentDetail, CanvasDocumentGenerationRequest, CanvasDocumentGenerationResponse } from "../shared/canvas-document.js";
 import type { CanvasBoardDetail, CanvasWorkspaceDetail, CanvasWorkspaceIndex } from "../shared/canvas-workspace.js";
 import type { CanvasAssetCatalogEntry } from "../shared/canvas-assets.js";
-import type { CanvasMediaOperation } from "../shared/media-tools.js";
+import type { CanvasMediaOperation, ImageGrade } from "../shared/media-tools.js";
 import type { PixelArtCheckBatch } from "../shared/pixel-art-check.js";
 import { request } from "./api.js";
 import type { WorkspaceRequestInit } from "./workspace-version.js";
@@ -51,6 +51,7 @@ export type CanvasMediaResult =
   | { kind: "text"; text: string }
   | { kind: "pixel-check"; checks: PixelArtCheckBatch };
 export const runCanvasMedia = (id: string, input: CanvasMediaRequest): Promise<CanvasMediaResult> => request(`${base(id)}/media`, { method: "POST", body: JSON.stringify(input) });
+export const previewCanvasImageGrade = (id: string, assetId: string, grade: ImageGrade, signal: AbortSignal): Promise<{ imageBase64: string }> => request(`${base(id)}/media/grade-preview`, { method: "POST", body: JSON.stringify({ assetId, grade }), signal });
 
 export const createCanvasTable = (id: string, title: string, version?: string): Promise<CanvasTableDetail> => canvasRequest(`${base(id)}/tables`, { method: "POST", body: JSON.stringify({ title }), workspaceVersion: version });
 export const getCanvasTable = (id: string, tableId: string): Promise<CanvasTableDetail> => canvasRequest(`${base(id)}/tables/${encodeURIComponent(tableId)}`);

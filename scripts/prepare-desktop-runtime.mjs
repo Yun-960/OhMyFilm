@@ -75,14 +75,7 @@ async function prepareDesktopConfig() {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  const cloudApiUrl = process.env.CLOUD_API_URL?.trim();
   const sentryDsn = process.env.SENTRY_DSN?.trim();
-  if (cloudApiUrl) {
-    const parsed = new URL(cloudApiUrl);
-    if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) {
-      throw new Error("CLOUD_API_URL must be an HTTP(S) URL without credentials");
-    }
-  }
   if (sentryDsn) {
     const parsed = new URL(sentryDsn);
     if (parsed.protocol !== "https:" || !parsed.hostname || !parsed.username) {
@@ -92,7 +85,6 @@ async function prepareDesktopConfig() {
   await writeFile(
     path.join(runtimeRoot, "desktop-config.json"),
     `${JSON.stringify({
-      ...(cloudApiUrl ? { cloudApiUrl } : {}),
       ...(sentryDsn ? { sentryDsn } : {}),
     }, null, 2)}\n`,
     "utf8",

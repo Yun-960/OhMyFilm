@@ -1,0 +1,54 @@
+.canvas-multi-angle {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.canvas-multi-angle select {
+  width: 100%;
+  min-height: 34px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--surface);
+  font: inherit;
+}
+
+.canvas-multi-angle select:focus-visible,
+.canvas-multi-angle-range input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.canvas-multi-angle-preview {
+  display: grid;
+  justify-items: center;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-stage);
+}
+
+.canvas-multi-angle-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 24vh;
+  object-fit: contain;
+}
+
+.canvas-multi-angle-range {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr) 3em;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.canvas-multi-angle-range input {
+  width: 100%;
+  accent-color: var(--color-accent);
+}
+
+.canvas-multi-angle-range span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

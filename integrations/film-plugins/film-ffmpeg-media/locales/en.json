@@ -1,0 +1,5 @@
+{
+  "plugin.name": "FFmpeg Media Processing",
+  "plugin.description": "Compose image sequences, extract frames, and use local image and video tools without a generation model.",
+  "plugin.example": "Extract evenly spaced frames from the first six seconds and return a frame archive."
+}

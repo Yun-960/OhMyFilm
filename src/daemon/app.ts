@@ -1,4 +1,4 @@
-import { studioPluginAvailable } from "./film-plugin-policy.js";
+import { preferredStudioSkillPluginIds, studioPluginAvailable } from "./film-plugin-policy.js";
 import { isBrowserUrl } from "../shared/browser.js";
 import { QuestionnaireSettingsStore } from "./questionnaire-settings.js";
 import { FILE_HISTORY_AUTO_CLEAR_DAYS, FileHistorySettingsStore } from "./file-history-settings.js";
@@ -46,7 +46,7 @@ import { RuntimeEventBus } from "../shared/events.js";
 import { ScheduledMessages } from "./scheduled-messages.js";
 import { clampReasoningLevel, parseReasoningLevel, supportedReasoningLevels } from "../shared/reasoning.js";
 import { matchesBearerToken } from "./access.js";
-import { AgentManager, conversationItems, createPiSession, loadOhMyGameSkills, loadPiSkillCatalog, loadPiSkills, type RuntimeModel, type SessionFactory } from "./agent.js";
+import { AgentManager, conversationItems, createPiSession, loadOhMyGameSkills, loadPiSkillCatalog, loadPiSkills, type RuntimeModel, type SessionFactory, type SkillCatalogItem } from "./agent.js";
 import { CHECKPOINT_UNDONE_ENTRY, TURN_END_ENTRY, referencedSnapshots } from "./checkpoint-extension.js";
 import { AgentMediaModels } from "./agent-media-models.js";
 import { MediaRequests, preferredModel } from "./media-requests.js";
@@ -118,6 +118,7 @@ import { ToolRunner, ToolRunError } from "./tools.js";
 import type { VideoGenerator } from "./video-generation.js";
 import { ProviderVideos } from "./provider-videos.js";
 import { AudioGenerationError, ProviderAudio, type AudioGenerator } from "./audio-generation.js";
+import { DashScopeAudioProvider } from "./dashscope-audio-provider.js";
 import { DoubaoVoiceSettingsStore } from "./doubao-voice-settings.js";
 import { ElevenLabsSettingsStore } from "./elevenlabs-settings.js";
 import { DoubaoSpeechProvider } from "./doubao-speech-provider.js";
@@ -228,6 +229,7 @@ export interface AppOptions {
   modelDiscoveryFetch?: typeof fetch;
   createModelRuntime?: () => Promise<ModelRuntime>;
   bundledPluginsDirectory?: string;
+  localToonflowPluginsDirectory?: string;
   /** The `@ohmygame/plugin-ui` package that plugin pages load their styles and bridge from. */
   pluginUiDirectory?: string;
   /** The plugin pages' port, which the desktop app picks so it can keep their frames in. */
@@ -565,7 +567,7 @@ export function createApp(options: AppOptions = {}) {
   events.subscribeAll((event) => notices.event(event));
   const attachments = new AgentAttachmentStore();
   const conversations = new ConversationManager(conversationImages, (runtime, id) => agentRuntimes.settings.resolveProfileId(runtime, id));
-  const cloudModels = new CloudModelsClient(options.cloudApiUrl ?? process.env.CLOUD_API_URL ?? process.env.PUBLISH_API_URL ?? "http://127.0.0.1:43130", options.cloudFetch);
+  const cloudModels = options.cloudApiUrl ? new CloudModelsClient(options.cloudApiUrl, options.cloudFetch) : undefined;
   const checkpoints = new CheckpointStore();
   const projectWrites = new ProjectWrites();
   const webSearchSettings = new WebSearchSettingsStore(dataDirectory);
@@ -759,7 +761,16 @@ export function createApp(options: AppOptions = {}) {
   const elevenLabsProvider = new ElevenLabsAudioProvider(
     () => elevenLabsSettings.key(), options.audioFetch, () => providerEnabled("elevenlabs"),
   );
-  const providerAudio = new ProviderAudio(async () => [...(mediaMigrations.doubao ? [] : [doubaoSpeechProvider]), ...(mediaMigrations.elevenlabs ? [] : [elevenLabsProvider]), ...await pluginMediaProviders.audioAdapters(providerEnabled)], () => Object.fromEntries(AUDIO_KINDS.flatMap((kind) => {
+  const providerAudio = new ProviderAudio(async () => {
+    const configured = (await providerModelSettings.customProviderCatalog()).filter((provider) => provider.models.some((model) => model.usages?.audio));
+    const runtime = configured.length ? await getModelRuntime() : undefined;
+    return [
+      ...(mediaMigrations.doubao ? [] : [doubaoSpeechProvider]),
+      ...(mediaMigrations.elevenlabs ? [] : [elevenLabsProvider]),
+      ...await pluginMediaProviders.audioAdapters(providerEnabled),
+      ...(runtime ? configured.map((provider) => new DashScopeAudioProvider(provider, runtime, () => providerEnabled(provider.id), options.audioFetch)) : []),
+    ];
+  }, () => Object.fromEntries(AUDIO_KINDS.flatMap((kind) => {
     const model = providerModelSettings.defaultMediaModel(kind);
     return model ? [[kind, model]] : [];
   })));
@@ -825,11 +836,12 @@ export function createApp(options: AppOptions = {}) {
       return key;
     }, options.model3DFetch),
   );
-  const film = new FilmStore({ projects, tools });
-  const filmAgentTools = (project: ProjectState) => project.type === "film" ? createFilmAgentTools(project.id, film) : [];
+  const film = new FilmStore({ projects, tools, textModels });
+  const filmAgentTools = (project: ProjectState) => project.type === "film" ? createFilmAgentTools(project.id, film, project.workspacePath) : [];
   /** Plugins: their index, the person's decisions, and the hosts that run native code. */
   // Desktop and standalone hosts supply the directory with the studio's built-in Skill plugins.
   const bundledPlugins = options.bundledPluginsDirectory;
+  const localToonflowPlugins = options.localToonflowPluginsDirectory;
   // Plugins' `appliesTo` matches what a folder's project is in the app (a Web
   // game, an Asset Canvas), which its `ohmygame.json` doesn't tell apart.
   const projectFolderKeys = new Map<string, string>();
@@ -861,6 +873,7 @@ export function createApp(options: AppOptions = {}) {
     settingsWrites,
     directory: path.join(dataDirectory, "plugin-store"),
     bundled: bundledPlugins,
+    localToonflow: localToonflowPlugins,
     bundledOff: BUNDLED_PLUGINS_OFF,
     bundledReplacements: () => preinstalledPlugins.bundledReplacements(),
     projectKind: projectKindAtFolder,
@@ -1078,7 +1091,7 @@ export function createApp(options: AppOptions = {}) {
       const placeholder: ProjectState = { id: "", name: "", type: "film", updatedAt: "", workspacePath: "", preview: { status: "stopped" } };
       return [
         ...createAgentTools(placeholder, tools, projects, undefined, undefined, undefined, canvasStore, options.browserDriver, mediaModelsFor(placeholder.id), (input, signal) => assetSearch.search("catalog", input, signal), undefined, panelScreenshots, () => Promise.reject(new Error("No project"))),
-        ...createFilmAgentTools(placeholder.id, film),
+        ...filmAgentTools(placeholder),
       ];
     },
   });
@@ -1095,6 +1108,7 @@ export function createApp(options: AppOptions = {}) {
       path: path.join(studioSkillDirectory, "SKILL.md"),
       pluginDisplayName: "Film Studio",
       marketplaceDisplayName: "Film Studio",
+      chinese: { pluginDisplayName: "电影工作室", description: "把创意、小说、剧本或参考视频变成可编辑的电影项目，支持剧本、分镜、生成、粗剪和交付。" },
     }] : []),
     ...await pluginServices.skills(project.workspacePath).catch(() => []),
   ];
@@ -1863,13 +1877,23 @@ export function createApp(options: AppOptions = {}) {
   const storeReply = (reply: { code(status: number): { send(body: unknown): unknown } }, cause: unknown) =>
     reply.code(cause instanceof PluginReleaseError || cause instanceof PluginConfigurationError ? 400 : 409).send({ error: cause instanceof Error ? cause.message : String(cause) });
   // Bundled plugins are indexed where the app keeps them and come back when it starts, so they only turn off.
-  const bundledPluginEntry = (root: string) => {
-    if (!bundledPlugins) return false;
-    const inside = path.relative(bundledPlugins, root);
-    return !!inside && !inside.startsWith("..") && !path.isAbsolute(inside);
-  };
+  const bundledPluginEntry = (root: string) => [bundledPlugins, localToonflowPlugins].some((directory) => {
+    if (!directory) return false;
+    const inside = path.relative(directory, root);
+    return !!inside && inside.split(path.sep)[0] !== ".." && !path.isAbsolute(inside);
+  });
   /** A plugin's Skills, by their path in the package. */
-  const storeSkills = (entry: PluginIndexEntry) => entry.skills.map(({ name, description, path: file }) => ({ id: path.posix.normalize(file), name, description }));
+  const storeSkills = (entry: PluginIndexEntry, locale: PluginLocale = "en") => entry.skills.map(({ name, description, path: file }) => ({
+    id: path.posix.normalize(file), name, description: entry.strings[locale]?.[`skill.${name}.description`] || description,
+  }));
+  const displaySkills = (skills: SkillCatalogItem[], locale: string | undefined): ConversationCapabilities["skills"] => {
+    const ids = preferredStudioSkillPluginIds(skills.flatMap(({ pluginId }) => pluginId ? [pluginId] : []));
+    return skills.flatMap(({ pluginId, chinese, ...skill }) => {
+      if (pluginId && !ids.has(pluginId)) return [];
+      if (locale !== "zh-CN" || !chinese) return [skill];
+      return [{ ...skill, description: chinese.description || skill.description, pluginDisplayName: chinese.pluginDisplayName }];
+    });
+  };
   /** A plugin (`publisher/name`, its newest version) as the routes that read Skills need it. */
   const storeSkillOwner = async (id: string) => {
     if (!isPluginId(id)) return undefined;
@@ -1895,7 +1919,7 @@ export function createApp(options: AppOptions = {}) {
     const resolved = project ? await pluginServices.resolve(project.workspacePath).catch(() => undefined) : undefined;
     const states = resolved?.ok ? resolved.plugins : [];
     const kind = project ? projectKindOf(project) : undefined;
-    return [...new Set(pluginServices.catalogEntries().map((entry) => entry.id))].sort().flatMap((id) => {
+    const plugins = [...new Set(pluginServices.catalogEntries().map((entry) => entry.id))].sort().flatMap((id) => {
       const entry = pluginServices.index.get(id);
       const grant = pluginServices.grants.plugin(id);
       if (!entry || pluginApiIssue(entry.manifest) || grant?.enabled === false) return [];
@@ -1918,6 +1942,9 @@ export function createApp(options: AppOptions = {}) {
         ...(on ? {} : { off: true as const, ...(missing.length ? { asks: missing } : {}) }),
       }];
     });
+    const active = new Set(plugins.filter((plugin) => !plugin.off).map((plugin) => plugin.id));
+    const ids = preferredStudioSkillPluginIds(plugins.map((plugin) => plugin.id), active);
+    return plugins.filter((plugin) => ids.has(plugin.id));
   };
   /** The installed plugin a mention names. */
   const mentionEntry = ({ marketplaceId, name }: PluginMention) => {
@@ -1961,7 +1988,9 @@ export function createApp(options: AppOptions = {}) {
     await pluginServices.ready();
     const locale = request.query.locale === "zh-CN" ? "zh-CN" : "en";
     const runnable = await pluginServices.settingsPlugins();
-    return Promise.all(pluginServices.catalogEntries().map(async (entry) => {
+    const entries = pluginServices.catalogEntries();
+    const ids = preferredStudioSkillPluginIds(entries.map((entry) => entry.id));
+    return Promise.all(entries.filter((entry) => ids.has(entry.id)).map(async (entry) => {
       const text = (value: string) => localizePluginString(entry, value, locale);
       const added = await pluginSources.origin(entry.id, entry.version);
       const settingsView = pluginSettingsView(entry.manifest, text);
@@ -1989,7 +2018,7 @@ export function createApp(options: AppOptions = {}) {
         ...(entry.manifest.screenshots ? { screenshots: entry.manifest.screenshots.map((shot) => ({ ...(shot.caption ? { caption: text(shot.caption) } : {}) })) } : {}),
         ...(entry.manifest.appliesTo ? { appliesTo: entry.manifest.appliesTo } : {}),
         ...(entry.manifest.links?.homepage ? { homepage: entry.manifest.links.homepage } : {}),
-        skills: storeSkills(entry),
+        skills: storeSkills(entry, locale),
         settings: Object.entries(entry.manifest.configuration ?? {}).map(([name, field]) => ({
           name,
           type: field.type,
@@ -2085,7 +2114,7 @@ export function createApp(options: AppOptions = {}) {
     if (cause instanceof PluginSourceError) return reply.code(cause.statusCode).send({ error: cause.message, ...(cause.code ? { code: cause.code } : {}) });
     throw cause;
   };
-  app.addContentTypeParser("application/gzip", { parseAs: "buffer", bodyLimit: PLUGIN_ARCHIVE_MAX_BYTES }, (_request, body, done) => done(null, body));
+  app.addContentTypeParser(["application/gzip", "application/zip"], { parseAs: "buffer", bodyLimit: PLUGIN_ARCHIVE_MAX_BYTES }, (_request, body, done) => done(null, body));
   app.get<{ Querystring: { locale?: string } }>("/plugin-market", { schema: { querystring: pluginLocaleQuery } }, (request) => pluginMarket.listing(request.query.locale));
   app.get("/settings/plugin-market", () => pluginMarketSettings.settings());
   app.put<{ Body: { index: string; extra: string[]; download: PluginDownloadSource; proxy: string } }>("/settings/plugin-market", {
@@ -2330,7 +2359,8 @@ export function createApp(options: AppOptions = {}) {
         && projectPluginSuits(entry, kind, type))
         offered.set(id, entry);
     }
-    const ids = [...new Set([...states.map((state) => state.id), ...offered.keys()])]
+    const active = new Set(states.filter((state) => state.status === "active").map((state) => state.id));
+    const ids = [...preferredStudioSkillPluginIds([...states.map((state) => state.id), ...offered.keys()], active)]
       .sort((a, b) => a === owner ? -1 : b === owner ? 1 : a.localeCompare(b));
     // What only joins the app itself isn't a project's to carry.
     const copyable = (id: string) => { const installed = pluginServices.index.get(id); return Boolean(installed && !pluginAppOnly(installed.manifest)); };
@@ -3338,7 +3368,7 @@ export function createApp(options: AppOptions = {}) {
         () => pluginServices.everyProjectSkills().catch(() => []),
       ),
     ]);
-    return { plugins, skills } satisfies ConversationCapabilities;
+    return { plugins, skills: displaySkills(skills, request.query.locale) } satisfies ConversationCapabilities;
   });
 
   const pluginSkillQuerySchema = {
@@ -3347,16 +3377,16 @@ export function createApp(options: AppOptions = {}) {
         type: "object",
         additionalProperties: false,
         required: ["id"],
-        properties: { id: { type: "string", minLength: 1, maxLength: 1_000 } },
+        properties: { id: { type: "string", minLength: 1, maxLength: 1_000 }, locale: { enum: ["en", "zh-CN"] } },
       },
     },
   } as const;
 
-  app.get<{ Params: { pluginId: string }; Querystring: { id: string } }>("/plugins/:pluginId/skill-content", pluginSkillQuerySchema, async (request, reply) => {
+  app.get<{ Params: { pluginId: string }; Querystring: { id: string; locale?: PluginLocale } }>("/plugins/:pluginId/skill-content", pluginSkillQuerySchema, async (request, reply) => {
     const owner = await storeSkillOwner(request.params.pluginId);
     if (!owner) return reply.code(404).send({ error: "Plugin not found" });
     try {
-      const content = await readPluginSkillContent(owner.plugin, request.query.id, owner.root);
+      const content = await readPluginSkillContent(owner.plugin, request.query.id, owner.root, request.query.locale);
       return content === undefined
         ? reply.code(404).send({ error: "Plugin Skill not found" })
         : { id: request.query.id, content };
@@ -4143,9 +4173,9 @@ export function createApp(options: AppOptions = {}) {
     // Cloud quota/catalog verification can take tens of seconds. Refresh it in
     // the background and serve the last known snapshot so opening Settings does
     // not wait on the cloud service.
-    void cloudModels.refresh();
+    void cloudModels?.refresh();
     const codex = codexImages.summarySnapshot(providerEnabled("codex-cli"));
-    return [...providers, ...directProviders, codex, ...cloudModels.providersSnapshot(providerEnabled)].sort((left, right) => left.name.localeCompare(right.name));
+    return [...providers, ...directProviders, codex, ...(cloudModels?.providersSnapshot(providerEnabled) ?? [])].sort((left, right) => left.name.localeCompare(right.name));
   };
   app.get<{ Querystring: { locale?: string } }>("/settings/providers", (request) => providerSummaries(request.query.locale === "zh-CN" ? "zh-CN" : "en"));
   registerUsageRoutes(app, usageIndex, () => providerSummaries());
@@ -4203,24 +4233,26 @@ export function createApp(options: AppOptions = {}) {
     }
     return onboarding.update(request.body);
   });
-  app.put<{ Body: { accessToken: string; userId: string } | null }>("/cloud/session", {
-    schema: { body: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["accessToken", "userId"], properties: {
-      accessToken: { type: "string", minLength: 1, maxLength: 16_384 }, userId: { type: "string", minLength: 1, maxLength: 128 },
-    } }] } },
-  }, async (request, reply) => {
-    // Update identity immediately; cloud verification runs when catalogs are requested.
-    void cloudModels.setSession(options.localDebug ? null : request.body);
-    return reply.code(204).send();
-  });
-  app.get("/cloud/quotas", async () => cloudModels.quotas());
-  app.get("/cloud/jobs", async (_request, reply) => {
-    try { return await cloudModels.jobs(); }
-    catch (cause) { if (cause instanceof Model3DGenerationError) return reply.code(cause.statusCode).send({ error: cause.message }); throw cause; }
-  });
-  app.get<{ Params: { id: string } }>("/cloud/jobs/:id/result", async (request, reply) => {
-    try { return reply.type("model/gltf-binary").send(await cloudModels.result(request.params.id)); }
-    catch (cause) { if (cause instanceof Model3DGenerationError) return reply.code(cause.statusCode).send({ error: cause.message }); throw cause; }
-  });
+  if (cloudModels) {
+    app.put<{ Body: { accessToken: string; userId: string } | null }>("/cloud/session", {
+      schema: { body: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["accessToken", "userId"], properties: {
+        accessToken: { type: "string", minLength: 1, maxLength: 16_384 }, userId: { type: "string", minLength: 1, maxLength: 128 },
+      } }] } },
+    }, async (request, reply) => {
+      // Update identity immediately; cloud verification runs when catalogs are requested.
+      void cloudModels.setSession(options.localDebug ? null : request.body);
+      return reply.code(204).send();
+    });
+    app.get("/cloud/quotas", async () => cloudModels.quotas());
+    app.get("/cloud/jobs", async (_request, reply) => {
+      try { return await cloudModels.jobs(); }
+      catch (cause) { if (cause instanceof Model3DGenerationError) return reply.code(cause.statusCode).send({ error: cause.message }); throw cause; }
+    });
+    app.get<{ Params: { id: string } }>("/cloud/jobs/:id/result", async (request, reply) => {
+      try { return reply.type("model/gltf-binary").send(await cloudModels.result(request.params.id)); }
+      catch (cause) { if (cause instanceof Model3DGenerationError) return reply.code(cause.statusCode).send({ error: cause.message }); throw cause; }
+    });
+  }
 
   registerProviderSettingsRoutes(app, {
     providerSummaries,
@@ -4564,7 +4596,7 @@ export function createApp(options: AppOptions = {}) {
         mentionablePlugins(request.query.locale, project),
         agents.skills(project, conversation),
       ]);
-      return { plugins, skills } satisfies ConversationCapabilities;
+      return { plugins, skills: displaySkills(skills, request.query.locale) } satisfies ConversationCapabilities;
     },
   );
 
@@ -5183,7 +5215,7 @@ export function createApp(options: AppOptions = {}) {
     await step(() => fileWatches.dispose());
     await step(() => pluginServices.close());
     await step(async () => (await pluginUi?.catch(() => undefined))?.close());
-    await step(() => cloudModels.setSession(null));
+    await step(() => cloudModels?.setSession(null));
     await step(() => canvasStore.close());
     await step(() => modelAuth.close());
     await step(() => agents.close());

@@ -1,7 +1,7 @@
 {
   "$schema": "https://www.ohmygame.ai/schema/plugin-2.json",
   "id": "ohmygame/film-storyboard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "engines": {
     "ohmygame-api": "^2.5.0"
   },
@@ -26,7 +26,7 @@
     "film"
   ],
   "links": {
-    "homepage": "https://github.com/0xhughs/director-skills/blob/35ca0a2b4cd55b0668aa9ea0f40273324b774bb4/skills/shotlist-and-visual-breakdown/SKILL.md"
+    "homepage": "https://github.com/HBAI-Ltd/Toonflow-app/tree/master/packages/teams/storyboardTeam"
   },
   "contributes": {
     "skills": "./skills/"

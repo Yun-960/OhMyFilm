@@ -353,6 +353,7 @@ describe("agent tools", () => {
     const video: VideoModel = {
       ...TEST_VIDEO_MODEL, name: "Video", providerName: "Test", resolutions: ["720p"], aspectRatios: ["16:9", "9:16"],
       durations: [4, 6], maxImageReferences: 1, frameAspectRatios: ["16:9"],
+      referenceModes: ["frame", "reference"], supportsGenerateAudio: true,
     };
     const audioCatalog = vi.fn(async () => ({ models: [voice, music], defaultModels: { music }, providers: [] }));
     const videoCatalog = vi.fn(async () => ({ models: [video], defaultModel: video, providers: [] }));
@@ -367,7 +368,8 @@ describe("agent tools", () => {
     });
     expect(audioCatalog).toHaveBeenCalledTimes(3);
     expect(await models.inspect("video", {})).toEqual({
-      effective: expect.objectContaining({ id: video.id, durationsSeconds: [4, 6], frameAspectRatios: ["16:9"] }),
+      effective: expect.objectContaining({ id: video.id, durationsSeconds: [4, 6], frameAspectRatios: ["16:9"],
+        referenceModes: ["frame", "reference"], supportsGenerateAudio: true }),
     });
     expect(audioCatalog).toHaveBeenCalledTimes(3);
     expect(videoCatalog).toHaveBeenCalledOnce();

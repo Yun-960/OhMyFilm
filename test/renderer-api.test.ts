@@ -297,7 +297,7 @@ describe("renderer project API", () => {
 
     await readPluginSkill("ohmygame/godot", "skills/godot/SKILL.md");
 
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/plugins/ohmygame%2Fgodot/skill-content?id=skills%2Fgodot%2FSKILL.md", expect.objectContaining({ headers: {} }));
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/plugins/ohmygame%2Fgodot/skill-content?id=skills%2Fgodot%2FSKILL.md&locale=en", expect.objectContaining({ headers: {} }));
   });
 
   it("turns a plugin on in a project only when it is off there", async () => {

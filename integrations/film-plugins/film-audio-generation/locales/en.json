@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Audio Generation",
+  "plugin.description": "Generate dialogue, ambience, effects, and music through the film project's connected providers.",
+  "plugin.example": "Create a dry narration take for the selected dialogue and keep its exact words."
+}

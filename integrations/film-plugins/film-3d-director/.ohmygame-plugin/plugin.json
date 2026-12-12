@@ -1,0 +1,14 @@
+{
+  "$schema": "https://www.ohmygame.ai/schema/plugin-2.json",
+  "id": "ohmygame/film-3d-director",
+  "version": "1.0.0",
+  "engines": { "ohmygame-api": "^2.5.0" },
+  "displayName": "%plugin.name%",
+  "description": "%plugin.description%",
+  "examples": ["%plugin.example%"],
+  "categories": ["3d", "design"],
+  "keywords": ["blockout", "3D director", "previsualization", "camera track", "3D导演台", "白模预演", "走位", "机位"],
+  "appliesTo": ["film"],
+  "links": { "homepage": "https://github.com/HBAI-Ltd/Toonflow-app" },
+  "contributes": { "skills": "./skills/" }
+}

@@ -1,6 +1,7 @@
+import i18next from "i18next";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   AssetsView,
   workspaceFileTree,
@@ -8,8 +9,43 @@ import {
 } from "../src/renderer/coding-workspace.js";
 import { workspaceLanguage } from "../src/renderer/highlighted-code.js";
 import { filterAssets } from "../src/renderer/asset-browser.js";
+import { WorkspaceEpisodePreview } from "../src/renderer/workspace-episode-preview.js";
+import { previewHtml } from "../src/renderer/workspace-html-preview.js";
 
 describe("coding workspace", () => {
+  const previousLanguage = i18next.language;
+  beforeAll(async () => { await i18next.changeLanguage("en"); });
+  afterAll(async () => { await i18next.changeLanguage(previousLanguage); });
+
+  it("offers episode navigation on complete numbered screenplays and preserves the original preview", () => {
+    const script = { path: "show.fountain", content: "EPISODE 1\nEXT. FIELD – DAY\n\n第2集：结尾\nINT. HOME – NIGHT", size: 86, binary: false };
+    const preview = (file: typeof script & { truncated?: boolean }) => renderToStaticMarkup(createElement(WorkspaceEpisodePreview, { file, children: "Original preview" }));
+    expect(preview(script)).toContain('aria-label="Script episodes"');
+    expect(preview(script)).toContain("Full script");
+    expect(preview(script)).toContain("Original preview");
+    expect(preview({ ...script, truncated: true })).toBe("Original preview");
+    expect(preview({ ...script, path: "notes.log" })).toBe("Original preview");
+  });
+
+  it("previews project HTML with local styles and raster assets under a restrictive document policy", async () => {
+    const resources: string[] = [];
+    const html = await previewHtml("reports/index.htm", `<html><head>
+      <base href="https://example.com/"><meta http-equiv="refresh" content="1;url=https://example.com/">
+      <link rel="stylesheet" href="review.css"><script>fetch('https://example.com')</script></head><body>
+      <h1>Daily review</h1><img onerror="danger()" src="../stills/shot%201.png" srcset="https://example.com/test.png">
+      <img src="../../private.png"><img src="https://example.com/remote.jpg"><a href="https://example.com/">outside</a>
+      <form action="/submit"><input></form><iframe srcdoc="blocked"></iframe></body></html>`, async (file, type) => {
+      resources.push(file);
+      return type === "style" ? "h1 { color: navy; }" : "data:image/png;base64,b3A=";
+    });
+    expect(resources.sort()).toEqual(["reports/review.css", "stills/shot 1.png"]);
+    expect(html).toContain("<h1>Daily review</h1>");
+    expect(html).toContain("<style>h1 { color: navy; }</style>");
+    expect(html).toContain('src="data:image/png;base64,b3A="');
+    expect(html).toContain("default-src 'none'; script-src 'none'");
+    expect(html).not.toMatch(/example\.com|srcset|<script|onerror|<form|<iframe|<base/);
+  });
+
   it("browses project assets as Library tiles with the source and use filters, without file mutation menus", () => {
     const html = renderToStaticMarkup(createElement(AssetsView, {
       projectId: "project", files: [

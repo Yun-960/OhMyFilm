@@ -8,7 +8,7 @@ import { createApp } from "../src/daemon/app.js";
 import { ProviderModelSettingsStore } from "../src/daemon/provider-model-settings.js";
 import { customModelCatalog } from "../src/daemon/custom-model-capabilities.js";
 import { initialCustomThinkingLevelMap, invalidateCustomModelCapabilities, modelError } from "../src/renderer/custom-provider-models.js";
-import { AGENT_REASONING_LEVELS, type CustomProviderModel, type ProviderSummary } from "../src/shared/contracts.js";
+import { AGENT_REASONING_LEVELS, type CustomProviderModel, type DiscoveredProviderModels, type ProviderSummary } from "../src/shared/contracts.js";
 import { pluginModelProviderId } from "../src/daemon/plugin-model-providers.js";
 import { ProviderImages } from "../src/daemon/provider-images.js";
 import { ProviderVideos } from "../src/daemon/provider-videos.js";
@@ -43,6 +43,47 @@ async function fixture(prompt = vi.fn(async () => {}), modelDiscoveryFetch?: typ
 }
 
 describe("custom providers", () => {
+  it("adds Alibaba audio separately and refreshes a saved Wan connection without replacing its credential", async () => {
+    const request = vi.fn<typeof fetch>();
+    const { app, runtime } = await fixture(undefined, request);
+    const workspace = {
+      baseUrl: "https://studio.cn-beijing.maas.aliyuncs.com/api/v1",
+      api: "openai-completions", authentication: "api_key", modelConfigurationVersion: 2,
+    };
+    const videoConnection = { ...workspace, name: "Alibaba Video", preset: "dashscope" };
+    const audioConnection = { ...workspace, name: "Alibaba Audio", preset: "dashscope-audio" };
+    const settingsUrl = "/settings/models/providers";
+    const discover = async (payload: Record<string, unknown>) => {
+      const response = await app.inject({ method: "POST", url: settingsUrl + "/discover", payload });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<DiscoveredProviderModels>().models;
+    };
+    const save = async (payload: Record<string, unknown>) => {
+      const response = await app.inject({ method: "POST", url: settingsUrl + "/custom", payload });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json<{ id: string }>().id;
+    };
+    const videoModels = await discover({ ...videoConnection, apiKey: "sk-video-test" });
+    const videoId = await save({ ...videoConnection, apiKey: "sk-video-test", models: videoModels.filter(({ id }) => id === "wan3.0-video") });
+    const audioModels = await discover({ ...audioConnection, apiKey: "sk-audio-test" });
+    const audioId = await save({ ...audioConnection, apiKey: "sk-audio-test", models: audioModels });
+
+    const refreshed = await discover({ ...videoConnection, providerId: videoId });
+    const update = await app.inject({ method: "PUT", url: settingsUrl + "/" + videoId + "/custom", payload: { ...videoConnection, models: refreshed } });
+    expect(update.statusCode, update.body).toBe(200);
+    expect((await runtime.getAuth(videoId))?.auth.apiKey).toBe("sk-video-test");
+    expect((await runtime.getAuth(audioId))?.auth.apiKey).toBe("sk-audio-test");
+    const providers = (await app.inject({ method: "GET", url: "/settings/providers" })).json<ProviderSummary[]>();
+    expect(providers).toContainEqual(expect.objectContaining({ id: videoId, preset: "dashscope", capabilities: ["video"] }));
+    expect(providers).toContainEqual(expect.objectContaining({ id: audioId, preset: "dashscope-audio", capabilities: ["audio"] }));
+    const videos = (await app.inject({ method: "GET", url: "/video-models/catalog" })).json().models;
+    expect(videos).toContainEqual(expect.objectContaining({ provider: videoId, id: "happywan", durations: expect.arrayContaining([45]) }));
+    const audio = (await app.inject({ method: "GET", url: "/audio-models/catalog" })).json().models;
+    expect(audio).toContainEqual(expect.objectContaining({ provider: audioId, id: "qwen-audio-3.1-tts-flash", capabilities: expect.objectContaining({ produces: ["speech"] }) }));
+    expect(audio).toContainEqual(expect.objectContaining({ provider: audioId, id: "qwen-audio-3.1-tts-next", capabilities: expect.objectContaining({ produces: ["sound-effect"] }) }));
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("keeps the local service identity in provider summaries after renaming and disabling it", async () => {
     const { app } = await fixture();
     const payload = { name: "Home server", preset: "ollama", baseUrl: "http://localhost:11434/v1", api: "openai-completions", authentication: "none", modelConfigurationVersion: 2, models: [{ ...firstModel, usages: { language: true } }] };

@@ -90,6 +90,20 @@ describe("desktop runtime packaging", () => {
       await copyFiles(matchers);
       const bundled = path.join(directory, "integrations", "film-plugins");
       expect((await readdir(bundled)).sort()).toEqual(FILM_BUNDLED_PLUGIN_IDS.map((id) => id.split("/")[1]).sort());
+      const expectedSkills: Record<string, string[]> = {
+        "film-3d-director": ["film-3d-director"],
+        "film-asset-management": ["film-asset-management"],
+        "film-audio-generation": ["film-audio-generation"],
+        "film-comic-production": ["film-comic-production"],
+        "film-ffmpeg-media": ["film-ffmpeg-media"],
+        "film-frame-analysis": ["film-frame-analysis"],
+        "film-image-generation": ["film-image-generation"],
+        "film-screenwriting": ["film-episodic-production", "film-screenwriting", "film-story-adaptation"],
+        "film-storyboard": ["film-storyboard"],
+        "film-video-direction": ["film-rough-cut", "film-video-direction"],
+        "film-video-generation": ["film-video-generation"],
+        "film-workspace-tools": ["film-canvas", "film-workspace-tools"],
+      };
       for (const id of FILM_BUNDLED_PLUGIN_IDS) {
         const name = id.split("/")[1]!;
         const root = path.join(bundled, name);
@@ -98,10 +112,12 @@ describe("desktop runtime packaging", () => {
         if (!checked.ok) throw new Error(`Invalid bundled film Skill plugin ${id}`);
         expect(checked.entry.manifest.capabilities).toBeUndefined();
         expect(checked.entry.manifest.entrypoints).toBeUndefined();
-        const names = name === "film-video-direction" ? ["film-rough-cut", name] : [name];
-        expect(checked.entry.skills.map((skill) => skill.name).sort()).toEqual(names);
-        for (const file of ["LICENSE", "NOTICE.md", ...names.map((skill) => `skills/${skill}/SKILL.md`)]) {
-          expect(await readFile(path.join(root, file), "utf8")).toBe(await readFile(path.join(source, name, file), "utf8"));
+        expect(checked.entry.skills.map((skill) => skill.name).sort()).toEqual(expectedSkills[name]);
+        const sourceRoot = path.join(source, name);
+        for (const entry of await readdir(sourceRoot, { recursive: true, withFileTypes: true })) {
+          if (!entry.isFile()) continue;
+          const original = path.join(entry.parentPath, entry.name);
+          expect(await readFile(path.join(root, path.relative(sourceRoot, original)), "utf8")).toBe(await readFile(original, "utf8"));
         }
       }
     } finally {

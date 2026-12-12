@@ -1,0 +1,337 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { WorkspaceFile } from "../shared/contracts.js";
+import {
+  FILM_STAGE_AXES, FILM_STAGE_COORDINATE_LIMIT, FILM_STAGE_FOCAL_LENGTHS, FILM_STAGE_MAX_CAMERA_KEYS, FILM_STAGE_MAX_OBJECTS,
+  FILM_STAGE_PRIMITIVES, FILM_STAGE_SCALE, isStageCameraTrack, sampleStageCamera,
+  type FilmStage, type StageCameraKey, type StageObject, type StagePoint, type StagePrimitive,
+} from "../shared/film-stage.js";
+import type { FilmStageView } from "./film-stage-webgl.js";
+import { FilmStageLibrary, type StageLibraryChoice } from "./film-stage-library.js";
+import { t } from "./i18n.js";
+import { Alert, Button, Field, Input, Loading } from "./ui/index.js";
+import { useWorkspaceAssetUrl } from "./use-workspace-asset-url.js";
+import "./film-stage.css";
+
+const NO_OBJECTS: StageObject[] = [];
+const NO_KEYS: StageCameraKey[] = [];
+const PRIMITIVE_COLORS: Record<StagePrimitive | "model", string> = { person: "#84a8d3", block: "#ba9275", sphere: "#9998b5", model: "#b9c3d1" };
+type AssetState = { url?: string; error?: string };
+
+interface FilmStageEditorProps {
+  projectId: string;
+  models: WorkspaceFile[];
+  assetsLoading: boolean;
+  stage?: FilmStage;
+  cameraTrack?: StageCameraKey[];
+  duration: number;
+  active: boolean;
+  atCapacity: boolean;
+  onStageChange: (stage: FilmStage) => void;
+  onTrackChange: (track: StageCameraKey[]) => void;
+  onPlaceModel: (choice: StageLibraryChoice, prop: StageObject) => void;
+  onCapture: (capture: () => Promise<Blob>) => void;
+  onExportClip: (render: (signal: AbortSignal) => Promise<Blob>) => void;
+}
+
+export function FilmStageEditor({ projectId, models, assetsLoading, stage, cameraTrack, duration, active, atCapacity, onStageChange, onTrackChange, onPlaceModel, onCapture, onExportClip }: FilmStageEditorProps) {
+  const objects = stage?.objects ?? NO_OBJECTS;
+  const track = cameraTrack ?? NO_KEYS;
+  const host = useRef<HTMLDivElement>(null);
+  const [opened, setOpened] = useState(active);
+  const [view, setView] = useState<FilmStageView>();
+  const [unavailable, setUnavailable] = useState(false);
+  const [selected, setSelected] = useState("");
+  const [newSource, setNewSource] = useState<StagePrimitive>("person");
+  const libraryId = useId();
+  const [frame, setFrame] = useState(0);
+  const [preview, setPreview] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const playingFrom = useRef(0);
+  const [assets, setAssets] = useState<Record<string, AssetState>>({});
+  const [modelStates, setModelStates] = useState<Record<string, "loading" | "ready" | "failed">>({});
+  const [invalidCamera, setInvalidCamera] = useState(false);
+  const restoredOverview = useRef<string | undefined>(undefined);
+
+  const files = models.filter((file) => objects.some((prop) => prop.path === file.path));
+  const sources = useMemo(() => new Map(Object.entries(assets).flatMap(([path, asset]) => asset.url ? [[path, asset.url] as const] : [])), [assets]);
+  const chosen = objects.find((prop) => prop.id === selected) ?? objects[0];
+  const activeKey = track.find((key) => key.at === frame);
+  const hasModel = objects.some((prop) => prop.kind === "model");
+  const failedModel = objects.find((prop) => prop.path && (modelStates[prop.id] === "failed" || assets[prop.path]?.error ||
+    !assetsLoading && !models.some((file) => file.path === prop.path)));
+  const modelsReady = !hasModel || objects.every((prop) => prop.kind !== "model" || prop.path && sources.has(prop.path) && modelStates[prop.id] === "ready");
+
+  useEffect(() => { if (active) setOpened(true); }, [active]);
+
+  useEffect(() => {
+    if (!opened) return;
+    let closed = false;
+    let engine: FilmStageView | undefined;
+    void import("./film-stage-webgl.js").then(({ createFilmStageView }) => {
+      if (closed || !host.current) return;
+      engine = createFilmStageView(host.current, (id, state) => {
+        if (!closed) setModelStates((current) => ({ ...current, [id]: state }));
+      });
+      setView(engine);
+    }).catch(() => { if (!closed) setUnavailable(true); });
+    return () => {
+      closed = true;
+      engine?.dispose();
+    };
+  }, [opened]);
+
+  useEffect(() => { view?.setObjects(objects, sources); }, [view, objects, sources]);
+  useEffect(() => {
+    const overview = stage?.overview;
+    if (!view || !overview) return;
+    const signature = JSON.stringify(overview);
+    if (restoredOverview.current === signature) return;
+    restoredOverview.current = signature;
+    setPreview(false);
+    setPlaying(false);
+    view.setView(overview, true);
+  }, [view, stage?.overview]);
+  useEffect(() => { if (preview) view?.setView(sampleStageCamera(track, frame), false); }, [view, track, frame, preview]);
+
+  useEffect(() => {
+    if (!active) { setPlaying(false); return; }
+    if (!playing) return;
+    const start = performance.now() - playingFrom.current * duration * 1000;
+    let request = window.requestAnimationFrame(function tick(now) {
+      const next = Math.min(1, Math.max(0, (now - start) / (duration * 1000)));
+      setFrame(next);
+      if (next < 1) request = window.requestAnimationFrame(tick);
+      else setPlaying(false);
+    });
+    return () => window.cancelAnimationFrame(request);
+  }, [active, playing, duration]);
+
+  const reportAsset = useCallback((path: string, asset: AssetState | undefined) => setAssets((current) => {
+    if (asset) return { ...current, [path]: asset };
+    const next = { ...current };
+    delete next[path];
+    return next;
+  }), []);
+
+  function addObject() {
+    if (objects.length >= FILM_STAGE_MAX_OBJECTS) return;
+    const prop = stageObject(newSource, t(`filmWorkspace.stage.${newSource}`), nextPosition(objects.length));
+    updateObjects([...objects, prop]);
+    setSelected(prop.id);
+  }
+
+  function placeModel(choice: StageLibraryChoice) {
+    if (objects.length >= FILM_STAGE_MAX_OBJECTS) return;
+    const prop = stageObject("model", choice.name, nextPosition(objects.length));
+    const scale = choice.kind === "bundled" ? choice.asset.stageScale ?? prop.scale : prop.scale;
+    onPlaceModel(choice, { ...prop, scale });
+    setSelected(prop.id);
+  }
+
+  function addTemplate() {
+    if (objects.length) return;
+    const first = stageObject("person", t("filmWorkspace.stage.actorA"), { x: -1.25, y: 0, z: 0 });
+    const second = stageObject("person", t("filmWorkspace.stage.actorB"), { x: 1.25, y: 0, z: 0 });
+    const table = stageObject("block", t("filmWorkspace.stage.tableStandIn"), { x: 0, y: 0, z: 0 });
+    updateObjects([
+      { ...first, yaw: 90 }, { ...second, yaw: -90, color: "#d29e86" }, { ...table, scale: 0.72 },
+    ]);
+    setSelected(first.id);
+  }
+
+  function editObject(edited: StageObject) {
+    updateObjects(objects.map((prop) => prop.id === edited.id ? edited : prop));
+  }
+
+  function updateObjects(objects: StageObject[]) {
+    onStageChange({ ...stage, version: 1, objects });
+  }
+
+  function saveKey() {
+    if (!view || playing) return;
+    const at = Math.round(frame * 1000) / 1000;
+    if (!track.some((key) => key.at === at) && track.length >= FILM_STAGE_MAX_CAMERA_KEYS) return;
+    const updated = [...track.filter((key) => key.at !== at), { ...view.getPose(), at }].sort((left, right) => left.at - right.at);
+    if (!editTrack(updated)) return;
+    setFrame(at);
+    setPreview(true);
+  }
+
+  function editTrack(updated: StageCameraKey[]) {
+    const valid = isStageCameraTrack(updated);
+    setInvalidCamera(!valid);
+    if (valid) onTrackChange(updated);
+    return valid;
+  }
+
+  function scrub(value: number) {
+    setPlaying(false);
+    setFrame(value);
+    setPreview(true);
+  }
+
+  function play() {
+    if (playing) { setPlaying(false); return; }
+    const start = frame >= 1 ? 0 : frame;
+    setFrame(start);
+    playingFrom.current = start;
+    setPreview(true);
+    setPlaying(true);
+  }
+
+  function orbit() {
+    setPlaying(false);
+    setPreview(false);
+    if (view) view.setView(view.getPose(), true);
+  }
+
+  function capture() {
+    if (!view) return;
+    const snapshot = Promise.resolve().then(() => view.capture());
+    // Snapshot the frame before the Film save finishes so scrolling or closing the stage cannot change it.
+    void snapshot.catch(() => {});
+    onCapture(() => snapshot);
+  }
+
+  const atObjectLimit = objects.length >= FILM_STAGE_MAX_OBJECTS;
+  const canCapture = Boolean(view && objects.length && modelsReady && !failedModel && !playing && !atCapacity);
+  return <section className="film-stage-editor" aria-label={t("filmWorkspace.stage.title")}>
+    <div className="film-stage-view">
+      <div className="film-stage-viewport" role="img" aria-label={t("filmWorkspace.stage.viewport")} ref={host} />
+      {unavailable ? <Alert title={t("filmWorkspace.stage.webglUnavailable")} tone="info" /> : null}
+      {!view && !unavailable ? <Loading label={t("filmWorkspace.stage.loading")} /> : null}
+      {files.map((file) => <StageModelResource key={`${file.path}:${file.modifiedAt ?? ""}`} projectId={projectId} file={file} onChange={reportAsset} />)}
+      {failedModel ? <Alert title={t("filmWorkspace.stage.modelUnavailable")} tone="info">{failedModel.name}</Alert> : null}
+      {view && !failedModel && hasModel && !modelsReady ? <Loading label={t("filmWorkspace.loadingPrevisModels")} /> : null}
+      <div className="film-stage-actions">
+        <Button size="sm" aria-pressed={!preview} onClick={orbit}>{t("filmWorkspace.stage.orbit")}</Button>
+        {stage?.overview ? <Button size="sm" onClick={() => {
+          orbit();
+          if (stage.overview) view?.setView(stage.overview, true);
+        }}>{t("filmWorkspace.stage.templates.overview")}</Button> : null}
+        <Button size="sm" aria-pressed={preview} disabled={!track.length} onClick={() => scrub(frame)}>{t("filmWorkspace.stage.cameraView")}</Button>
+        <Button size="sm" disabled={!canCapture} onClick={capture}>{t("filmWorkspace.stage.capture")}</Button>
+        <Button size="sm" disabled={!canCapture || !track.length} onClick={() => {
+          if (view) onExportClip((signal) => view.encodeClip(track, duration, signal));
+        }}>{t("filmWorkspace.stage.exportClip")}</Button>
+        <Button size="sm" aria-controls={libraryId} onClick={() => {
+          const library = document.getElementById(libraryId);
+          library?.scrollIntoView({ block: "nearest" });
+          library?.focus({ preventScroll: true });
+        }}>{t("filmWorkspace.stage.library.title")}</Button>
+      </div>
+    </div>
+    <div className="film-stage-controls">
+      <FilmStageLibrary id={libraryId} projectId={projectId} models={models} loading={assetsLoading} atLimit={atObjectLimit} onPlace={placeModel} />
+      <fieldset className="film-stage-fields">
+        <legend>{t("filmWorkspace.stage.objects")}</legend>
+        <div className="film-stage-actions">
+          <Field label={t("filmWorkspace.stage.source")}>{(props) => <select {...props} value={newSource} disabled={atObjectLimit} onChange={(event) => setNewSource(event.target.value as typeof newSource)}>
+            {FILM_STAGE_PRIMITIVES.map((value) => <option key={value} value={value}>{t(`filmWorkspace.stage.${value}`)}</option>)}
+          </select>}</Field>
+          <Button size="sm" disabled={atObjectLimit} onClick={addObject}>{t("filmWorkspace.stage.addObject")}</Button>
+          {!objects.length ? <Button size="sm" onClick={addTemplate}>{t("filmWorkspace.stage.dialogueTemplate")}</Button> : null}
+        </div>
+        {atObjectLimit ? <p>{t("filmWorkspace.stage.objectLimit", { count: FILM_STAGE_MAX_OBJECTS })}</p> : null}
+        {chosen ? <>
+          <Field label={t("filmWorkspace.stage.selectedObject")}>{(props) => <select {...props} value={chosen.id} onChange={(event) => setSelected(event.target.value)}>
+            {objects.map((prop, index) => <option key={prop.id} value={prop.id}>{index + 1}. {prop.name || t(`filmWorkspace.stage.${prop.kind}`)}</option>)}
+          </select>}</Field>
+          <div className="film-form-row">
+            <Field label={t("filmWorkspace.stage.objectName")}>{(props) => <Input {...props} size="sm" value={chosen.name} maxLength={160} onChange={(event) => editObject({ ...chosen, name: event.target.value })} />}</Field>
+            {chosen.kind !== "model" ? <Field label={t("filmWorkspace.stage.color")}>{(props) => <Input {...props} size="sm" type="color" value={chosen.color} onChange={(event) => editObject({ ...chosen, color: event.target.value })} />}</Field> : null}
+          </div>
+          <StageCoordinateFields label={t("filmWorkspace.stage.position")} key={chosen.id} value={chosen.position} onChange={(position) => editObject({ ...chosen, position })} />
+          {chosen.size ? <StageCoordinateFields label={t("filmWorkspace.stage.templates.dimensions")} key={`${chosen.id}:dimensions`} value={chosen.size}
+            min={0.01} max={200} onChange={(size) => editObject({ ...chosen, size })} /> : null}
+          <div className="film-stage-actions" key={`${chosen.id}:transform`}>
+            <StageNumberField label={t("filmWorkspace.stage.yaw")} value={chosen.yaw} min={-360} max={360} onChange={(yaw) => editObject({ ...chosen, yaw })} />
+            <StageNumberField label={t("filmWorkspace.stage.scale")} value={chosen.scale} min={FILM_STAGE_SCALE.min} max={FILM_STAGE_SCALE.max} onChange={(scale) => editObject({ ...chosen, scale })} />
+            <Button size="sm" variant="ghost" onClick={() => updateObjects(objects.filter((prop) => prop.id !== chosen.id))}>{t("filmWorkspace.stage.removeObject")}</Button>
+          </div>
+        </> : null}
+      </fieldset>
+      <fieldset className="film-stage-fields">
+        <legend>{t("filmWorkspace.stage.cameraTrack")}</legend>
+        <Field label={`${t("filmWorkspace.stage.playhead")} · ${seconds(frame, duration)}`}>{(props) => <Input {...props} type="range" min={0} max={1} step={0.001} value={frame} disabled={playing} onChange={(event) => {
+          const next = event.currentTarget.valueAsNumber;
+          if (track.length) scrub(next);
+          else setFrame(next);
+        }} />}</Field>
+        <div className="film-stage-actions">
+          <Button size="sm" disabled={!view || playing || track.length >= FILM_STAGE_MAX_CAMERA_KEYS && !activeKey} onClick={saveKey}>{t(activeKey ? "filmWorkspace.stage.replaceKey" : "filmWorkspace.stage.addKey")}</Button>
+          <Button size="sm" disabled={!view || track.length < 2} onClick={play}>{t(playing ? "filmWorkspace.stage.pause" : "filmWorkspace.stage.play")}</Button>
+          {activeKey ? <Button size="sm" variant="ghost" disabled={playing} onClick={() => {
+            const remaining = track.filter((key) => key.at !== activeKey.at);
+            if (editTrack(remaining) && !remaining.length) orbit();
+          }}>{t("filmWorkspace.stage.removeKey")}</Button> : null}
+        </div>
+        <p>{t("filmWorkspace.stage.cameraHint")}</p>
+        {invalidCamera ? <Alert title={t("filmWorkspace.stage.invalidCamera")} tone="info" /> : null}
+        {track.length ? <div className="film-stage-actions" aria-label={t("filmWorkspace.stage.cameraKeys")}>
+          {track.map((key) => <Button key={key.at} size="sm" aria-pressed={key.at === frame} onClick={() => scrub(key.at)}>{seconds(key.at, duration)}</Button>)}
+        </div> : null}
+        {activeKey && !playing ? <CameraFields key={activeKey.at} camera={activeKey} onChange={(updated) => {
+          const changed = editTrack(track.map((key) => key.at === updated.at ? updated : key));
+          if (changed) setPreview(true);
+          return changed;
+        }} /> : null}
+      </fieldset>
+    </div>
+  </section>;
+}
+
+function stageObject(kind: StageObject["kind"], name: string, position: StagePoint): StageObject {
+  return { id: crypto.randomUUID(), kind, name: name.slice(0, 160), position, yaw: 0, scale: 1, color: PRIMITIVE_COLORS[kind] };
+}
+
+function nextPosition(count: number): StagePoint {
+  return { x: (count % 5) * 0.7, y: 0, z: -Math.floor(count / 5) * 0.7 };
+}
+
+function seconds(fraction: number, duration: number) {
+  return t("filmWorkspace.stage.seconds", { value: Number((fraction * duration).toFixed(2)).toLocaleString() });
+}
+
+function StageModelResource({ projectId, file, onChange }: {
+  projectId: string;
+  file: WorkspaceFile;
+  onChange: (path: string, asset: AssetState | undefined) => void;
+}) {
+  const { url, error } = useWorkspaceAssetUrl(projectId, file.path, Date.parse(file.modifiedAt ?? "") || 0, undefined, true, true);
+  useEffect(() => {
+    onChange(file.path, { url, error });
+    return () => onChange(file.path, undefined);
+  }, [file.path, url, error, onChange]);
+  return null;
+}
+
+function CameraFields({ camera, onChange }: { camera: StageCameraKey; onChange: (camera: StageCameraKey) => unknown }) {
+  return <>
+    <StageCoordinateFields label={t("filmWorkspace.stage.cameraPosition")} value={camera.position} onChange={(position) => onChange({ ...camera, position })} />
+    <StageCoordinateFields label={t("filmWorkspace.stage.cameraAim")} value={camera.target} onChange={(target) => onChange({ ...camera, target })} />
+    <div className="film-stage-actions"><StageNumberField label={t("filmWorkspace.stage.focalLength")} value={camera.focalLength}
+      min={FILM_STAGE_FOCAL_LENGTHS.min} max={FILM_STAGE_FOCAL_LENGTHS.max} onChange={(focalLength) => onChange({ ...camera, focalLength })} /></div>
+  </>;
+}
+
+function StageCoordinateFields({ label, value, onChange, min = -FILM_STAGE_COORDINATE_LIMIT, max = FILM_STAGE_COORDINATE_LIMIT }: {
+  label: string; value: StagePoint; onChange: (point: StagePoint) => unknown; min?: number; max?: number;
+}) {
+  return <fieldset className="film-stage-coordinates">
+    <legend>{label}</legend>
+    {FILM_STAGE_AXES.map((axis) => <StageNumberField key={axis} label={`${label} ${axis.toUpperCase()}`} value={value[axis]}
+      min={min} max={max} onChange={(number) => onChange({ ...value, [axis]: number })} />)}
+  </fieldset>;
+}
+
+function StageNumberField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => unknown }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  return <Field label={label}>{(props) => <Input {...props} size="sm" type="number" step="any" min={min} max={max} value={draft}
+    onChange={(event) => setDraft(event.currentTarget.value)} onBlur={(event) => {
+      const input = event.currentTarget;
+      if (input.value && input.validity.valid && Number.isFinite(input.valueAsNumber) && onChange(input.valueAsNumber) !== false) setDraft(String(input.valueAsNumber));
+      else setDraft(String(value));
+    }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />}</Field>;
+}

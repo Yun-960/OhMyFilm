@@ -1,8 +1,78 @@
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "./icons.js";
 import { t } from "./i18n.js";
-import { MAX_MEDIA_FRAMES } from "../shared/media-tools.js";
+import { DEFAULT_IMAGE_GRADE, IMAGE_GRADE_CONTROLS, MAX_MEDIA_FRAMES, type ImageGrade } from "../shared/media-tools.js";
+import { previewCanvasImageGrade } from "./canvas-api.js";
 import { useWorkspaceAssetUrl } from "./use-workspace-asset-url.js";
+import { Button } from "./ui/index.js";
+
+const IMAGE_GRADE_PRESETS = {
+  neutral: DEFAULT_IMAGE_GRADE,
+  warm: { ...DEFAULT_IMAGE_GRADE, temperature: 55 },
+  cool: { ...DEFAULT_IMAGE_GRADE, temperature: -55 },
+  soft: { ...DEFAULT_IMAGE_GRADE, brightness: 108, contrast: 85, saturation: 82 },
+  vivid: { ...DEFAULT_IMAGE_GRADE, contrast: 118, saturation: 135 },
+  monochrome: { ...DEFAULT_IMAGE_GRADE, contrast: 110, saturation: 0 },
+} satisfies Record<string, ImageGrade>;
+
+export function CanvasImageGradeEditor({ projectId, assetId, sourceUrl, grade, changed, onChange, disabled }: {
+  projectId: string;
+  assetId: string;
+  sourceUrl?: string;
+  grade: ImageGrade;
+  changed: boolean;
+  onChange: (grade: ImageGrade) => void;
+  disabled: boolean;
+}) {
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [preview, setPreview] = useState<{ source: string; grade: ImageGrade; url?: string; error?: string }>();
+  const presets = Object.keys(IMAGE_GRADE_PRESETS) as Array<keyof typeof IMAGE_GRADE_PRESETS>;
+  const currentPreset = presets.find((preset) => IMAGE_GRADE_CONTROLS.every(({ key }) => IMAGE_GRADE_PRESETS[preset][key] === grade[key])) ?? "custom";
+  const sourcePreview = preview?.source === sourceUrl ? preview : undefined;
+  const previewCurrent = sourcePreview?.grade === grade;
+  useEffect(() => {
+    if (!sourceUrl || !changed) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void previewCanvasImageGrade(projectId, assetId, grade, controller.signal).then(({ imageBase64 }) => {
+        if (!controller.signal.aborted) setPreview({ source: sourceUrl, grade, url: `data:image/png;base64,${imageBase64}` });
+      }).catch((cause: unknown) => {
+        if (!controller.signal.aborted) setPreview({ source: sourceUrl, grade, error: cause instanceof Error ? cause.message : String(cause) });
+      });
+    }, 220);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [projectId, assetId, sourceUrl, grade, changed]);
+  return <div className="asset-image-grade">
+    {sourceUrl ? <div className="asset-image-grade-preview">
+      <img src={showOriginal || !changed ? sourceUrl : sourcePreview?.url ?? sourceUrl} alt={t("assetCanvas.mediaTools.grade.preview")} />
+      <Button size="sm" aria-pressed={showOriginal} onClick={() => setShowOriginal((value) => !value)}>{t("assetCanvas.mediaTools.grade.original")}</Button>
+    </div> : null}
+    {sourceUrl && changed && !showOriginal && !previewCurrent ? <p className="asset-media-tool-hint" role="status">{t("assetCanvas.mediaTools.grade.preparing")}</p> : null}
+    {changed && !showOriginal && previewCurrent && sourcePreview?.error ? <p className="asset-media-tool-error" role="alert">{sourcePreview.error}</p> : null}
+    <label>
+      <span>{t("assetCanvas.mediaTools.grade.preset")}</span>
+      <select value={currentPreset} disabled={disabled} onChange={(event) => {
+        const preset = IMAGE_GRADE_PRESETS[event.currentTarget.value as keyof typeof IMAGE_GRADE_PRESETS];
+        if (preset) { onChange(preset); setShowOriginal(false); }
+      }}>
+        <option value="custom" disabled>{t("assetCanvas.mediaTools.grade.custom")}</option>
+        {presets.map((preset) => <option key={preset} value={preset}>{t(`assetCanvas.mediaTools.grade.${preset}`)}</option>)}
+      </select>
+    </label>
+    {IMAGE_GRADE_CONTROLS.map(({ key, min, max }) => {
+      const label = t(`assetCanvas.mediaTools.grade.${key}`);
+      const value = key === "denoise" ? t(grade[key] === 0 ? "assetCanvas.mediaTools.grade.off" : grade[key] === 1 ? "assetCanvas.mediaTools.grade.low" : "assetCanvas.mediaTools.grade.high") : `${grade[key]}%`;
+      return <label className="asset-image-grade-control" key={key}>
+        <span>{label}</span>
+        <input type="range" min={min} max={max} value={grade[key]} aria-label={label} aria-valuetext={value} disabled={disabled} onChange={(event) => {
+          onChange({ ...grade, [key]: Number(event.currentTarget.value) });
+          setShowOriginal(false);
+        }} />
+        <span aria-hidden="true">{value}</span>
+      </label>;
+    })}
+  </div>;
+}
 
 export interface CanvasLayerSetting {
   assetId: string;

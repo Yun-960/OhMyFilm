@@ -4,11 +4,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closePanel, createPanelNodes, movePanel, PanelLayout, PanelMount, PanelToolbar, showPanel, visiblePanels, type Layout, type PanelDef } from "../src/renderer/panel-layout.js";
 import { PanelTool, PanelToolsMenu } from "../src/renderer/panel-tools.js";
-import { fitLayout, keepLayout, openingLayout, panelsOf, presetLayout, presetsFor, saveLayout, saveNewProjectLayout, typeOnRequest, type WorkspacePanel } from "../src/renderer/workspace-layout.js";
+import { fitLayout, keepLayout, openingLayout, panelsOf, panelTitle, presetLayout, presetsFor, saveLayout, saveNewProjectLayout, typeOnRequest, type WorkspacePanel } from "../src/renderer/workspace-layout.js";
 
 const tabs = (layout: Layout) => Object.fromEntries(Object.entries(layout).map(([area, value]) => [area, value.panels.map((id) => id === value.active ? `*${id}` : id).join(",")]));
 const GENERAL: WorkspacePanel[] = ["chat", "canvas", "assets", "code"];
-const FILM: WorkspacePanel[] = ["chat", "film", "canvas", "assets", "code"];
+const FILM: WorkspacePanel[] = ["chat", "film", "previs", "canvas", "assets", "code"];
 
 beforeEach(() => localStorage.clear());
 
@@ -21,9 +21,9 @@ describe("workspace layouts", () => {
       expect(panelsOf({ type })).toEqual(GENERAL);
     }
     const onRequest = new Set(typeOnRequest({ type: "film" }));
-    expect(tabs(presetLayout("default", FILM, undefined, onRequest))).toMatchObject({ left: "*chat", center: "*film,canvas,assets" });
-    expect(tabs(presetLayout("code", FILM, undefined, onRequest)).center).toBe("*code,film,canvas,assets");
-    expect(tabs(presetLayout("art", FILM, undefined, onRequest)).center).toBe("*canvas,film,assets");
+    expect(tabs(presetLayout("default", FILM, undefined, onRequest))).toMatchObject({ left: "*chat", center: "*film,previs,canvas,assets" });
+    expect(tabs(presetLayout("code", FILM, undefined, onRequest)).center).toBe("*code,film,previs,canvas,assets");
+    expect(tabs(presetLayout("art", FILM, undefined, onRequest)).center).toBe("*canvas,film,previs,assets");
     expect(presetsFor(GENERAL)).toEqual(["default", "art", "code"]);
   });
 
@@ -58,13 +58,27 @@ describe("workspace layouts", () => {
     const fallback = presetLayout("default", offered, undefined, onRequest);
     const saved = openingLayout("new", offered, undefined, onRequest);
     const fitted = fitLayout(saved, offered, fallback, onRequest);
-    expect(tabs(fitted)).toMatchObject({ left: "*chat", center: `*film,canvas,assets,${plugin}` });
-    expect(tabs(openingLayout("another-film", FILM, undefined, onRequest).layout).center).toBe("*film,canvas,assets");
+    expect(tabs(fitted)).toMatchObject({ left: "*chat", center: `*film,previs,canvas,assets,${plugin}` });
+    expect(tabs(openingLayout("another-film", FILM, undefined, onRequest).layout).center).toBe("*film,previs,canvas,assets");
     expect(tabs(openingLayout("existing", GENERAL).layout).center).toBe("*code,canvas,assets");
 
     saveLayout("new", keepLayout(saved, showPanel(fitted, "code", "center"), offered));
     const reopened = fitLayout(openingLayout("new", offered), offered, fallback, onRequest);
-    expect(tabs(reopened).center).toBe(`film,canvas,assets,${plugin},*code`);
+    expect(tabs(reopened).center).toBe(`film,previs,canvas,assets,${plugin},*code`);
+  });
+
+  it("adds previsualization to saved film layouts on upgrade and respects an intentional close", () => {
+    const older = FILM.filter((panel) => panel !== "previs");
+    const onRequest = new Set(typeOnRequest({ type: "film" }));
+    const base = presetLayout("default", older, undefined, onRequest);
+    const fallback = presetLayout("default", FILM, undefined, onRequest);
+    saveLayout("older", { layout: showPanel(base, "canvas", "center"), known: older });
+    const saved = openingLayout("older", FILM);
+    const upgraded = fitLayout(saved, FILM, fallback, onRequest);
+    expect(tabs(upgraded).center).toBe("film,*canvas,assets,previs");
+
+    saveLayout("older", keepLayout(saved, closePanel(upgraded, "previs"), FILM));
+    expect(tabs(fitLayout(openingLayout("older", FILM), FILM, fallback, onRequest)).center).toBe("film,*canvas,assets");
   });
 
   it("fits legacy saved layouts to film studio panels without reopening intentionally closed panels", () => {
@@ -368,17 +382,17 @@ describe("the panel layout", () => {
     saveNewProjectLayout({ id: "new", type: "film" });
     const current = openingLayout("new", FILM).layout;
     const definitions = FILM.map((id): PanelDef => ({
-      id, title: id[0]!.toUpperCase() + id.slice(1), icon: null, content: null, home: id === "chat" ? "left" : "center",
+      id, title: panelTitle(id), icon: null, content: null, home: id === "chat" ? "left" : "center",
     }));
     const onChange = vi.fn();
     await act(async () => root.render(createElement(PanelLayout, { layout: current, panels: definitions, onChange, empty: null })));
     const center = container.querySelector(".dock-area-center")!;
-    expect([...center.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(["Film", "Canvas", "Assets"]);
+    expect([...center.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(["Film", "3D Previsualization", "Canvas", "Assets"]);
     await act(async () => center.querySelector<HTMLButtonElement>(".dock-add")!.click());
     const items = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]')];
     expect(items.map((item) => item.textContent)).toEqual(["Code"]);
     await act(async () => items[0]!.click());
-    expect(tabs(onChange.mock.calls[0]![0]).center).toBe("film,canvas,assets,*code");
+    expect(tabs(onChange.mock.calls[0]![0]).center).toBe("film,previs,canvas,assets,*code");
   });
 
   it("names every tab, with what it counts", async () => {

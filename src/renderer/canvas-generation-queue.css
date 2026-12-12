@@ -1,0 +1,56 @@
+.canvas-job-controls,
+.canvas-job-list li,
+.canvas-job-node {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.canvas-job-controls {
+  flex-wrap: wrap;
+  margin-block-end: var(--space-2);
+}
+
+.canvas-job-controls select {
+  min-height: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+}
+
+.canvas-job-list {
+  display: grid;
+  max-height: 380px;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.canvas-job-list li {
+  padding: var(--space-1);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.canvas-job-node {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.canvas-job-node > span {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.canvas-job-node small {
+  color: var(--color-text-secondary);
+}
+
+.canvas-job-history-row {
+  justify-content: space-between;
+}

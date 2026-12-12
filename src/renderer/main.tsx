@@ -1,7 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { init as initSentry } from "@sentry/electron/renderer";
 import { App } from "./app.js";
-import { AuthProvider } from "./auth.js";
 import { projectHash } from "./routes.js";
 import { applyAutoUpdate, launchProject } from "./general-preferences.js";
 import { applyAppearance, applyChatFont, applyPalette, applyPluginTheme, readAppearance, readChatFont, readPalette, readPluginTheme, restoreZoom } from "./appearance.js";
@@ -41,11 +40,9 @@ const content = (
     label={t("errorBoundary.label.application")}
     onHome={() => { window.location.hash = "#/projects"; }}
   >
-    <AuthProvider>
-      <ToastProvider>
-        <App />
-      </ToastProvider>
-    </AuthProvider>
+    <ToastProvider>
+      <App />
+    </ToastProvider>
   </ErrorBoundary>
 );
 createRoot(root).render(

@@ -1002,7 +1002,8 @@ export async function addPluginFile(file: Blob, digest: string): Promise<{ id: s
 }
 
 export async function readPluginSkill(pluginId: string, skillId: string): Promise<PluginSkillContent> {
-  return request(`/plugins/${encodeURIComponent(pluginId)}/skill-content?id=${encodeURIComponent(skillId)}`);
+  const query = new URLSearchParams({ id: skillId, locale: language });
+  return request(`/plugins/${encodeURIComponent(pluginId)}/skill-content?${query}`);
 }
 
 
@@ -1147,11 +1148,12 @@ export async function deleteWorkspaceEntry(projectId: string, filePath: string):
 
 
 /** Adds a media file from this computer to the project's media, returning its path there. */
-export async function uploadProjectMedia(projectId: string, file: File, mediaType: LibraryUploadMediaType): Promise<{ path: string }> {
+export async function uploadProjectMedia(projectId: string, file: File, mediaType: LibraryUploadMediaType, signal?: AbortSignal): Promise<{ path: string }> {
   return request(`/projects/${encodeURIComponent(projectId)}/media?${new URLSearchParams({ name: file.name, mediaType })}`, {
     method: "POST",
     headers: { "content-type": "application/octet-stream" },
     body: file,
+    signal,
   });
 }
 
@@ -1781,7 +1783,9 @@ export async function createPluginSetup(pluginId?: string, mode?: import("../sha
   return request("/plugins/setup-sessions", { method: "POST", body: JSON.stringify({ pluginId, mode }) });
 }
 async function uploadPluginPackage<T>(route: string, file: Blob): Promise<T> {
-  const response = await fetch(apiUrl(route), { method: "POST", headers: { "content-type": "application/gzip", ...runtimeHeaders() }, body: file });
+  const zip = file.type === "application/zip" || file.type === "application/x-zip-compressed" ||
+    "name" in file && typeof file.name === "string" && /\.zip$/i.test(file.name);
+  const response = await fetch(apiUrl(route), { method: "POST", headers: { "content-type": zip ? "application/zip" : "application/gzip", ...runtimeHeaders() }, body: file });
   if (!response.ok) throw await responseError(response);
   return response.json() as Promise<T>;
 }

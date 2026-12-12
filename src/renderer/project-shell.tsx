@@ -3,6 +3,7 @@ import { isAccountRuntimeId, isAgentRuntimeId, type ApprovalDecision, type Agent
 import { parseReasoningLevel } from "../shared/reasoning.js";
 import {
   Plug,
+  Box,
   ArrowLeft,
   Download,
   FolderOpen,
@@ -226,6 +227,7 @@ const FilmWorkspace = lazy(() => import("./film-workspace.js").then((module) => 
 const PANEL_ICONS: Record<WorkspacePanel, IconComponent> = {
   chat: ChatSquare,
   film: Film,
+  previs: Box,
   code: Code,
   assets: Layers3,
   canvas: GalleryWide,
@@ -1865,7 +1867,9 @@ export function ProjectShell({
         headerActionsTarget={nodes.canvas.toolbar}
       /></Suspense></ErrorBoundary>, nodes.canvas.body) : null}
       {project?.type === "film" ? createPortal(<ErrorBoundary label={panelTitle("film")} resetKey={project.id}>
-        <Suspense fallback={<Loading />}><FilmWorkspace projectId={project.id} workspaceRevision={workspaceRevision} onAssetsChanged={panelFilesChanged} /></Suspense>
+        <Suspense fallback={<Loading />}><FilmWorkspace projectId={project.id} projectVideoModel={project.mediaModelDefaults?.video}
+          workspaceRevision={workspaceRevision} onAssetsChanged={panelFilesChanged}
+          previs={{ target: nodes.previs.body, visible: visible.includes("previs"), assetsRevision: workspaceRevision + panelFilesRevision, open: () => revealPanel("previs") }} /></Suspense>
       </ErrorBoundary>, nodes.film.body) : null}
       {project && browserOpenedIn === project.id && window.ohMyGameDesktop?.browser ? createPortal(<ErrorBoundary label={panelTitle("browser")} resetKey={project.id}>
         <BrowserPanel key={project.id} bridge={window.ohMyGameDesktop.browser} projectId={project.id} visible={visible.includes("browser")} pluginsRevision={capabilitiesRevision} openRequests={browserOpenRequests.filter((request) => request.projectId === project.id)} onOpened={(opened) => setBrowserOpenRequests((requests) => requests.filter((request) => request !== opened))} />

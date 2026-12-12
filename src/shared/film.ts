@@ -1,15 +1,25 @@
 import { AUDIO_KINDS, type AudioKind } from "./audio.js";
-import { VIDEO_ASPECT_RATIOS, VIDEO_REFERENCE_MODES, VIDEO_RESOLUTIONS, type ModelRef, type RunVideoToolRequest } from "./contracts.js";
+import { isFilmStage, isStageCameraTrack, type FilmStage, type StageCameraKey } from "./film-stage.js";
+import {
+  VIDEO_ASPECT_RATIOS, VIDEO_MAX_DURATION_SECONDS, VIDEO_REFERENCE_MODES, VIDEO_RESOLUTIONS, type ModelRef, type RunVideoToolRequest,
+  type VideoAspectRatio, type VideoReferenceMode, type VideoResolution,
+} from "./contracts.js";
 
 export const FILM_FILE = ".ohmygame/film.json";
 export const FILM_BODY_BYTES = 4 * 1024 * 1024;
 export const FILM_MAX_SHOTS = 80;
 export const FILM_MAX_CANDIDATES = 24;
+export const FILM_MAX_TRIM_SECONDS = 120;
+export const FILM_ANALYSIS_MAX_SECONDS = FILM_MAX_TRIM_SECONDS;
+export const LOCAL_TOONFLOW_PUBLISHER = "toonflow-local";
 export const FILM_PREINSTALLED_PLUGIN_IDS = [
   "doubao-voice", "elevenlabs", "meshy", "minimax", "seedance", "tripo",
 ] as const;
 export const FILM_BUNDLED_PLUGIN_IDS = [
-  "ohmygame/film-screenwriting", "ohmygame/film-storyboard", "ohmygame/film-video-direction",
+  "ohmygame/film-screenwriting", "ohmygame/film-storyboard", "ohmygame/film-video-direction", "ohmygame/film-workspace-tools",
+  "ohmygame/film-comic-production", "ohmygame/film-3d-director",
+  "ohmygame/film-frame-analysis", "ohmygame/film-image-generation", "ohmygame/film-video-generation",
+  "ohmygame/film-audio-generation", "ohmygame/film-ffmpeg-media", "ohmygame/film-asset-management",
 ] as const;
 
 export type FilmMediaKind = "image" | "video" | "audio";
@@ -28,6 +38,7 @@ export interface FilmScene {
   id: string;
   title: string;
   summary: string;
+  stage?: FilmStage;
 }
 
 export interface FilmShot {
@@ -45,15 +56,26 @@ export interface FilmShot {
   subtitle?: string;
   videoVolume?: number;
   audioVolume?: number;
+  cameraTrack?: StageCameraKey[];
 }
 
-export interface FilmGenerationJob {
+interface FilmVideoOptions {
+  /** Single image used by the original Film generation request. */
+  referenceCandidateId?: string;
+  /** Shot image candidates in provider input order. */
+  referenceCandidateIds?: string[];
+  referenceMode?: VideoReferenceMode;
+  aspectRatio?: VideoAspectRatio;
+  resolution?: VideoResolution;
+  generateAudio?: boolean;
+}
+
+export interface FilmGenerationJob extends FilmVideoOptions {
   id: string;
   shotId: string;
   kind: FilmMediaKind;
   prompt: string;
   model?: ModelRef;
-  referenceCandidateId?: string;
   audioKind?: AudioKind;
   voiceId?: string;
   videoRecoveryInput?: { projectId: string; request: FilmVideoRecoveryInput };
@@ -74,13 +96,12 @@ export interface FilmDocument {
   jobs?: FilmGenerationJob[];
 }
 
-export interface FilmGenerateRequest {
+export interface FilmGenerateRequest extends FilmVideoOptions {
   revision: number;
   shotId: string;
   kind: FilmMediaKind;
   model?: ModelRef;
   prompt?: string;
-  referenceCandidateId?: string;
   audioKind?: AudioKind;
   voiceId?: string;
 }
@@ -99,6 +120,11 @@ export interface FilmResumeRequest {
 export interface FilmExportResult {
   path: string;
   name: string;
+}
+
+export interface FilmSubtitleExportResult {
+  name: string;
+  text: string;
 }
 
 export function emptyFilm(): FilmDocument {
@@ -143,12 +169,29 @@ function uniqueIds(values: Array<{ id: string }>): boolean {
   return new Set(values.map(({ id }) => id)).size === values.length;
 }
 
+export function isFilmVideoOptions(value: Record<string, unknown>, kind: FilmMediaKind): boolean {
+  const { referenceCandidateId, referenceCandidateIds, referenceMode, aspectRatio, resolution, generateAudio } = value;
+  if (kind !== "video") {
+    return [referenceCandidateId, referenceCandidateIds, referenceMode, aspectRatio, resolution, generateAudio]
+      .every((option) => option === undefined);
+  }
+  return (referenceCandidateId === undefined || isFilmId(referenceCandidateId) && referenceCandidateIds === undefined) &&
+    (referenceCandidateIds === undefined || Array.isArray(referenceCandidateIds) &&
+      referenceCandidateIds.length <= (referenceMode === "frame" ? 2 : FILM_MAX_CANDIDATES) &&
+      referenceCandidateIds.every(isFilmId) && new Set(referenceCandidateIds).size === referenceCandidateIds.length) &&
+    (referenceMode === undefined || VIDEO_REFERENCE_MODES.some((option) => option === referenceMode)) &&
+    (aspectRatio === undefined || VIDEO_ASPECT_RATIOS.some((option) => option === aspectRatio)) &&
+    (resolution === undefined || VIDEO_RESOLUTIONS.some((option) => option === resolution)) &&
+    (generateAudio === undefined || typeof generateAudio === "boolean");
+}
+
 export function isFilmVideoRecoveryInput(value: unknown): value is FilmVideoRecoveryInput {
   return filmObject(value) && boundedString(value.prompt, 40_000) && !!value.prompt.trim() &&
-    isFilmModel(value.model) && value.model.provider.startsWith("plugin.") &&
-    (value.duration === undefined || inRange(value.duration, 1, 30) && Number.isInteger(value.duration)) &&
+    isFilmModel(value.model) &&
+    (value.duration === undefined || inRange(value.duration, 1, VIDEO_MAX_DURATION_SECONDS) && Number.isInteger(value.duration)) &&
     (value.aspectRatio === undefined || VIDEO_ASPECT_RATIOS.some((option) => option === value.aspectRatio)) &&
     (value.resolution === undefined || VIDEO_RESOLUTIONS.some((option) => option === value.resolution)) &&
+    (value.generateAudio === undefined || typeof value.generateAudio === "boolean") &&
     (value.referenceMode === undefined || VIDEO_REFERENCE_MODES.some((option) => option === value.referenceMode)) &&
     (value.references === undefined || Array.isArray(value.references) && value.references.length <= 30 &&
       value.references.every((reference: unknown) => filmObject(reference) && reference.type === "image" && isFilmMediaPath(reference.path)));
@@ -156,7 +199,7 @@ export function isFilmVideoRecoveryInput(value: unknown): value is FilmVideoReco
 
 function isScene(value: unknown): value is FilmScene {
   return filmObject(value) && isFilmId(value.id) && boundedString(value.title, 200) &&
-    boundedString(value.summary, 20_000);
+    boundedString(value.summary, 20_000) && (value.stage === undefined || isFilmStage(value.stage, isFilmMediaPath));
 }
 
 function isCandidate(value: unknown): value is FilmCandidate {
@@ -169,7 +212,7 @@ function isCandidate(value: unknown): value is FilmCandidate {
 function isShot(value: unknown): value is FilmShot {
   if (!filmObject(value) || !isFilmId(value.id) || !isFilmId(value.sceneId) ||
     !boundedString(value.title, 200) || !boundedString(value.prompt, 20_000) ||
-    !inRange(value.durationSeconds, 1, 30) || !Array.isArray(value.candidates) ||
+    !inRange(value.durationSeconds, 1, VIDEO_MAX_DURATION_SECONDS) || !Array.isArray(value.candidates) ||
     value.candidates.length > FILM_MAX_CANDIDATES || !value.candidates.every(isCandidate) ||
     !uniqueIds(value.candidates)) return false;
   const candidates = value.candidates;
@@ -180,16 +223,17 @@ function isShot(value: unknown): value is FilmShot {
     selected(value.selectedAudioId, "audio") &&
     (start === undefined || inRange(start, 0, 3600)) &&
     (end === undefined || inRange(end, 0.04, 3600) && end > (typeof start === "number" ? start : 0) &&
-      end - (typeof start === "number" ? start : 0) <= 120) &&
+      end - (typeof start === "number" ? start : 0) <= FILM_MAX_TRIM_SECONDS) &&
     (value.subtitle === undefined || boundedString(value.subtitle, 2000)) &&
     (value.videoVolume === undefined || inRange(value.videoVolume, 0, 1)) &&
-    (value.audioVolume === undefined || inRange(value.audioVolume, 0, 1));
+    (value.audioVolume === undefined || inRange(value.audioVolume, 0, 1)) &&
+    (value.cameraTrack === undefined || isStageCameraTrack(value.cameraTrack));
 }
 
 function isGenerationJob(value: unknown): value is FilmGenerationJob {
   return filmObject(value) && isFilmId(value.id) && isFilmId(value.shotId) && isFilmMediaKind(value.kind) &&
     boundedString(value.prompt, 40_000) && (value.model === undefined || isFilmModel(value.model)) &&
-    (value.referenceCandidateId === undefined || isFilmId(value.referenceCandidateId)) &&
+    isFilmVideoOptions(value, value.kind) &&
     (value.audioKind === undefined || AUDIO_KINDS.some((kind) => kind === value.audioKind)) &&
     (value.voiceId === undefined || boundedString(value.voiceId, 256)) &&
     (value.videoRecoveryInput === undefined || value.kind === "video" && filmObject(value.videoRecoveryInput) &&

@@ -12,6 +12,8 @@ import {
   IMAGE_SIZES,
   TOOL_IDS,
   VIDEO_ASPECT_RATIOS,
+  VIDEO_MAX_DURATION_SECONDS,
+  VIDEO_MAX_REFERENCE_IMAGES,
   VIDEO_RESOLUTIONS,
   type ModelRef,
   type ImageAspectRatio,
@@ -20,6 +22,7 @@ import {
   type PromptImage,
   type VideoAspectRatio,
   type VideoGenerationReference,
+  type VideoModelRef,
   type VideoResolution,
   type ImageSize,
   type RunImageToolRequest,
@@ -176,6 +179,10 @@ export class ToolRunner {
   async runPrepared(toolId: string, input: RunToolRequest, signal?: AbortSignal, options: { recoveryId?: string; projectId?: string; videoRecovery?: "retain" | "resume" } = {}): Promise<ToolRun> {
     const { recoveryId = randomUUID(), projectId, videoRecovery } = options;
     return this.#withGenerationLog(toolId, () => input, signal, projectId, () => this.#runPrepared(toolId, input, signal, recoveryId, projectId, videoRecovery));
+  }
+
+  supportsVideoRecovery(model: VideoModelRef): Promise<boolean> {
+    return this.videoGenerator?.supportsResume?.(model) ?? Promise.resolve(false);
   }
 
   async hasVideoRecovery(recoveryId: string): Promise<boolean> {
@@ -466,9 +473,10 @@ export class ToolRunner {
     if (!prompt) throw new ToolRunError("Prompt must not be empty", 400);
     const references = input.references ?? [];
     validateVideoReferences(references);
+    if (input.generateAudio !== undefined && typeof input.generateAudio !== "boolean") throw new ToolRunError("Invalid audio generation option", 400);
     if (input.referenceMode !== undefined && input.referenceMode !== "frame" && input.referenceMode !== "reference") throw new ToolRunError("Unsupported video reference mode", 400);
     const duration = input.duration ?? VIDEO_DEFAULT_DURATION;
-    if (!Number.isInteger(duration) || duration < 1 || duration > 30) throw new ToolRunError("Unsupported video duration", 400);
+    if (!Number.isInteger(duration) || duration < 1 || duration > VIDEO_MAX_DURATION_SECONDS) throw new ToolRunError("Unsupported video duration", 400);
     const id = randomUUID();
     const temporary = path.join(this.#runsDirectory, `.${id}.tmp`);
     const destination = path.join(this.#runsDirectory, id);
@@ -482,11 +490,13 @@ export class ToolRunner {
       if (!VIDEO_ASPECT_RATIOS.includes(aspectRatio as VideoAspectRatio)) throw new ToolRunError("Unsupported video aspect ratio", 400);
       if (!VIDEO_RESOLUTIONS.includes(resolution as VideoResolution)) throw new ToolRunError("Unsupported video resolution", 400);
       const resolvedReferences = await this.#videoReferences(projectId, references);
-      const generation = { prompt, model, references: resolvedReferences, duration, aspectRatio, resolution, ...(input.referenceMode ? { referenceMode: input.referenceMode } : {}) };
+      const generation = { prompt, model, references: resolvedReferences, duration, aspectRatio, resolution,
+        ...(input.referenceMode ? { referenceMode: input.referenceMode } : {}),
+        ...(input.generateAudio !== undefined ? { generateAudio: input.generateAudio } : {}) };
       journal = await mediaTaskJournal(this.#mediaTasksDirectory, recoveryId, { resumeOnly: videoRecovery === "resume" });
       let generated: GeneratedVideo;
       if (videoRecovery === "resume") {
-        if (!this.videoGenerator.resume || !model.provider.startsWith("plugin.")) throw new ToolRunError("This model cannot resume a recorded video task", 409);
+        if (!this.videoGenerator.resume) throw new ToolRunError("This model cannot resume a recorded video task", 409);
         generated = await this.videoGenerator.resume(generation, signal, journal);
       } else {
         generated = await this.videoGenerator.generate(generation, signal, { journal });
@@ -636,7 +646,7 @@ function isPromptImage(value: unknown, allowWebP = false): value is PromptImage 
 }
 
 function validateVideoReferences(references: VideoGenerationReference[]): void {
-  if (!Array.isArray(references) || references.some((reference) => !reference || typeof reference.path !== "string" || !reference.path || reference.type !== "image")) {
+  if (!Array.isArray(references) || references.length > VIDEO_MAX_REFERENCE_IMAGES || references.some((reference) => !reference || typeof reference.path !== "string" || !reference.path || reference.type !== "image")) {
     throw new ToolRunError("Invalid video references", 400);
   }
 }

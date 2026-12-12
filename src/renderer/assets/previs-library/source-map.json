@@ -1,0 +1,2657 @@
+{
+  "repository": "https://github.com/HBAI-Ltd/Toonflow-app",
+  "revision": "4c38a988cf15864603b322baa1cf23be2e4f1bad",
+  "path": "packages/nodes/trumanMap/src",
+  "assets": [
+    {
+      "id": "architecture-0000",
+      "toonflowAssetId": "architecture0000",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 0,
+        "revision": 1
+      },
+      "physicalBounds": [
+        37.15,
+        9.99,
+        7.35
+      ],
+      "bytes": 423912,
+      "sha256": "406158789b21645a59d69b410d83de5be9b2fe5d9838375596a378969816078c"
+    },
+    {
+      "id": "architecture-0100",
+      "toonflowAssetId": "architecture0100",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 100,
+        "revision": 1
+      },
+      "physicalBounds": [
+        37.57,
+        11.07,
+        6.91
+      ],
+      "bytes": 420376,
+      "sha256": "dd8a2cb2bda9cfe1b17c2d0a0e50c2c860ed2a064482a29087e2bb02e9cad501"
+    },
+    {
+      "id": "architecture-0700",
+      "toonflowAssetId": "architecture0700",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 700,
+        "revision": 1
+      },
+      "physicalBounds": [
+        37.57,
+        8.9,
+        8.01
+      ],
+      "bytes": 392756,
+      "sha256": "044bcc18568c096bd806a021d5391c367d444cda42f8f47230202086d7375150"
+    },
+    {
+      "id": "architecture-1000",
+      "toonflowAssetId": "architecture1000",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 1000,
+        "revision": 1
+      },
+      "physicalBounds": [
+        45.01,
+        9.8,
+        8.85
+      ],
+      "bytes": 484172,
+      "sha256": "891a7029731ae931547f9b69e05fe879acb0cbe15743c3834c20010a9a1be015"
+    },
+    {
+      "id": "architecture-1100",
+      "toonflowAssetId": "architecture1100",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 1100,
+        "revision": 1
+      },
+      "physicalBounds": [
+        45.2855,
+        9.8,
+        10.45
+      ],
+      "bytes": 592188,
+      "sha256": "10e8a8b0f68d3f1ca754d74b901916679951ecfe9623a9f33ff9c79324c83d39"
+    },
+    {
+      "id": "architecture-2100",
+      "toonflowAssetId": "architecture2100",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 2100,
+        "revision": 1
+      },
+      "physicalBounds": [
+        42.11,
+        9.5,
+        7.16
+      ],
+      "bytes": 431392,
+      "sha256": "78013f0bddbfd548a97e983c970bf1026f58df1c9ff155ef8c2d2bfed7650565"
+    },
+    {
+      "id": "architecture-2600",
+      "toonflowAssetId": "architecture2600",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 2600,
+        "revision": 1
+      },
+      "physicalBounds": [
+        41.56,
+        9.5,
+        10.06
+      ],
+      "bytes": 458396,
+      "sha256": "ba67456a330e8b4ab762b973a59160e9c47ef610fb428358f2fc8393e4a21c53"
+    },
+    {
+      "id": "architecture-4700",
+      "toonflowAssetId": "architecture4700",
+      "blueprint": {
+        "pack": "architecture",
+        "design": 4700,
+        "revision": 1
+      },
+      "physicalBounds": [
+        54.078,
+        6.9132,
+        8.3
+      ],
+      "bytes": 262672,
+      "sha256": "fb3b6a850ab9a06a15783e520659a1f55e35ff6e1833870a5b4c2c885cc206b8"
+    },
+    {
+      "id": "civic-apartment-block",
+      "toonflowAssetId": "civicApartmentBlock",
+      "physicalBounds": [
+        9.44,
+        12.56,
+        7.32
+      ],
+      "bytes": 231124,
+      "sha256": "74fab2096d4fa14ba6847ac9aca7dc76144817b85e05e772fa50d872d9fe40e4"
+    },
+    {
+      "id": "civic-office-tower",
+      "toonflowAssetId": "civicOfficeTower",
+      "physicalBounds": [
+        8.78,
+        22.6,
+        6.36
+      ],
+      "bytes": 301724,
+      "sha256": "8f2f567017fcc7b5285899becfb12f464cd16e03b980f850fe57a985a633597f"
+    },
+    {
+      "id": "civic-fuel-station",
+      "toonflowAssetId": "civicFuelStation",
+      "physicalBounds": [
+        8.29,
+        4.85,
+        5.09
+      ],
+      "bytes": 30944,
+      "sha256": "464ee8f447396fd94c22a9fa507631198221331ea6bb622225b937c46601d68a"
+    },
+    {
+      "id": "civic-warehouse",
+      "toonflowAssetId": "civicWarehouse",
+      "physicalBounds": [
+        12.94,
+        7.06,
+        10.3
+      ],
+      "bytes": 153556,
+      "sha256": "368a65e2ebe762d7976d0fe2ec1b391c3e33133bccd9788d0d3c9951e7d7d510"
+    },
+    {
+      "id": "civic-conservatory",
+      "toonflowAssetId": "civicConservatory",
+      "physicalBounds": [
+        5,
+        3.61,
+        4
+      ],
+      "bytes": 48156,
+      "sha256": "e4e6a9b9780b700e44eb4e334b50a7d97b7a6e9c52d812624e94e1f6719c4afd"
+    },
+    {
+      "id": "civic-stone-bridge",
+      "toonflowAssetId": "civicStoneBridge",
+      "physicalBounds": [
+        6.2,
+        2.472,
+        2.31
+      ],
+      "bytes": 31464,
+      "sha256": "a9b3f3e3382a36ded3be14aedf33562824eaa6e306467951f0600d9b85c4dc1c"
+    },
+    {
+      "id": "eastern-cn-courtyard-house",
+      "toonflowAssetId": "easternCnCourtyardHouse",
+      "physicalBounds": [
+        6.76,
+        4.535,
+        5.398
+      ],
+      "bytes": 124744,
+      "sha256": "89b961fae9ab663682ef05d243a41d9735005d8b5ed425c108b172dc68ebbfcb"
+    },
+    {
+      "id": "eastern-cn-covered-bridge",
+      "toonflowAssetId": "easternCnCoveredBridge",
+      "physicalBounds": [
+        7.43,
+        4.539,
+        2.76
+      ],
+      "bytes": 91156,
+      "sha256": "56e06ecc598f11c9d86f26841b08da6e8a7e520073ee82c872ac0629a6e8f3e5"
+    },
+    {
+      "id": "eastern-cn-thatched-hut",
+      "toonflowAssetId": "easternCnThatchedHut",
+      "physicalBounds": [
+        4.24,
+        2.8,
+        3.7041
+      ],
+      "bytes": 29400,
+      "sha256": "bb75fe994187986165ae3aa4370d4752c1980039d5e743e6171a843c1487c81f"
+    },
+    {
+      "id": "eastern-jp-temple-gate",
+      "toonflowAssetId": "easternJpTempleGate",
+      "physicalBounds": [
+        5.5,
+        4.55,
+        3.3
+      ],
+      "bytes": 8140,
+      "sha256": "b63230ab12a9c9cd46a281900861df6096816ba5bd5be7a1f8b883e70f42c5d5"
+    },
+    {
+      "id": "eastern-jp-arched-bridge",
+      "toonflowAssetId": "easternJpArchedBridge",
+      "physicalBounds": [
+        7.1,
+        1.937,
+        1.95
+      ],
+      "bytes": 35948,
+      "sha256": "aeb9fa5fb3dc320d1b36b0880fc316880bb89a73876ffe7ad8d2450601b3ab58"
+    },
+    {
+      "id": "themed-paifang",
+      "toonflowAssetId": "themedPaifang",
+      "physicalBounds": [
+        4.8,
+        4.2,
+        1.3
+      ],
+      "bytes": 20424,
+      "sha256": "6e39c311fab2ddf6b998502a4eff5cbd31a82ba8176c3d373c4881940be653c7"
+    },
+    {
+      "id": "themed-pagoda",
+      "toonflowAssetId": "themedPagoda",
+      "physicalBounds": [
+        2.9,
+        5.625,
+        2.9
+      ],
+      "bytes": 102964,
+      "sha256": "fbf8c4c6c2b29a8bbc9a8bb0ea4d2485b201cd7449d6585162e472c0a1506bf9"
+    },
+    {
+      "id": "themed-moon-gate",
+      "toonflowAssetId": "themedMoonGate",
+      "physicalBounds": [
+        5.51,
+        3.598,
+        1.15
+      ],
+      "bytes": 37456,
+      "sha256": "6986f36b8e0b0fb4c14314b33589e40b5d1d1c254cf5d9ba4f6eed04fb2b7e47"
+    },
+    {
+      "id": "themed-torii",
+      "toonflowAssetId": "themedTorii",
+      "physicalBounds": [
+        4.65,
+        4.09,
+        0.66
+      ],
+      "bytes": 13740,
+      "sha256": "33b9056d1386c4595dd75e3c1d7f4343c762cb7590ceb41d51fada2568293878"
+    },
+    {
+      "id": "themed-gothic-arch",
+      "toonflowAssetId": "themedGothicArch",
+      "physicalBounds": [
+        3.65,
+        4.76,
+        1
+      ],
+      "bytes": 20608,
+      "sha256": "c8731e40278956f3c0c92857233b3746bb68df2f7ca663775465cb9416372aa7"
+    },
+    {
+      "id": "themed-stone-well",
+      "toonflowAssetId": "themedStoneWell",
+      "physicalBounds": [
+        2.664,
+        3.17,
+        2.276
+      ],
+      "bytes": 46328,
+      "sha256": "f893b9d5226b1855b8dc24122fc0b2d07e7dbebb1b9771f7800b73d035dadd7a"
+    },
+    {
+      "id": "master-architecture-2794",
+      "toonflowAssetId": "masterArchitecture2794",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2794,
+        "revision": 1
+      },
+      "physicalBounds": [
+        32.229,
+        17.15,
+        16.411
+      ],
+      "bytes": 708848,
+      "sha256": "df889f004319fbb616a9f77080357b2591e8b7a9e062725798a7dd70b1956f6b"
+    },
+    {
+      "id": "master-architecture-2881",
+      "toonflowAssetId": "masterArchitecture2881",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2881,
+        "revision": 1
+      },
+      "physicalBounds": [
+        9.3,
+        4.32,
+        6.61
+      ],
+      "bytes": 296032,
+      "sha256": "a87d3be940e049cc670a91911e930ba117508e4e56fc38db3e8d2d4272ff572a"
+    },
+    {
+      "id": "master-architecture-2887",
+      "toonflowAssetId": "masterArchitecture2887",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2887,
+        "revision": 1
+      },
+      "physicalBounds": [
+        9.3,
+        3.92,
+        7.21
+      ],
+      "bytes": 153604,
+      "sha256": "ab5d01bc006d81bf905a17abd3caa0a5b4eef4c6acfdd933a25ebb36e4bac865"
+    },
+    {
+      "id": "master-architecture-2904",
+      "toonflowAssetId": "masterArchitecture2904",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2904,
+        "revision": 1
+      },
+      "physicalBounds": [
+        10.3,
+        3.73,
+        6.61
+      ],
+      "bytes": 104488,
+      "sha256": "bbcb31132d7bdf9e58228268469b36e5c095ff4fd55da943bca5c78a5c38abb5"
+    },
+    {
+      "id": "master-architecture-2958",
+      "toonflowAssetId": "masterArchitecture2958",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2958,
+        "revision": 1
+      },
+      "physicalBounds": [
+        19.7,
+        7.176,
+        13.76
+      ],
+      "bytes": 26036,
+      "sha256": "0ece10736ed115cde775e478fa8f37af39966da1b30aee3ef9bc5513914528ee"
+    },
+    {
+      "id": "master-architecture-3027",
+      "toonflowAssetId": "masterArchitecture3027",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 3027,
+        "revision": 1
+      },
+      "physicalBounds": [
+        24.12,
+        8.575,
+        36.09
+      ],
+      "bytes": 104104,
+      "sha256": "b81943b03eee854b6236198fa6814332a0f98f6cdcbd7b78992b2cc1b5b46172"
+    },
+    {
+      "id": "steam-clock-tower",
+      "toonflowAssetId": "steamClockTower",
+      "physicalBounds": [
+        4.719,
+        10.455,
+        4.72
+      ],
+      "bytes": 67880,
+      "sha256": "c36e4a7ca3ed0e1dc9fea1112328d7f9a76c81d0212e1ec33e0241fca70d0264"
+    },
+    {
+      "id": "cyber-capsule-hotel",
+      "toonflowAssetId": "cyberCapsuleHotel",
+      "physicalBounds": [
+        5.92,
+        10.8,
+        5.03
+      ],
+      "bytes": 53484,
+      "sha256": "fe4248779db25376fca1d2ce710527238f268203f7c1d0af7439acc23415981f"
+    },
+    {
+      "id": "master-architecture-2667",
+      "toonflowAssetId": "masterArchitecture2667",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2667,
+        "revision": 1
+      },
+      "physicalBounds": [
+        10.708,
+        6.569,
+        10.901
+      ],
+      "bytes": 221472,
+      "sha256": "8bff96dcd7faa5ddf79d35cc70922af75e9336018e60cb6e7e43d1d534e7727e"
+    },
+    {
+      "id": "master-architecture-2677",
+      "toonflowAssetId": "masterArchitecture2677",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2677,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.88,
+        2.62,
+        1.1785
+      ],
+      "bytes": 31620,
+      "sha256": "fb456fffe9705d868757e9e0094d7d2454a72192e40d9d9cb304954a262f440c"
+    },
+    {
+      "id": "master-architecture-2678",
+      "toonflowAssetId": "masterArchitecture2678",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2678,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.83,
+        2.62,
+        1.196
+      ],
+      "bytes": 24316,
+      "sha256": "2f4880d8c3757bb6cf028a7af3b1393065e758f95e41bbaf23ec437c21b00281"
+    },
+    {
+      "id": "master-architecture-2679",
+      "toonflowAssetId": "masterArchitecture2679",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2679,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.08,
+        2.67,
+        3.221
+      ],
+      "bytes": 30356,
+      "sha256": "d4bd57b0f820811deecdbc45180720d5963cce751e994018cea7de7c74993629"
+    },
+    {
+      "id": "master-architecture-2760",
+      "toonflowAssetId": "masterArchitecture2760",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2760,
+        "revision": 1
+      },
+      "physicalBounds": [
+        11.905,
+        9.689,
+        11.108
+      ],
+      "bytes": 321696,
+      "sha256": "2b648b59af2df6969815aa6ceccd4767014491906d5c4926ded7d45f887eef81"
+    },
+    {
+      "id": "master-architecture-2762",
+      "toonflowAssetId": "masterArchitecture2762",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2762,
+        "revision": 1
+      },
+      "physicalBounds": [
+        17.905,
+        9.689,
+        11.108
+      ],
+      "bytes": 402228,
+      "sha256": "44482762c187d953bf1609dc32fb6a9d4d5d07b13589f416697038f573447fa4"
+    },
+    {
+      "id": "master-architecture-2763",
+      "toonflowAssetId": "masterArchitecture2763",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2763,
+        "revision": 1
+      },
+      "physicalBounds": [
+        14.33,
+        7.939,
+        11.16
+      ],
+      "bytes": 116720,
+      "sha256": "ed4adafe1010a8395ae50a864ab5ab0cb15a591b9b29b05ac1e7ad74cde8bd0e"
+    },
+    {
+      "id": "master-architecture-2765",
+      "toonflowAssetId": "masterArchitecture2765",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2765,
+        "revision": 1
+      },
+      "physicalBounds": [
+        13.705,
+        8.167,
+        3.708
+      ],
+      "bytes": 125796,
+      "sha256": "6a1b6f5259cf23d4b29988a5d6b4d54f1fcb60f2f39b9443344c0b440a4b005b"
+    },
+    {
+      "id": "master-architecture-0141",
+      "toonflowAssetId": "masterArchitecture0141",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 141,
+        "revision": 1
+      },
+      "physicalBounds": [
+        6.9,
+        5.61,
+        5.8
+      ],
+      "bytes": 36016,
+      "sha256": "2fdf25108ef61859310155a7a57d78de416c4c472ba71a43bf32276095c7e82d"
+    },
+    {
+      "id": "master-architecture-2841",
+      "toonflowAssetId": "masterArchitecture2841",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2841,
+        "revision": 1
+      },
+      "physicalBounds": [
+        6.1,
+        3.52,
+        5.02
+      ],
+      "bytes": 106860,
+      "sha256": "c994732f20e57a028de6cb181c0cabac199222d31458672634c65d1301bccd16"
+    },
+    {
+      "id": "master-architecture-2842",
+      "toonflowAssetId": "masterArchitecture2842",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2842,
+        "revision": 1
+      },
+      "physicalBounds": [
+        7.1,
+        3.62,
+        4.82
+      ],
+      "bytes": 194832,
+      "sha256": "956078405a838b76e1f1fe06e77d7906d2c963952961cebada6d79c9db8bd315"
+    },
+    {
+      "id": "master-architecture-2849",
+      "toonflowAssetId": "masterArchitecture2849",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2849,
+        "revision": 1
+      },
+      "physicalBounds": [
+        6.9,
+        3.42,
+        5.61
+      ],
+      "bytes": 112296,
+      "sha256": "7fc0a5507afdfd1ed926bf00ae77e6d30de2e2d9e607d7f5be43fefa9de22bb4"
+    },
+    {
+      "id": "master-architecture-2854",
+      "toonflowAssetId": "masterArchitecture2854",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2854,
+        "revision": 1
+      },
+      "physicalBounds": [
+        5.7,
+        3.12,
+        4.21
+      ],
+      "bytes": 59868,
+      "sha256": "f8de19739e0bb85a53f2ba767e10d66da4dc87552783dc573d1d3ef25a128b62"
+    },
+    {
+      "id": "master-architecture-2856",
+      "toonflowAssetId": "masterArchitecture2856",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2856,
+        "revision": 1
+      },
+      "physicalBounds": [
+        7.7,
+        3.32,
+        5.41
+      ],
+      "bytes": 109884,
+      "sha256": "d919f38fb9f8898a7fafdcd9ba1c61c9f80a8ac6ed49129f0810d011d358fbd5"
+    },
+    {
+      "id": "master-architecture-2876",
+      "toonflowAssetId": "masterArchitecture2876",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2876,
+        "revision": 1
+      },
+      "physicalBounds": [
+        9.3,
+        4.32,
+        6.62
+      ],
+      "bytes": 195576,
+      "sha256": "1b95c6433a2bb27053bee65973faa98865fc2119c380ca8c321686e936d92d3c"
+    },
+    {
+      "id": "master-architecture-2877",
+      "toonflowAssetId": "masterArchitecture2877",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2877,
+        "revision": 1
+      },
+      "physicalBounds": [
+        11.3,
+        5.52,
+        7.82
+      ],
+      "bytes": 198612,
+      "sha256": "59bb3e77a86bf6dce90e3317d33222b6c3266e62d962fcb97c5937310b382601"
+    },
+    {
+      "id": "master-architecture-2888",
+      "toonflowAssetId": "masterArchitecture2888",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2888,
+        "revision": 1
+      },
+      "physicalBounds": [
+        6.1,
+        3.02,
+        5.21
+      ],
+      "bytes": 84560,
+      "sha256": "577b5a4df08a9e6b8cb7adc97d44351119f76950ad32049edc52c2057d02a132"
+    },
+    {
+      "id": "master-architecture-2891",
+      "toonflowAssetId": "masterArchitecture2891",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2891,
+        "revision": 1
+      },
+      "physicalBounds": [
+        8.9,
+        3.72,
+        7.01
+      ],
+      "bytes": 198708,
+      "sha256": "93eaa22e2cc3b8127c8fc56cbdff7ed6dac095ab1776436d971d6b4953c5d89d"
+    },
+    {
+      "id": "master-architecture-2892",
+      "toonflowAssetId": "masterArchitecture2892",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2892,
+        "revision": 1
+      },
+      "physicalBounds": [
+        9.7,
+        3.53,
+        6.61
+      ],
+      "bytes": 144320,
+      "sha256": "969df70db4a822b6d7ebd072a3b6db1d2b312b4d3c8694b5d39d7c9426e140d9"
+    },
+    {
+      "id": "master-architecture-2893",
+      "toonflowAssetId": "masterArchitecture2893",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2893,
+        "revision": 1
+      },
+      "physicalBounds": [
+        6.9,
+        3.02,
+        6.41
+      ],
+      "bytes": 92012,
+      "sha256": "9be1540579f48e97cd0abaef05daf3b8929efdfd07fbf60bbd77562031e4ae36"
+    },
+    {
+      "id": "master-architecture-2894",
+      "toonflowAssetId": "masterArchitecture2894",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2894,
+        "revision": 1
+      },
+      "physicalBounds": [
+        4.2,
+        3.02,
+        14.61
+      ],
+      "bytes": 131992,
+      "sha256": "4e22923e78809d1f24dea585bc6801d5f39369b02d4f44629f7eb53f0e63e317"
+    },
+    {
+      "id": "master-architecture-2895",
+      "toonflowAssetId": "masterArchitecture2895",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2895,
+        "revision": 1
+      },
+      "physicalBounds": [
+        7.7,
+        3.33,
+        5.81
+      ],
+      "bytes": 114988,
+      "sha256": "c407618f085587ee02d34d55cfdc02b93355304050bebe29cff5ff2f5d7a49a7"
+    },
+    {
+      "id": "master-architecture-2896",
+      "toonflowAssetId": "masterArchitecture2896",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2896,
+        "revision": 1
+      },
+      "physicalBounds": [
+        4.7,
+        3.13,
+        14.71
+      ],
+      "bytes": 132460,
+      "sha256": "c8d2b0e383a299698867684af3c56257183dbc1a71a5c919669b34e7b3c9441b"
+    },
+    {
+      "id": "master-architecture-2897",
+      "toonflowAssetId": "masterArchitecture2897",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2897,
+        "revision": 1
+      },
+      "physicalBounds": [
+        9.7,
+        3.53,
+        8.1
+      ],
+      "bytes": 238332,
+      "sha256": "bc23b8a804ad7ec355fa67e998e2d8c8b85ece98890369f8f7c1b08c8eb0dfb1"
+    },
+    {
+      "id": "master-architecture-2899",
+      "toonflowAssetId": "masterArchitecture2899",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2899,
+        "revision": 1
+      },
+      "physicalBounds": [
+        9.9,
+        3.92,
+        7.21
+      ],
+      "bytes": 334776,
+      "sha256": "7c9dd429574ff11d196815880413f1b2653e32cd06e4f0c36164aadc1323e410"
+    },
+    {
+      "id": "master-architecture-2902",
+      "toonflowAssetId": "masterArchitecture2902",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2902,
+        "revision": 1
+      },
+      "physicalBounds": [
+        12.3,
+        5.32,
+        10.025
+      ],
+      "bytes": 175396,
+      "sha256": "d4c9a61eb04a7c7c77a025940cc113eeffb26271c82cdd6a694897e5b11a9818"
+    },
+    {
+      "id": "master-architecture-2905",
+      "toonflowAssetId": "masterArchitecture2905",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2905,
+        "revision": 1
+      },
+      "physicalBounds": [
+        9.9,
+        3.92,
+        7.55
+      ],
+      "bytes": 204928,
+      "sha256": "79c74ffa1f29a8e3e915ef67b0c3f02dcb18ad82b09ef00413f9098afe72d99b"
+    },
+    {
+      "id": "master-architecture-2906",
+      "toonflowAssetId": "masterArchitecture2906",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2906,
+        "revision": 1
+      },
+      "physicalBounds": [
+        6.1,
+        2.92,
+        5.21
+      ],
+      "bytes": 85052,
+      "sha256": "fc1e0d967bf6662508c2457e7d95be3af53b6ca7cbc0b45499affc902a258617"
+    },
+    {
+      "id": "master-architecture-2907",
+      "toonflowAssetId": "masterArchitecture2907",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2907,
+        "revision": 1
+      },
+      "physicalBounds": [
+        5.5,
+        2.92,
+        5.01
+      ],
+      "bytes": 77700,
+      "sha256": "e406ac09e80addda1a41e3b8a40b55ae53632c9fd1a08859939474d146701968"
+    },
+    {
+      "id": "master-architecture-2909",
+      "toonflowAssetId": "masterArchitecture2909",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2909,
+        "revision": 1
+      },
+      "physicalBounds": [
+        10.3,
+        3.53,
+        6.61
+      ],
+      "bytes": 284572,
+      "sha256": "c06b0aecb7db0e5c22a3afdd56333e4077ecb1fa6a4be21ea806407c054d0aa8"
+    },
+    {
+      "id": "master-architecture-2911",
+      "toonflowAssetId": "masterArchitecture2911",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2911,
+        "revision": 1
+      },
+      "physicalBounds": [
+        7.7,
+        3.32,
+        5.81
+      ],
+      "bytes": 150904,
+      "sha256": "2bdc0c8fbdaea0c4a9d02c97b84b4b1d24b004e95c9eaefe02b579ea70e52eae"
+    },
+    {
+      "id": "master-architecture-3032",
+      "toonflowAssetId": "masterArchitecture3032",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 3032,
+        "revision": 1
+      },
+      "physicalBounds": [
+        41.43,
+        9.294,
+        19.144
+      ],
+      "bytes": 262752,
+      "sha256": "0cb5091418d3e2fbefb83629e27564f5e7b98c6867de181ede9a4a992fa7f293"
+    },
+    {
+      "id": "master-architecture-3152",
+      "toonflowAssetId": "masterArchitecture3152",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 3152,
+        "revision": 1
+      },
+      "physicalBounds": [
+        31.008,
+        8.863,
+        84
+      ],
+      "bytes": 1351720,
+      "sha256": "a97c5b67424fd3900cfb02e61fd1915bb79d1e1f3d41036932ef9fe83915f1f2"
+    },
+    {
+      "id": "master-architecture-3154",
+      "toonflowAssetId": "masterArchitecture3154",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 3154,
+        "revision": 1
+      },
+      "physicalBounds": [
+        110.95,
+        25.205,
+        66.95
+      ],
+      "bytes": 1086692,
+      "sha256": "0cd453b92931ea7e26bb1823056f5b6a08ec578c53e6e509d3c295e04be2f877"
+    },
+    {
+      "id": "object-design-0000",
+      "toonflowAssetId": "objectDesign0000",
+      "blueprint": {
+        "pack": "objects",
+        "design": 0,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.5436,
+        1.125,
+        0.586
+      ],
+      "bytes": 3772,
+      "sha256": "2bcf6c6e2539be73c99a5289da4ff0759bc70b675547afb1e421bfb22009bbc0"
+    },
+    {
+      "id": "object-design-0040",
+      "toonflowAssetId": "objectDesign0040",
+      "blueprint": {
+        "pack": "objects",
+        "design": 40,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.4932,
+        0.585,
+        0.62
+      ],
+      "bytes": 6624,
+      "sha256": "7db74564f314d3215939035a9af027f6a87854a7bd72f39caa139cb2fb934b9b"
+    },
+    {
+      "id": "object-design-0080",
+      "toonflowAssetId": "objectDesign0080",
+      "blueprint": {
+        "pack": "objects",
+        "design": 80,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.5925,
+        1.125,
+        0.586
+      ],
+      "bytes": 4112,
+      "sha256": "6c13a22fbcddf954601d8f39f80676124e4b485820ca6ce31fdf1eb372ce6f64"
+    },
+    {
+      "id": "object-design-0120",
+      "toonflowAssetId": "objectDesign0120",
+      "blueprint": {
+        "pack": "objects",
+        "design": 120,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.8064,
+        1.125,
+        0.62
+      ],
+      "bytes": 4016,
+      "sha256": "a94bd84143a5b7a8ffce55cc6fcc177f823d0b9b55460922f82dbc6bd818ded6"
+    },
+    {
+      "id": "object-design-0160",
+      "toonflowAssetId": "objectDesign0160",
+      "blueprint": {
+        "pack": "objects",
+        "design": 160,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.636,
+        1.125,
+        2.2
+      ],
+      "bytes": 6100,
+      "sha256": "3c6b17cad79487dab02c668d73465757ddbb911a91cabb631bb7c0499462c375"
+    },
+    {
+      "id": "object-design-0240",
+      "toonflowAssetId": "objectDesign0240",
+      "blueprint": {
+        "pack": "objects",
+        "design": 240,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.45,
+        0.8225,
+        0.62
+      ],
+      "bytes": 3168,
+      "sha256": "2e49375ee165067a53f2b60376eb324b85bc8b15e73f7f9367fe8e96043f66da"
+    },
+    {
+      "id": "object-design-0280",
+      "toonflowAssetId": "objectDesign0280",
+      "blueprint": {
+        "pack": "objects",
+        "design": 280,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.9,
+        0.95,
+        0.9
+      ],
+      "bytes": 3288,
+      "sha256": "434445b3256205e1bac73535545752114ea6a61b192756958a1da6ec30c40923"
+    },
+    {
+      "id": "object-design-0320",
+      "toonflowAssetId": "objectDesign0320",
+      "blueprint": {
+        "pack": "objects",
+        "design": 320,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.65,
+        1.435,
+        0.62
+      ],
+      "bytes": 4180,
+      "sha256": "ce0df1d6e4a4be973476a286e4eab47fc0bd98d8bc0b01b8bde7efed790c53a9"
+    },
+    {
+      "id": "object-design-0360",
+      "toonflowAssetId": "objectDesign0360",
+      "blueprint": {
+        "pack": "objects",
+        "design": 360,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.15,
+        0.4425,
+        0.62
+      ],
+      "bytes": 3168,
+      "sha256": "b6b2cd77a37b657e505335f5849e8d0274d9cefcc2bec1f60baf6d9a73718b92"
+    },
+    {
+      "id": "object-design-0400",
+      "toonflowAssetId": "objectDesign0400",
+      "blueprint": {
+        "pack": "objects",
+        "design": 400,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.1,
+        1.09,
+        1.94
+      ],
+      "bytes": 3588,
+      "sha256": "5c24bca39455fdcc68449d57d3d09d7d3557fdc0bf317e357b59ebad685b64f4"
+    },
+    {
+      "id": "object-design-0440",
+      "toonflowAssetId": "objectDesign0440",
+      "blueprint": {
+        "pack": "objects",
+        "design": 440,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.12,
+        2.24,
+        1.96
+      ],
+      "bytes": 5348,
+      "sha256": "e8a0bcd804ed14f261734dd54f381eacafdc10311192e961b24919fe1b11d798"
+    },
+    {
+      "id": "object-design-0480",
+      "toonflowAssetId": "objectDesign0480",
+      "blueprint": {
+        "pack": "objects",
+        "design": 480,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.924,
+        1.14,
+        0.6554
+      ],
+      "bytes": 4876,
+      "sha256": "a5b1b52c213b257d5b498cb9e85597712d1f311267d62e4da28a3562803c0c2a"
+    },
+    {
+      "id": "object-design-0520",
+      "toonflowAssetId": "objectDesign0520",
+      "blueprint": {
+        "pack": "objects",
+        "design": 520,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.3,
+        2.075,
+        0.62
+      ],
+      "bytes": 3332,
+      "sha256": "0dff53f75316f9142e9e26db9f1d559eb0589bd2c0a086c7b1546e7f02973e26"
+    },
+    {
+      "id": "object-design-0560",
+      "toonflowAssetId": "objectDesign0560",
+      "blueprint": {
+        "pack": "objects",
+        "design": 560,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.45,
+        2.075,
+        0.6586
+      ],
+      "bytes": 3768,
+      "sha256": "19634872d216ba346d5876c1fde5561510625a461e75139d6fc75650e0d26871"
+    },
+    {
+      "id": "object-design-0680",
+      "toonflowAssetId": "objectDesign0680",
+      "blueprint": {
+        "pack": "objects",
+        "design": 680,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.156,
+        2.075,
+        0.6201
+      ],
+      "bytes": 3720,
+      "sha256": "7c5a06cc641ec52eb91cc92eba245cb65e1f6b7115da8b622c92457d19b36d5b"
+    },
+    {
+      "id": "object-design-0720",
+      "toonflowAssetId": "objectDesign0720",
+      "blueprint": {
+        "pack": "objects",
+        "design": 720,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.7,
+        2.175,
+        0.394
+      ],
+      "bytes": 3464,
+      "sha256": "3810da61d4a380ea9571016d564bae1c3d8b0f26066473079b70e4a8607cf9e7"
+    },
+    {
+      "id": "themed-modern-bench",
+      "toonflowAssetId": "themedModernBench",
+      "physicalBounds": [
+        1.9,
+        1.1412,
+        0.6672
+      ],
+      "bytes": 3120,
+      "sha256": "1686e054fd161db14f18fa29ca5fb505f55a32303a4afa3a9594b67265382ca7"
+    },
+    {
+      "id": "eastern-cn-square-table",
+      "toonflowAssetId": "easternCnSquareTable",
+      "physicalBounds": [
+        1.15,
+        0.825,
+        1.15
+      ],
+      "bytes": 2796,
+      "sha256": "bae21b8fd3f89afb38eeab9458cba74f0eaabbcad33cb81d2b8080f13c5aa08e"
+    },
+    {
+      "id": "eastern-cn-official-chair",
+      "toonflowAssetId": "easternCnOfficialChair",
+      "physicalBounds": [
+        0.7,
+        1.4275,
+        0.55
+      ],
+      "bytes": 3408,
+      "sha256": "cf17125448dce1388e84474a3664c907dcf78864bfe1eba9843bdfd73c915635"
+    },
+    {
+      "id": "eastern-jp-low-table",
+      "toonflowAssetId": "easternJpLowTable",
+      "physicalBounds": [
+        1.05,
+        0.36,
+        0.7
+      ],
+      "bytes": 2736,
+      "sha256": "5eda69214fea18c5e973e072137ab27aeffa5f91b568ab9bef8e670eb5e2b98b"
+    },
+    {
+      "id": "civic-bookcase",
+      "toonflowAssetId": "civicBookcase",
+      "physicalBounds": [
+        1.58,
+        2.24,
+        0.48
+      ],
+      "bytes": 5736,
+      "sha256": "89396e7776f105185b10aae584408c07f32061ba1e9fe25c8708937e53977619"
+    },
+    {
+      "id": "civic-armchair",
+      "toonflowAssetId": "civicArmchair",
+      "physicalBounds": [
+        0.99,
+        1.3787,
+        0.8731
+      ],
+      "bytes": 22528,
+      "sha256": "6bbeea9262190546cc4d01b2b2418875084319865175c8bbbf2b017d20b3e079"
+    },
+    {
+      "id": "civic-modular-sofa",
+      "toonflowAssetId": "civicModularSofa",
+      "physicalBounds": [
+        2.48,
+        1.07,
+        0.95
+      ],
+      "bytes": 3424,
+      "sha256": "cf7b266e66a6e2e9bce88f02654c3b143ff571280cde1cd8b884a0f9b11082f8"
+    },
+    {
+      "id": "civic-swivel-chair",
+      "toonflowAssetId": "civicSwivelChair",
+      "physicalBounds": [
+        0.705,
+        1.2203,
+        0.6971
+      ],
+      "bytes": 16244,
+      "sha256": "38b46f12555893bd6be39cc57e93c61ee316581306038ddd6c00d8d28b6360d1"
+    },
+    {
+      "id": "civic-workstation",
+      "toonflowAssetId": "civicWorkstation",
+      "physicalBounds": [
+        1.5,
+        1.37,
+        0.75
+      ],
+      "bytes": 4240,
+      "sha256": "1d2b3c8376ff81391cc54816805cc742d6adeacfd201b082317e380e438df1d5"
+    },
+    {
+      "id": "civic-kitchen-island",
+      "toonflowAssetId": "civicKitchenIsland",
+      "physicalBounds": [
+        2.05,
+        1.3283,
+        1
+      ],
+      "bytes": 11924,
+      "sha256": "97850a14ce917758395374b537b2cec00e2445dd0d55485d83dd4ae8c1b947dc"
+    },
+    {
+      "id": "master-object-2462",
+      "toonflowAssetId": "masterObject2462",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 2462,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.64,
+        1.1225,
+        0.736
+      ],
+      "bytes": 4116,
+      "sha256": "4dd5d532b7d1cfcc312b5fafbe6bbd6fd363fe5d7f13762070884dad7cefdaa1"
+    },
+    {
+      "id": "master-object-1056",
+      "toonflowAssetId": "masterObject1056",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 1056,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.65,
+        1.4871,
+        0.5
+      ],
+      "bytes": 12716,
+      "sha256": "5a564446e62da4eb42cac1a21f54ddc7b4590d742687d1dda69853c567fe81c4"
+    },
+    {
+      "id": "master-object-2452",
+      "toonflowAssetId": "masterObject2452",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 2452,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.992,
+        1.1826,
+        2.235
+      ],
+      "bytes": 11488,
+      "sha256": "75e5c8f28ffb7bc674f9161769eb864ae728fca54a9552ea515c6d21fe9898a2"
+    },
+    {
+      "id": "master-object-0000",
+      "toonflowAssetId": "masterObject0000",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 0,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.578,
+        0.0575,
+        0.3
+      ],
+      "bytes": 14988,
+      "sha256": "a92b80333fb453a282ccdd8b692764372f8ceb472b87dc472355ff9decc7db67"
+    },
+    {
+      "id": "master-object-0050",
+      "toonflowAssetId": "masterObject0050",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 50,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.32,
+        0.0575,
+        0.15
+      ],
+      "bytes": 13588,
+      "sha256": "94b654c1a63edb2fda1fb8e25d09297a698ec04dd0121b68e588ce5d41b60b02"
+    },
+    {
+      "id": "master-object-0144",
+      "toonflowAssetId": "masterObject0144",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 144,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.34,
+        0.92,
+        0.0907
+      ],
+      "bytes": 14092,
+      "sha256": "1bf62c3f391f2e539e240d21c6cf9b9bd312b07a602068ed2658da450ae99bc1"
+    },
+    {
+      "id": "master-object-0150",
+      "toonflowAssetId": "masterObject0150",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 150,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.073,
+        0.02,
+        0.15
+      ],
+      "bytes": 5692,
+      "sha256": "d8ba840641692d69141915290c01ccc299c530f419e995106b417aad457b5cb5"
+    },
+    {
+      "id": "master-object-0152",
+      "toonflowAssetId": "masterObject0152",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 152,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.32,
+        0.2492,
+        0.2517
+      ],
+      "bytes": 3160,
+      "sha256": "63146f7864a1dc8b43a30324bc4ed4e478e87ed978ec2b6298cbdc0f7b4306ca"
+    },
+    {
+      "id": "master-object-0164",
+      "toonflowAssetId": "masterObject0164",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 164,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.43,
+        0.029,
+        0.14
+      ],
+      "bytes": 10240,
+      "sha256": "a71c8d0a18f84f8bb6adb5ba1bc344a41f7d06e3f14d52b2edd7d2753efb840d"
+    },
+    {
+      "id": "master-object-0650",
+      "toonflowAssetId": "masterObject0650",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 650,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.066,
+        0.2495,
+        0.066
+      ],
+      "bytes": 19172,
+      "sha256": "6b26efb6d2ae3fdf62f3c16d355941840e800b66765fe6b8568c36fc91f6edf7"
+    },
+    {
+      "id": "master-object-0651",
+      "toonflowAssetId": "masterObject0651",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 651,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.09,
+        0.4074,
+        0.6198
+      ],
+      "bytes": 28272,
+      "sha256": "80fde45fab985a9a51666899f8a86834d69d1080fd15301b5c0c2fefbd81ebfc"
+    },
+    {
+      "id": "master-object-2475",
+      "toonflowAssetId": "masterObject2475",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 2475,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.86,
+        1.94,
+        1.0708
+      ],
+      "bytes": 27484,
+      "sha256": "00b1f706ed7e301e358e994d8cd94b8fbfc1d035b7586293fee660252060e8c8"
+    },
+    {
+      "id": "master-object-3625",
+      "toonflowAssetId": "masterObject3625",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 3625,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.2213,
+        0.403,
+        0.2
+      ],
+      "bytes": 39928,
+      "sha256": "3a00550e2a66642613a8aafeb48cd5cb735f5590d3c292787365576ad67beedb"
+    },
+    {
+      "id": "object-design-3280",
+      "toonflowAssetId": "objectDesign3280",
+      "blueprint": {
+        "pack": "objects",
+        "design": 3280,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.9468,
+        0.952,
+        1.15
+      ],
+      "bytes": 8256,
+      "sha256": "bdac7a644c782737faa8d810aaa20fcfc4f66d3a41c3beed29a982940b15e0a9"
+    },
+    {
+      "id": "object-design-5080",
+      "toonflowAssetId": "objectDesign5080",
+      "blueprint": {
+        "pack": "objects",
+        "design": 5080,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.518,
+        1.25,
+        0.69
+      ],
+      "bytes": 3372,
+      "sha256": "da89a84a438a402208e279b3b91fe2ad9bc4d5d5ce980678cb9d009035406ac1"
+    },
+    {
+      "id": "object-design-5600",
+      "toonflowAssetId": "objectDesign5600",
+      "blueprint": {
+        "pack": "objects",
+        "design": 5600,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.6825,
+        0.5575,
+        0.5
+      ],
+      "bytes": 18400,
+      "sha256": "a147aaa13a0b31ba921d4fe0227e95f7c3a4ecd22a030e1ee0be2693bbeea9a6"
+    },
+    {
+      "id": "object-design-5800",
+      "toonflowAssetId": "objectDesign5800",
+      "blueprint": {
+        "pack": "objects",
+        "design": 5800,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.6125,
+        0.685,
+        0.46
+      ],
+      "bytes": 18624,
+      "sha256": "d71dbf9c94dbded0a3d096223e7a9175346cfe4f5282dfc9662e76ddf10231f7"
+    },
+    {
+      "id": "object-design-6320",
+      "toonflowAssetId": "objectDesign6320",
+      "blueprint": {
+        "pack": "objects",
+        "design": 6320,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.8025,
+        0.6025,
+        0.5045
+      ],
+      "bytes": 7172,
+      "sha256": "901e6954f94a9004194fe4e2606dc6847a0588111535daf49ce5f843e2e5b33d"
+    },
+    {
+      "id": "themed-stone-lantern",
+      "toonflowAssetId": "themedStoneLantern",
+      "physicalBounds": [
+        1.06,
+        2.54,
+        0.98
+      ],
+      "bytes": 21184,
+      "sha256": "5682a51ad5def2c805aab4a8d7882ba56e16de999c58442b008c4ce860144b8a"
+    },
+    {
+      "id": "themed-modern-streetlight",
+      "toonflowAssetId": "themedModernStreetlight",
+      "physicalBounds": [
+        1.74,
+        4.3989,
+        0.52
+      ],
+      "bytes": 6344,
+      "sha256": "c60cca6707fae78c26a80f0d46575f0d1fd1aee7be9a93240a13de78bf73b2e8"
+    },
+    {
+      "id": "themed-phone-booth",
+      "toonflowAssetId": "themedPhoneBooth",
+      "physicalBounds": [
+        1.18,
+        2.31,
+        1.18
+      ],
+      "bytes": 40856,
+      "sha256": "146785b434568b301be504ce84f531ae9cd172f98ae41b83fb6889d6f63a689b"
+    },
+    {
+      "id": "eastern-cn-lantern",
+      "toonflowAssetId": "easternCnLantern",
+      "physicalBounds": [
+        0.65,
+        1.345,
+        0.65
+      ],
+      "bytes": 43052,
+      "sha256": "baeaa493931d257f610a15dfbe706f5b7371a35397dd57127afe86ca2d92343d"
+    },
+    {
+      "id": "eastern-cn-wood-bucket",
+      "toonflowAssetId": "easternCnWoodBucket",
+      "physicalBounds": [
+        0.489,
+        0.818,
+        0.48
+      ],
+      "bytes": 35836,
+      "sha256": "36cc90f068abf58af4ec6e9be0a434c2d19ffbd3109fdb806ef782421cf7901f"
+    },
+    {
+      "id": "eastern-jp-shoji-door",
+      "toonflowAssetId": "easternJpShojiDoor",
+      "physicalBounds": [
+        0.985,
+        2.04,
+        0.0725
+      ],
+      "bytes": 3676,
+      "sha256": "afd9c26d983fcb5d5f50111b7ec021d3d0fbaed1a788ae9dbdfc0ab1b27b5991"
+    },
+    {
+      "id": "eastern-jp-sake-set",
+      "toonflowAssetId": "easternJpSakeSet",
+      "physicalBounds": [
+        0.49,
+        0.33,
+        0.36
+      ],
+      "bytes": 22752,
+      "sha256": "85009be0a7e01850f97812c05013e8b04e799e6948278307583415e4d24763c1"
+    },
+    {
+      "id": "civic-traffic-light",
+      "toonflowAssetId": "civicTrafficLight",
+      "physicalBounds": [
+        3.325,
+        5,
+        0.65
+      ],
+      "bytes": 7532,
+      "sha256": "44eb98dfb3dbfd0a553d68a7f00fd47106038edadb24b5d741c6e59ba9464a1c"
+    },
+    {
+      "id": "civic-candelabrum",
+      "toonflowAssetId": "civicCandelabrum",
+      "physicalBounds": [
+        0.83,
+        1.04,
+        0.36
+      ],
+      "bytes": 14712,
+      "sha256": "ec48e446989069c1ba2b1a4afa78eb1f686cac1c84b19b7f88de76b927c376bb"
+    },
+    {
+      "id": "civic-chandelier",
+      "toonflowAssetId": "civicChandelier",
+      "physicalBounds": [
+        1.59,
+        1.265,
+        1.52
+      ],
+      "bytes": 22708,
+      "sha256": "2c67492a06498405a37a3fe0cafc595487bad28e60a271c97098e402e0edaa49"
+    },
+    {
+      "id": "civic-floor-lamp",
+      "toonflowAssetId": "civicFloorLamp",
+      "physicalBounds": [
+        0.7666,
+        1.8774,
+        0.38
+      ],
+      "bytes": 16788,
+      "sha256": "0b54378db77f1d99b0f20f749fe26276833a4b79d78e095e5ed0db72576b021e"
+    },
+    {
+      "id": "civic-piano",
+      "toonflowAssetId": "civicPiano",
+      "physicalBounds": [
+        1.58,
+        1.645,
+        0.915
+      ],
+      "bytes": 7832,
+      "sha256": "bcefa47df6c21ab5b98bdb0c4a35689973d20fb910307f173abf48b35bd44d3c"
+    },
+    {
+      "id": "civic-barrel",
+      "toonflowAssetId": "civicBarrel",
+      "physicalBounds": [
+        0.89,
+        1.0425,
+        0.89
+      ],
+      "bytes": 30720,
+      "sha256": "c44aaa29e5a6bbcc99bb40dec376242595ef68f51175a0077865daed4b34c5d9"
+    },
+    {
+      "id": "civic-security-camera",
+      "toonflowAssetId": "civicSecurityCamera",
+      "physicalBounds": [
+        1.3,
+        5.2,
+        0.7593
+      ],
+      "bytes": 6724,
+      "sha256": "9118e7ab48d3ac840acb070a4d698cb215c9d1cbab2accf848e03090834ddd5f"
+    },
+    {
+      "id": "civic-fridge",
+      "toonflowAssetId": "civicFridge",
+      "physicalBounds": [
+        0.9,
+        1.88,
+        0.8625
+      ],
+      "bytes": 2972,
+      "sha256": "bfc7a48eeb78820d58f61ed8ff31fa3d63b964e8dd4042ca7e4f8398cf62f218"
+    },
+    {
+      "id": "future-cargo-crate",
+      "toonflowAssetId": "futureCargoCrate",
+      "physicalBounds": [
+        1.944,
+        1.4,
+        1.45
+      ],
+      "bytes": 15384,
+      "sha256": "4c0203470b024f7081427f485593ece9e282d3183fbe4c1bdd7df00942a031ac"
+    },
+    {
+      "id": "backdrop",
+      "toonflowAssetId": "backdrop",
+      "physicalBounds": [
+        6,
+        3.4,
+        0
+      ],
+      "bytes": 1412,
+      "sha256": "c12ae714961162b0e18f92fcbddb6b9ef93f04343d788f91916a368203015118"
+    },
+    {
+      "id": "master-architecture-2766",
+      "toonflowAssetId": "masterArchitecture2766",
+      "blueprint": {
+        "pack": "masterArchitecture",
+        "design": 2766,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.585,
+        5.505,
+        0.95
+      ],
+      "bytes": 20536,
+      "sha256": "dea6a28ee3dd7d4f263cccd91285f10fb483117d60996f1110be5700bc1c479c"
+    },
+    {
+      "id": "master-object-0084",
+      "toonflowAssetId": "masterObject0084",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 84,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.5545,
+        1.8557,
+        0.58
+      ],
+      "bytes": 20232,
+      "sha256": "cadc76dd0025c25e10b17fcf8793a8c490289a72e3f6acf1d11962df9644159c"
+    },
+    {
+      "id": "master-object-2597",
+      "toonflowAssetId": "masterObject2597",
+      "blueprint": {
+        "pack": "masterObjects",
+        "design": 2597,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.615,
+        1.87,
+        0.74
+      ],
+      "bytes": 9220,
+      "sha256": "7e21cf8e33fb01ec0301841ba05c1923f0f7a710e81a9533692abd28b6d17d11"
+    },
+    {
+      "id": "nature-0",
+      "toonflowAssetId": "nature0",
+      "blueprint": {
+        "pack": "nature",
+        "design": 0,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.1448,
+        3.8092,
+        2.9211
+      ],
+      "bytes": 5496,
+      "sha256": "01a44119e7a37d3b8be348f5b4a36fb93f093c17b0c1e60a7e7a3ded434518bf"
+    },
+    {
+      "id": "nature-900",
+      "toonflowAssetId": "nature900",
+      "blueprint": {
+        "pack": "nature",
+        "design": 900,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.8464,
+        0.7877,
+        0.843
+      ],
+      "bytes": 9992,
+      "sha256": "11005982394a5075cc061458f6ef9407f5bab180773c63361ebb6294bb595854"
+    },
+    {
+      "id": "nature-4500",
+      "toonflowAssetId": "nature4500",
+      "blueprint": {
+        "pack": "nature",
+        "design": 4500,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.4531,
+        2.2308,
+        3.4442
+      ],
+      "bytes": 13312,
+      "sha256": "9ca84e18d4d9558b4c11314a989454ee4c66e0c7deec22c633dea2444d115f55"
+    },
+    {
+      "id": "master-nature-bamboo",
+      "toonflowAssetId": "masterNatureBamboo",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 89,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.1041,
+        3,
+        1.3406
+      ],
+      "bytes": 26376,
+      "sha256": "065fec9f689efe56faf746aadecc23dc8df17354fc9c255789b19f14c130bfcc"
+    },
+    {
+      "id": "master-nature-pine",
+      "toonflowAssetId": "masterNaturePine",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 75,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.7439,
+        4.0094,
+        3.5086
+      ],
+      "bytes": 17408,
+      "sha256": "e85cff742ef9f13ab7634f8adffe00800cdf19f9e42f8b83b18f1400b6e0b949"
+    },
+    {
+      "id": "master-nature-birch",
+      "toonflowAssetId": "masterNatureBirch",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 81,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.9204,
+        4.012,
+        2.7274
+      ],
+      "bytes": 8344,
+      "sha256": "7ce7b54a4ac938fcb1873a529a377859f9b07e6f612d4ea09e88a4b6687c1d72"
+    },
+    {
+      "id": "master-nature-willow",
+      "toonflowAssetId": "masterNatureWillow",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 79,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.3813,
+        3.8,
+        3.3813
+      ],
+      "bytes": 97504,
+      "sha256": "dd9f41a50a4934d756064eed6db2c7ecee8fc10505f6d528a0c3705a5ab37e97"
+    },
+    {
+      "id": "master-nature-maple-tree",
+      "toonflowAssetId": "masterNatureMapleTree",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 871,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.4991,
+        4.0385,
+        2.9936
+      ],
+      "bytes": 60524,
+      "sha256": "09e02058067ba3ebf77d884b569ea588f73f7d242ed6ca5db96b03c755b970fa"
+    },
+    {
+      "id": "master-nature-coconut-palm",
+      "toonflowAssetId": "masterNatureCoconutPalm",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 84,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.6245,
+        4.0112,
+        3.6959
+      ],
+      "bytes": 61080,
+      "sha256": "cad990eae7495ec0d11174586123848f74385b3d964c970b3ccf5392721e6786"
+    },
+    {
+      "id": "master-nature-saguaro",
+      "toonflowAssetId": "masterNatureSaguaro",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 94,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.4455,
+        2.5,
+        0.385
+      ],
+      "bytes": 23352,
+      "sha256": "7a97768b0c2f18f5c6a66c78452f9374c828d27715746867df79f526f91722e9"
+    },
+    {
+      "id": "master-nature-prickly-pear",
+      "toonflowAssetId": "masterNaturePricklyPear",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 95,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.8973,
+        1.2604,
+        0.1782
+      ],
+      "bytes": 5200,
+      "sha256": "946ecb8cc345250c19da1ea7fcb0b35c0f0cbd9ee3446d239ee18d76255c57b4"
+    },
+    {
+      "id": "eastern-cn-bonsai",
+      "toonflowAssetId": "easternCnBonsai",
+      "physicalBounds": [
+        0.99,
+        0.925,
+        0.72
+      ],
+      "bytes": 20972,
+      "sha256": "c5b755aef26c821545e4cd17dca63ef6534e946913844ed66ed016245869a1e1"
+    },
+    {
+      "id": "eastern-jp-cherry-tree",
+      "toonflowAssetId": "easternJpCherryTree",
+      "physicalBounds": [
+        3.5839,
+        3.8442,
+        3.2293
+      ],
+      "bytes": 13208,
+      "sha256": "f6c91b6934f07d008582a013f59bb2c786f183f125c2e5b42a6d4a4151015650"
+    },
+    {
+      "id": "eastern-jp-rock-garden",
+      "toonflowAssetId": "easternJpRockGarden",
+      "physicalBounds": [
+        2.2,
+        0.8688,
+        1.7
+      ],
+      "bytes": 25700,
+      "sha256": "ea551481eddc57ba460b4f7911cf5e516884eb1fb71087ad0e51683a85cdd07a"
+    },
+    {
+      "id": "master-nature-granite",
+      "toonflowAssetId": "masterNatureGranite",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 50,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.3185,
+        1.0208,
+        1.0633
+      ],
+      "bytes": 3256,
+      "sha256": "8c7a415cf911d42f24fac13854ad24eafbea947569081aff7493ced73899c63c"
+    },
+    {
+      "id": "master-nature-shale",
+      "toonflowAssetId": "masterNatureShale",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 51,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.2905,
+        0.5717,
+        0.915
+      ],
+      "bytes": 3428,
+      "sha256": "9e6cb8d38c6e52483f9764b666b7d9c3fba0ec0750e479927e1d31bea6ac9c7a"
+    },
+    {
+      "id": "master-nature-stalactite",
+      "toonflowAssetId": "masterNatureStalactite",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 53,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1.45,
+        1.2831,
+        0.9
+      ],
+      "bytes": 3876,
+      "sha256": "20c391dd51721cbeae669f8dac0fe220e898fa54a98fd7ebbecbe8c7807c6209"
+    },
+    {
+      "id": "master-nature-basalt-columns",
+      "toonflowAssetId": "masterNatureBasaltColumns",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 52,
+        "revision": 1
+      },
+      "physicalBounds": [
+        1,
+        1.4,
+        0.866
+      ],
+      "bytes": 9588,
+      "sha256": "2a4f1d6d4b09e36989da8b7801fa49183f8ed4e8acd24f154743a4a1d042b4e3"
+    },
+    {
+      "id": "fantasy-crystal-cluster",
+      "toonflowAssetId": "fantasyCrystalCluster",
+      "physicalBounds": [
+        2.1,
+        1.765,
+        1.6
+      ],
+      "bytes": 10652,
+      "sha256": "d261b814c7768457eb1f653f700438a40ffd48285325ba19efed8c40d387d843"
+    },
+    {
+      "id": "world-desert-rocks",
+      "toonflowAssetId": "worldDesertRocks",
+      "physicalBounds": [
+        3.0269,
+        1.8788,
+        1.69
+      ],
+      "bytes": 9360,
+      "sha256": "5f42b0ed29928d48ce3e22bfc6d48bb605cbeb5d3ffc807611c4ccdc10d9e539"
+    },
+    {
+      "id": "master-nature-horse",
+      "toonflowAssetId": "masterNatureHorse",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 135,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.628,
+        2.4227,
+        2.427
+      ],
+      "bytes": 16836,
+      "sha256": "6b93be0a9b37d7344e1b8643baa392aca7afbe1220e1e8550137f097465d570b"
+    },
+    {
+      "id": "master-nature-dog",
+      "toonflowAssetId": "masterNatureDog",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 152,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.3621,
+        0.7191,
+        1.2849
+      ],
+      "bytes": 14016,
+      "sha256": "de930ced171d96fc4d44c65e2645b4312176dd1b141f22ae6bc5cc5647791773"
+    },
+    {
+      "id": "master-nature-rabbit",
+      "toonflowAssetId": "masterNatureRabbit",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 140,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.3203,
+        0.7144,
+        0.5433
+      ],
+      "bytes": 6408,
+      "sha256": "8ddae063cfce696c6ab0e3520e0cf7c47d94993697289b3f7d9d1192ac77a3b0"
+    },
+    {
+      "id": "master-nature-fox",
+      "toonflowAssetId": "masterNatureFox",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 1143,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.378,
+        0.6798,
+        1.5835
+      ],
+      "bytes": 15816,
+      "sha256": "b6608e763bcf039e6b498a9eaac985499ee48f427b6771baec893b7f4299fbf5"
+    },
+    {
+      "id": "master-nature-duck",
+      "toonflowAssetId": "masterNatureDuck",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 157,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.3421,
+        0.478,
+        0.7137
+      ],
+      "bytes": 5012,
+      "sha256": "6d7edb7ded7387055dcf6b3ca5dd81a1388e5b27a8dc45c4490d133d5a229676"
+    },
+    {
+      "id": "master-nature-hummingbird",
+      "toonflowAssetId": "masterNatureHummingbird",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 166,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.2076,
+        0.1109,
+        0.1323
+      ],
+      "bytes": 5924,
+      "sha256": "d804ed1af2304be2f5a29c9372e1af9f32249ab5f007bd93d3fad486d0a114a0"
+    },
+    {
+      "id": "master-nature-elephant",
+      "toonflowAssetId": "masterNatureElephant",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 136,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.0602,
+        2.7807,
+        3.6904
+      ],
+      "bytes": 31152,
+      "sha256": "113cbd78b39cca29e440798c6dd1d0b6a524a825f545863a3e8f9a49a3f02c66"
+    },
+    {
+      "id": "master-nature-goat",
+      "toonflowAssetId": "masterNatureGoat",
+      "blueprint": {
+        "pack": "masterNature",
+        "design": 478,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.3612,
+        1.3139,
+        1.1402
+      ],
+      "bytes": 23884,
+      "sha256": "53a4896f26765d1c68be34005a009e7e3c9f2742e0061450356c6679f0322bfe"
+    },
+    {
+      "id": "civic-sedan",
+      "toonflowAssetId": "civicSedan",
+      "physicalBounds": [
+        1.9994,
+        1.35,
+        4.2925
+      ],
+      "bytes": 8276,
+      "sha256": "5f86502c34b54bd6a4871957de155fae11881312d8b9e44cc7898d1b2b95540b"
+    },
+    {
+      "id": "civic-city-bus",
+      "toonflowAssetId": "civicCityBus",
+      "physicalBounds": [
+        2.7708,
+        3.095,
+        9.035
+      ],
+      "bytes": 10024,
+      "sha256": "4cce4e33d168e9b85d93d80a1e864db7b18cf4f8af6d09c487a2a16b62d9fe62"
+    },
+    {
+      "id": "object-design-0800",
+      "toonflowAssetId": "objectDesign0800",
+      "blueprint": {
+        "pack": "objects",
+        "design": 800,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.239,
+        2.085,
+        3.6
+      ],
+      "bytes": 9644,
+      "sha256": "c09324192427a4ef3f4f4dc1b1f87c804940ea6d77d13cc7396150de2e395229"
+    },
+    {
+      "id": "object-design-0920",
+      "toonflowAssetId": "objectDesign0920",
+      "blueprint": {
+        "pack": "objects",
+        "design": 920,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.239,
+        1.995,
+        5.2
+      ],
+      "bytes": 10128,
+      "sha256": "d81147b33565931916ace83b68b605ab795a5ac22db7136f3cf09407ea43cb18"
+    },
+    {
+      "id": "object-design-1040",
+      "toonflowAssetId": "objectDesign1040",
+      "blueprint": {
+        "pack": "objects",
+        "design": 1040,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.239,
+        2.8452,
+        6.425
+      ],
+      "bytes": 9908,
+      "sha256": "d0eb16567e5e135df34e95967d16b0fa92a00d3af8bfda3ea1d1f74e2df8a244"
+    },
+    {
+      "id": "object-design-1120",
+      "toonflowAssetId": "objectDesign1120",
+      "blueprint": {
+        "pack": "objects",
+        "design": 1120,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.65,
+        1.1075,
+        4.136
+      ],
+      "bytes": 4704,
+      "sha256": "69f0a0a7419519611cdea491758b60b661353245a54d0e33c2091dcaa5bcd30c"
+    },
+    {
+      "id": "object-design-1160",
+      "toonflowAssetId": "objectDesign1160",
+      "blueprint": {
+        "pack": "objects",
+        "design": 1160,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.2617,
+        4,
+        4.136
+      ],
+      "bytes": 8008,
+      "sha256": "777fb74a47270e306b465706cf7177865d728f9070a2d3a7b5d3aa08a410c79b"
+    },
+    {
+      "id": "object-design-1200",
+      "toonflowAssetId": "objectDesign1200",
+      "blueprint": {
+        "pack": "objects",
+        "design": 1200,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.63,
+        2.15,
+        4.136
+      ],
+      "bytes": 4680,
+      "sha256": "f2b90546671af0c4b0d919568c8dc780a0eaa099485d25dc2f935e67dbbad8c0"
+    },
+    {
+      "id": "master-transport-0001",
+      "toonflowAssetId": "masterTransport0001",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 1,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.64,
+        1.495,
+        2.18
+      ],
+      "bytes": 6852,
+      "sha256": "4037a8f4fc3026760fc3bfb09245d067f233eee8d2bdb69829c91e171b6b7f46"
+    },
+    {
+      "id": "master-transport-0005",
+      "toonflowAssetId": "masterTransport0005",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 5,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.887,
+        1.03,
+        1.26
+      ],
+      "bytes": 8084,
+      "sha256": "af5cbaecfdad5320e6c4f84a4ff2d47422ce8633ec75edac9bfd0b88621746b6"
+    },
+    {
+      "id": "master-transport-0180",
+      "toonflowAssetId": "masterTransport0180",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 180,
+        "revision": 1
+      },
+      "physicalBounds": [
+        7.3,
+        3.7225,
+        11.817
+      ],
+      "bytes": 14748,
+      "sha256": "2b95832c05af9fddb39d9deb426eb3de8e89d73d0308bbbf1f57ca8a3c5d6056"
+    },
+    {
+      "id": "master-transport-0256",
+      "toonflowAssetId": "masterTransport0256",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 256,
+        "revision": 1
+      },
+      "physicalBounds": [
+        0.89,
+        1.375,
+        2.32
+      ],
+      "bytes": 18760,
+      "sha256": "9d21f9d76c542e3ec4ef8cab75498aae5f31aed0b3c72c55dffb5b364d97e1c0"
+    },
+    {
+      "id": "master-transport-0290",
+      "toonflowAssetId": "masterTransport0290",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 290,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.59,
+        4.87,
+        16.92
+      ],
+      "bytes": 16008,
+      "sha256": "fd0491c87c56f26bfa7bd5382313f2caeb11dee5b7118fae0563c89043299eb5"
+    },
+    {
+      "id": "master-transport-0492",
+      "toonflowAssetId": "masterTransport0492",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 492,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.52,
+        2.81,
+        15.075
+      ],
+      "bytes": 18476,
+      "sha256": "5560eb2df906f18d1fd1b348983d6da791a8b86ddff38d7c688ab0db11186e97"
+    },
+    {
+      "id": "master-transport-0663",
+      "toonflowAssetId": "masterTransport0663",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 663,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.21,
+        4.17,
+        10.7375
+      ],
+      "bytes": 99120,
+      "sha256": "2c4168de4040be6f98d7dc9223d48be79debcaf1288a92750aaf01fcb8070468"
+    },
+    {
+      "id": "master-transport-0702",
+      "toonflowAssetId": "masterTransport0702",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 702,
+        "revision": 1
+      },
+      "physicalBounds": [
+        3.095,
+        3.33,
+        8.45
+      ],
+      "bytes": 46288,
+      "sha256": "8b43a17443a1f4557111a84d01501a41227da107c430feb390568795aa1327d7"
+    },
+    {
+      "id": "master-transport-0746",
+      "toonflowAssetId": "masterTransport0746",
+      "blueprint": {
+        "pack": "masterTransport",
+        "design": 746,
+        "revision": 1
+      },
+      "physicalBounds": [
+        2.15,
+        1.98,
+        4.76
+      ],
+      "bytes": 46764,
+      "sha256": "977bd4c92a95fadbcb6ea9c3832664e7c8ea7ebe065a3c60f7be3b30db1e21e5"
+    },
+    {
+      "id": "themed-wooden-cart",
+      "toonflowAssetId": "themedWoodenCart",
+      "physicalBounds": [
+        2.036,
+        1.375,
+        3.825
+      ],
+      "bytes": 22544,
+      "sha256": "74afe2f957474a264dfe180c59254ff61476cccdf93f5b7d44115b3673fa9ac1"
+    },
+    {
+      "id": "eastern-jp-utility-bicycle",
+      "toonflowAssetId": "easternJpUtilityBicycle",
+      "physicalBounds": [
+        0.545,
+        1.2,
+        2
+      ],
+      "bytes": 23336,
+      "sha256": "4f31e15460fba6b53641912730f5d73422d9b2be2caa46916f968bb0af6b7bde"
+    },
+    {
+      "id": "eastern-cn-black-awning-boat",
+      "toonflowAssetId": "easternCnBlackAwningBoat",
+      "physicalBounds": [
+        1.275,
+        1.11,
+        5.0485
+      ],
+      "bytes": 9844,
+      "sha256": "331965acf36723bae46cbbc607fe1fc4a19557d3cb886501ae6394657d12cacf"
+    },
+    {
+      "id": "future-cargo-drone",
+      "toonflowAssetId": "futureCargoDrone",
+      "physicalBounds": [
+        2.65,
+        0.87,
+        2.65
+      ],
+      "bytes": 20288,
+      "sha256": "c647ab687215efe7de15d13a34e86424fb5ef24104cbbb0cd7884888acacc929"
+    },
+    {
+      "id": "cyber-hover-taxi",
+      "toonflowAssetId": "cyberHoverTaxi",
+      "physicalBounds": [
+        2.41,
+        1.68,
+        4.2
+      ],
+      "bytes": 32216,
+      "sha256": "7c05ebbff5dacb04093fa6cbdfb8aff6bc9e7e944102a0911626f38d95ace75d"
+    },
+    {
+      "id": "person",
+      "toonflowAssetId": "person",
+      "physicalBounds": [
+        0.48,
+        1.74,
+        0.48
+      ],
+      "bytes": 79364,
+      "sha256": "5837d5c419393cd7b3bd99d76b1ec92d542da98a8761ef9da19861406f28c063"
+    },
+    {
+      "id": "seated-person",
+      "toonflowAssetId": "seatedPerson",
+      "physicalBounds": [
+        0.44,
+        1.305,
+        0.765
+      ],
+      "bytes": 99048,
+      "sha256": "705e20194e36b5b070a02f6d27f93c6e48935ca82eeb12f866d78c6ddabe6f9a"
+    },
+    {
+      "id": "kneeling-person",
+      "toonflowAssetId": "kneelingPerson",
+      "physicalBounds": [
+        0.44,
+        1.17,
+        0.62
+      ],
+      "bytes": 99044,
+      "sha256": "b654d580ff42f244f6decbdf44474ff06407d37cdce3cd10aa5b46b72f384ca8"
+    },
+    {
+      "id": "rigged-person",
+      "toonflowAssetId": "riggedPerson",
+      "physicalBounds": [
+        2,
+        1.95,
+        1.8
+      ],
+      "bytes": 257528,
+      "sha256": "6d96e8760858d2221a5a955a40b019a78d2ef120e1a43cc0d3c016053588362c"
+    }
+  ]
+}

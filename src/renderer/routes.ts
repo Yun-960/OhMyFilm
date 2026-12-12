@@ -6,7 +6,7 @@ export type SidebarPage =
   | "projects"
   | "plugins";
 
-export type SettingsSection = "general" | "account" | "billing" | "appearance" | "providers" | "agents" | "web-search" | "network" | "connections" | "mcp-server" | "usage" | "about";
+export type SettingsSection = "general" | "appearance" | "providers" | "agents" | "web-search" | "network" | "connections" | "mcp-server" | "usage" | "about";
 export type AppNavigationTarget = SidebarPage | "settings";
 export type ProjectSort = "updated" | "name";
 export interface ProjectListFilters {
@@ -52,7 +52,8 @@ export function parseAppRoute(hash: string): AppRoute {
       return { page: "plugins" };
     }
   }
-  const settingsMatch = /^#\/settings(?:\/(general|account|billing|appearance|providers|agents|web-search|network|connections|mcp-server|usage|about))?$/.exec(hash);
+  if (hash === "#/settings/account" || hash === "#/settings/billing") return { page: "settings", section: "providers" };
+  const settingsMatch = /^#\/settings(?:\/(general|appearance|providers|agents|web-search|network|connections|mcp-server|usage|about))?$/.exec(hash);
   if (settingsMatch) return { page: "settings", section: (settingsMatch[1] as SettingsSection | undefined) ?? DEFAULT_SETTINGS_SECTION };
   const providersMatch = /^#\/settings\/providers\?kind=(language|image|video|3d|audio)$/.exec(hash);
   if (providersMatch?.[1]) return { page: "settings", section: "providers", kind: providersMatch[1] as ProviderCapability };

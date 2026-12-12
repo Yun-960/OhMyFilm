@@ -6,6 +6,8 @@ import { applyEdits, format, modify, parse, type JSONPath, type ParseError } fro
 import { DISCOVERED_LANGUAGE_FIELDS, CUSTOM_MODEL_APIS, IMAGE_MAX_REFERENCE_IMAGES, RESPONSES_TRANSPORT_MODES, type ResponsesTransportMode, type CustomProviderSettings, type CustomProviderDetails, type CustomProviderModel, type CustomThinkingLevelMap, type SaveCustomProviderRequest, MEDIA_MODEL_USAGES, type ModelRef, type ImageModel, type MediaModelDefaults, type MediaModelUsage, type Model3DDefinition } from "../shared/contracts.js";
 import { isNative3DProvider, MODEL_3D_PRESETS, model3DPreset, normalizeNativeModel3D, type Native3DProviderId } from "../shared/model3d-presets.js";
 import { modelUsageList, modelUsages, normalizeEndpoint, normalizeModelUsages } from "../shared/custom-models.js";
+import { dashscopeVideoWorkspaceUrl, dashscopeWorkspaceUrl, isDashScopeVideoModel } from "../shared/dashscope-video.js";
+import { dashscopeAudioModel, dashscopeAudioWorkspaceUrl } from "../shared/dashscope-audio.js";
 import type { RuntimeModel } from "./agent.js";
 import { automaticCustomReasoning, knownCustomModel, normalizeThinkingLevelMap, resolveCustomModelCapabilities, type CustomModelCatalog } from "./custom-model-capabilities.js";
 import { automaticThinkingLevelMap, supportedReasoningLevels } from "../shared/reasoning.js";
@@ -517,9 +519,17 @@ export function normalizeCustomProvider(value: unknown, catalog: CustomModelCata
   if (!name || name.length > 100 || /[\x00-\x1f]/.test(name)) throw new Error("Provider name is required (up to 100 characters)");
   const api = typeof value.api === "string" ? value.api : "";
   if (!CUSTOM_MODEL_APIS.some((known) => known === api)) throw new Error("Unsupported provider API");
-  const baseUrl = normalizeEndpoint(value.baseUrl);
+  let baseUrl = normalizeEndpoint(value.baseUrl);
   if (value.authentication !== "api_key" && value.authentication !== "none") throw new Error("Invalid authentication method");
-  if (value.preset !== undefined && !["gateway", "ollama", "lmstudio", "google", "openrouter", "seedance", "meshy", "tripo", "hyper3d"].includes(String(value.preset))) throw new Error("Invalid provider preset");
+  if (value.preset !== undefined && !["gateway", "ollama", "lmstudio", "google", "openrouter", "seedance", "dashscope", "dashscope-audio", "meshy", "tripo", "hyper3d"].includes(String(value.preset))) throw new Error("Invalid provider preset");
+  if (value.preset === "dashscope-audio") {
+    if (value.authentication !== "api_key") throw new Error("Alibaba Model Studio audio requires an API key.");
+    baseUrl = dashscopeAudioWorkspaceUrl(baseUrl);
+  }
+  if (value.preset === "dashscope") {
+    if (value.authentication !== "api_key") throw new Error("Alibaba DashScope requires an API key.");
+    baseUrl = dashscopeWorkspaceUrl(baseUrl);
+  }
   if (value.modelConfigurationVersion !== undefined && value.modelConfigurationVersion !== 2) throw new Error("Unsupported model configuration version");
   const apiKey = typeof value.apiKey === "string" ? value.apiKey.trim() : undefined;
   if (apiKey && /[^\x20-\x7e]/.test(apiKey)) throw new Error("API key must contain printable ASCII characters");
@@ -527,6 +537,8 @@ export function normalizeCustomProvider(value: unknown, catalog: CustomModelCata
   if (value.models !== undefined) {
     if (!Array.isArray(value.models) || value.models.length > 2_000) throw new Error("Provide up to 2,000 models");
     models = value.models.map((model) => normalizeCustomProviderModel(model, api, baseUrl, catalog));
+    if (value.authentication !== "api_key" && models.some((model) => model.usages?.video?.protocol === "dashscope-video")) throw new Error("Alibaba DashScope requires an API key.");
+    if (value.authentication !== "api_key" && models.some((model) => model.usages?.audio)) throw new Error("Alibaba Model Studio audio requires an API key.");
     if (new Set(models.map((model) => model.id)).size !== models.length) throw new Error("Model IDs must be unique");
   }
   let hiddenModelIds: string[] | undefined;
@@ -548,7 +560,15 @@ export function normalizeCustomProviderModel(value: unknown, defaultApi: string,
   if (!id || id.length > 200 || /[\s\x00-\x1f]/.test(id) || !name || name.length > 200) throw new Error("Model ID and name are required (up to 200 characters)");
   const api = typeof value.api === "string" ? value.api : defaultApi;
   if (api !== defaultApi && !CUSTOM_MODEL_APIS.some((known) => known === api)) throw new Error("Unsupported model API");
-  const usages = normalizeModelUsages(value.usages);
+  const usages = normalizeModelUsages(value.usages, id);
+  if (usages?.video?.protocol === "dashscope-video") {
+    if (!isDashScopeVideoModel(id)) throw new Error("Select a supported Wan 3.0 or HappyWan video model.");
+    dashscopeVideoWorkspaceUrl(usages.video.baseUrl ?? defaultBaseUrl ?? "", id);
+  }
+  if (usages?.audio) {
+    if (!dashscopeAudioModel(id, usages.audio.protocol)) throw new Error("Choose a supported Qwen Audio 3.1 model for this audio protocol.");
+    dashscopeAudioWorkspaceUrl(usages.audio.baseUrl ?? defaultBaseUrl ?? "");
+  }
   const language = usages === undefined || Boolean(usages.language);
   const contextWindow = language ? value.contextWindow : typeof value.contextWindow === "number" && Number.isSafeInteger(value.contextWindow) && value.contextWindow > 0 && value.contextWindow <= 100_000_000 ? value.contextWindow : 128_000;
   const maxTokens = language ? value.maxTokens : typeof value.maxTokens === "number" && Number.isSafeInteger(value.maxTokens) && value.maxTokens > 0 && value.maxTokens <= Number(contextWindow) ? value.maxTokens : Math.min(16_384, Number(contextWindow));

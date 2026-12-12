@@ -32,6 +32,15 @@ export default async function checkPackagedDesktop(context) {
     /(?:^|\/)(?:local-multiplayer\.js|web-game-host\.html|game-recorder\.html)$/.test(entry) ||
     /^dist\/shared\/(?:examples|game-recording|game-tuning|web-game-player)\.js$/.test(entry));
   assert(!gameEntry, `The film package includes a game component: ${gameEntry}`);
+  const stageLibrary = path.join(appDirectory, "src", "renderer", "assets", "previs-library");
+  const stageFiles = (await readdir(stageLibrary)).filter((name) => /\.(?:glb|webp)$/.test(name));
+  assert(stageFiles.some((name) => name.endsWith(".glb")), "The film package needs a 3D model library");
+  for (const name of [...stageFiles, "LICENSE.toonflow.txt", "NOTICE.toonflow.md", "source-map.json"]) {
+    const { name: stem, ext } = path.parse(name);
+    const original = await readFile(path.join(stageLibrary, name));
+    const bundled = entries.filter((entry) => entry.startsWith(`dist/renderer/assets/${stem}-`) && entry.endsWith(ext));
+    assert(bundled.some((entry) => extractFile(archive, entry).equals(original)), `Missing or changed packaged 3D library file: ${name}`);
+  }
   await assert.rejects(access(path.join(resources, "examples")), { code: "ENOENT" }, "The film package includes game examples");
   await assert.rejects(access(path.join(resources, "plugin-ui", "gallery")), { code: "ENOENT" }, "The film package includes plugin gallery examples");
   const preinstalledPluginsDirectory = path.join(resources, "preinstalled-plugins");
@@ -45,17 +54,16 @@ export default async function checkPackagedDesktop(context) {
   const skillsDirectory = path.join(resources, "integrations", "skills");
   assert.deepEqual(await readdir(skillsDirectory), ["ohmyfilm-production"], "Unexpected bundled skills");
   const studioSkillDirectory = path.join(skillsDirectory, "ohmyfilm-production");
-  await access(path.join(studioSkillDirectory, "SKILL.md"));
   const bundledPluginsDirectory = path.join(resources, "integrations", "film-plugins");
   const filmSkillPlugins = FILM_BUNDLED_PLUGIN_IDS.map((id) => id.split("/")[1]);
   assert.deepEqual((await readdir(bundledPluginsDirectory)).sort(), [...filmSkillPlugins].sort(), "Unexpected bundled Skill plugins");
-  for (const name of filmSkillPlugins) {
-    const bundled = path.join(bundledPluginsDirectory, name);
-    const files = [".ohmygame-plugin/plugin.json", "LICENSE", "NOTICE.md", `skills/${name}/SKILL.md`];
-    if (name === "film-video-direction") files.push("skills/film-rough-cut/SKILL.md");
-    for (const file of files) {
-      const expected = await readFile(path.join(appDirectory, "integrations", "film-plugins", name, file));
-      assert((await readFile(path.join(bundled, file))).equals(expected), `Bundled Skill plugin file changed: ${name}/${file}`);
+  for (const bundled of [studioSkillDirectory, ...filmSkillPlugins.map((name) => path.join(bundledPluginsDirectory, name))]) {
+    const source = path.join(appDirectory, path.relative(resources, bundled));
+    for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const original = path.join(entry.parentPath, entry.name);
+      const file = path.relative(source, original);
+      assert((await readFile(path.join(bundled, file))).equals(await readFile(original)), `Bundled Skill file changed: ${path.basename(bundled)}/${file}`);
     }
   }
   for (const file of ["icon.ico", "icon.png", "logo.svg", "startup.html", "startup.css", "startup.js", "startup.webp"]) {
@@ -145,7 +153,9 @@ export default async function checkPackagedDesktop(context) {
     const composer = await request("/composer/capabilities");
     assert.equal(composer.status, 200, "Packaged daemon must load the composer Skill catalog");
     const skills = (await composer.json()).skills.map(({ name }) => name);
-    for (const name of [...filmSkillPlugins, "film-rough-cut"]) assert(skills.includes(name), `${name} must be available to the composer`);
+    for (const name of [...filmSkillPlugins, "film-rough-cut", "film-canvas", "film-story-adaptation", "film-episodic-production"]) {
+      assert(skills.includes(name), `${name} must be available to the composer`);
+    }
     const retiredRoute = await request("/examples");
     assert.equal(retiredRoute.status, 404, "The film package must exclude the game examples API");
     const handshake = await externalMcpHandshake(checkExecutable, path.join(isolatedArchive, "dist", "desktop", "external-mcp-main.js"), path.join(directory, "data"), environment);

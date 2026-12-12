@@ -1,4 +1,5 @@
-import type { FilmDocument, FilmExportResult, FilmGenerateRequest } from "../shared/film.js";
+import type { FilmDocument, FilmExportResult, FilmGenerateRequest, FilmSubtitleExportResult } from "../shared/film.js";
+import type { FilmStoryboardDraft, FilmStoryboardRequest } from "../shared/film-storyboard.js";
 import { request } from "./api.js";
 
 function filmRoute(projectId: string) {
@@ -19,6 +20,14 @@ export function attachFilmMedia(projectId: string, revision: number, shotId: str
   return request(`${filmRoute(projectId)}/attach`, { method: "POST", body: JSON.stringify({ revision, shotId, path }) });
 }
 
+export function analyzeFilmVideo(projectId: string, revision: number, path: string, signal: AbortSignal): Promise<FilmDocument> {
+  return request(`${filmRoute(projectId)}/analyze-video`, { method: "POST", body: JSON.stringify({ revision, path }), signal });
+}
+
+export function draftFilmStoryboard(projectId: string, body: FilmStoryboardRequest, signal: AbortSignal): Promise<FilmStoryboardDraft> {
+  return request(`${filmRoute(projectId)}/storyboard-draft`, { method: "POST", body: JSON.stringify(body), signal });
+}
+
 export function generateFilmMedia(projectId: string, revision: number, input: GenerateFilmMedia, signal: AbortSignal): Promise<FilmDocument> {
   return request(`${filmRoute(projectId)}/generate`, { method: "POST", body: JSON.stringify({ revision, ...input }), signal });
 }
@@ -29,4 +38,8 @@ export function resumeFilmMedia(projectId: string, revision: number, jobId: stri
 
 export function exportFilm(projectId: string, revision: number, signal: AbortSignal): Promise<FilmExportResult> {
   return request(`${filmRoute(projectId)}/export`, { method: "POST", body: JSON.stringify({ revision }), signal });
+}
+
+export function exportFilmSubtitles(projectId: string, revision: number, signal: AbortSignal): Promise<FilmSubtitleExportResult> {
+  return request(`${filmRoute(projectId)}/export-subtitles`, { method: "POST", body: JSON.stringify({ revision }), signal });
 }

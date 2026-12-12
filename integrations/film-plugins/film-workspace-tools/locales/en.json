@@ -1,0 +1,6 @@
+{
+  "plugin.name": "Film Workspace Tools",
+  "plugin.description": "Build film reference boards and use the studio from an external MCP client.",
+  "plugin.details": "Organize canvas assets and dependencies, check saved boards, and work on the correct film project from an external assistant.",
+  "plugin.example": "Build a reference board for scene two with existing character images and editable shot prompts."
+}

@@ -1,0 +1,148 @@
+import { useRef, useState } from "react";
+import type { WorkspaceFile } from "../shared/contracts.js";
+import type { FilmStage, StageCameraKey, StageObject } from "../shared/film-stage.js";
+import { FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, type FilmDocument, type FilmScene, type FilmShot } from "../shared/film.js";
+import { FilmStageEditor } from "./film-stage-editor.js";
+import { FilmStageTemplatePicker, type StageTemplateDestination } from "./film-stage-template-picker.js";
+import type { StageTemplate } from "./film-stage-templates.js";
+import type { StageLibraryChoice } from "./film-stage-library.js";
+import { Plus, Upload } from "./icons.js";
+import { t } from "./i18n.js";
+import { ModelPreview } from "./model-preview.js";
+import { Alert, Button, Field, Loading } from "./ui/index.js";
+import { useWorkspaceAssetUrl } from "./use-workspace-asset-url.js";
+
+export function FilmPrevis({ projectId, files, error, refresh, atCapacity, openStage, onCapture }: {
+  projectId: string;
+  files: WorkspaceFile[];
+  error?: string;
+  refresh: () => Promise<void>;
+  atCapacity: boolean;
+  openStage?: () => void;
+  onCapture: (capture: () => Promise<Blob>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [path, setPath] = useState("");
+  const models = files.filter((file) => file.mediaType === "model");
+  const selected = models.find((file) => file.path === path);
+
+  function refreshModels() {
+    setLoading(true);
+    void refresh().finally(() => setLoading(false));
+  }
+
+  return <details className="film-asset-picker" onToggle={(event) => {
+    if (event.target !== event.currentTarget) return;
+    setOpen(event.currentTarget.open);
+    if (event.currentTarget.open) refreshModels();
+  }}>
+    <summary>{t("filmWorkspace.previs")}</summary>
+    {open ? <>
+      {loading ? <Loading label={t("filmWorkspace.loadingPrevisModels")} /> : null}
+      {error ? <Alert title={t("filmWorkspace.assetsFailed")} tone="danger"
+        action={<Button size="sm" disabled={loading} onClick={refreshModels}>{t("filmWorkspace.retry")}</Button>}>
+        {error}
+      </Alert> : null}
+      {models.length ? <Field label={t("filmWorkspace.previsModel")}>{(props) => <select {...props} value={selected?.path ?? ""} onChange={(event) => setPath(event.target.value)}>
+        <option value="">{t("filmWorkspace.choosePrevisModel")}</option>
+        {models.map((file) => <option key={file.path} value={file.path}>{file.path}</option>)}
+      </select>}</Field> : null}
+      {!loading && !error && !models.length ? <p>{t("filmWorkspace.noPrevisModels")}</p> : null}
+      {selected ? <PrevisModel key={selected.path} projectId={projectId} file={selected} atCapacity={atCapacity} onCapture={onCapture} /> : null}
+      {openStage ? <Button size="sm" onClick={openStage}>{t("filmWorkspace.stage.open")}</Button> : null}
+    </> : null}
+  </details>;
+}
+
+interface FilmPrevisBoardProps {
+  projectId: string;
+  film: FilmDocument;
+  scene?: FilmScene;
+  shot?: FilmShot;
+  active: boolean;
+  assets: { files: WorkspaceFile[]; loading: boolean; error?: string; refresh: () => Promise<void> };
+  onScene: (id: string) => void;
+  onShot: (shot: FilmShot) => void;
+  onAddScene: () => void;
+  onAddShot: () => void;
+  onUpload: (file: File) => void;
+  onStageChange: (stage: FilmStage) => void;
+  onTrackChange: (track: StageCameraKey[]) => void;
+  onPlaceModel: (choice: StageLibraryChoice, prop: StageObject) => void;
+  onApplyTemplate: (template: StageTemplate, destination: StageTemplateDestination) => void;
+  onCapture: (capture: () => Promise<Blob>) => void;
+  onExportClip: (render: (signal: AbortSignal) => Promise<Blob>) => void;
+}
+
+export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, onScene, onShot, onAddScene, onAddShot, onUpload,
+  onStageChange, onTrackChange, onPlaceModel, onApplyTemplate, onCapture, onExportClip }: FilmPrevisBoardProps) {
+  const modelInput = useRef<HTMLInputElement>(null);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const sceneShots = film.shots.filter((item) => item.sceneId === scene?.id);
+  const models = assets.files.filter((file) => file.mediaType === "model");
+
+  return <section className="film-previs-board-content" aria-label={t("panels.previs")}>
+    <div className="film-stage-actions film-previs-context">
+      {scene ? <Field label={t("filmWorkspace.stage.scene")}>{(props) => <select {...props} value={scene.id} onChange={(event) => onScene(event.target.value)}>
+        {film.scenes.map((item, index) => <option key={item.id} value={item.id}>{item.title || t("filmWorkspace.newScene", { count: index + 1 })}</option>)}
+      </select>}</Field> : null}
+      {shot ? <Field label={t("filmWorkspace.stage.shot")}>{(props) => <select {...props} value={shot.id} onChange={(event) => {
+        const selected = sceneShots.find((item) => item.id === event.target.value);
+        if (selected) onShot(selected);
+      }}>
+        {sceneShots.map((item) => {
+          const count = film.shots.indexOf(item) + 1;
+          return <option key={item.id} value={item.id}>{t("filmWorkspace.timelineShot", { count, title: item.title || t("filmWorkspace.newShot", { count }) })}</option>;
+        })}
+      </select>}</Field> : null}
+      {scene ? <Button size="sm" icon={<Plus size="sm" />} disabled={film.scenes.length >= FILM_MAX_SHOTS} onClick={onAddScene}>{t("filmWorkspace.addScene")}</Button> : null}
+      <Button size="sm" variant={shot ? "secondary" : "primary"} icon={<Plus size="sm" />} disabled={film.shots.length >= FILM_MAX_SHOTS} onClick={onAddShot}>
+        {t(scene ? "filmWorkspace.addShot" : "filmWorkspace.stage.start")}
+      </Button>
+      <Button size="sm" variant={shot ? "primary" : "secondary"} onClick={() => setTemplatePickerOpen(true)}>{t("filmWorkspace.stage.templates.title")}</Button>
+      {shot ? <Button size="sm" icon={<Upload size="sm" />} onClick={() => modelInput.current?.click()}>{t("filmWorkspace.stage.uploadModel")}</Button> : null}
+      <input type="file" accept=".glb,model/gltf-binary" ref={modelInput} hidden onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) onUpload(file);
+      }} />
+    </div>
+    {templatePickerOpen && active ? <FilmStageTemplatePicker hasStage={Boolean(scene?.stage?.objects.length)}
+      canApplyCurrent={Boolean(scene && (shot || film.shots.length < FILM_MAX_SHOTS))} canCreateScene={film.scenes.length < FILM_MAX_SHOTS && film.shots.length < FILM_MAX_SHOTS}
+      onClose={() => setTemplatePickerOpen(false)} onApply={(template, destination) => {
+        setTemplatePickerOpen(false);
+        onApplyTemplate(template, destination);
+      }} /> : null}
+    {assets.error ? <Alert title={t("filmWorkspace.assetsFailed")} tone="danger" action={<Button size="sm" onClick={() => void assets.refresh()}>{t("filmWorkspace.retry")}</Button>}>
+      {assets.error}
+    </Alert> : null}
+    {shot ? <FilmStageEditor key={shot.id} projectId={projectId} models={models} assetsLoading={assets.loading} stage={scene?.stage}
+      cameraTrack={shot.cameraTrack} duration={shot.durationSeconds} active={active} atCapacity={shot.candidates.length >= FILM_MAX_CANDIDATES}
+      onStageChange={onStageChange} onTrackChange={onTrackChange} onPlaceModel={onPlaceModel} onCapture={onCapture}
+      onExportClip={onExportClip} /> : <p>{t("filmWorkspace.stage.empty")}</p>}
+  </section>;
+}
+
+function PrevisModel({ projectId, file, atCapacity, onCapture }: {
+  projectId: string;
+  file: WorkspaceFile;
+  atCapacity: boolean;
+  onCapture: (capture: () => Promise<Blob>) => void;
+}) {
+  const { url, error, loading, retry } = useWorkspaceAssetUrl(projectId, file.path, Date.parse(file.modifiedAt ?? "") || 0, undefined, true, true);
+  if (loading) return <Loading label={t("filmWorkspace.mediaLoading")} />;
+  if (error) return <Alert title={t("modelPreview.displayFailed")} tone="danger"
+    action={<Button size="sm" onClick={retry}>{t("filmWorkspace.retry")}</Button>}>
+    {error}
+  </Alert>;
+  if (!url) return null;
+  return <>
+    <p>{t("filmWorkspace.previsControls")}</p>
+    <ModelPreview source={url} label={file.path} capture={{
+      label: t("filmWorkspace.capturePrevis"),
+      disabled: atCapacity,
+      onCapture: (frame) => onCapture(() => frame.toBlob({ mimeType: "image/png" })),
+    }} />
+  </>;
+}

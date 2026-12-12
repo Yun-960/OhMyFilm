@@ -6,13 +6,17 @@ import { promisify } from "node:util";
 import Fastify from "fastify";
 import { ALL_FORMATS, FilePathSource, Input } from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFilmAgentTools } from "../src/daemon/film-agent-tools.js";
 import { registerFilmRoutes } from "../src/daemon/film-routes.js";
 import { FilmStore } from "../src/daemon/film-store.js";
 import { inspectMediaTaskJournal, mediaTaskJournal } from "../src/daemon/media-task-journal.js";
 import { ffmpegExecutable } from "../src/daemon/media-tools.js";
 import type { ProjectManager } from "../src/daemon/projects.js";
 import { excludedFromProjectArchive } from "../src/daemon/project-archive.js";
+import type { TextAnswer, TextModel, TextModels } from "../src/daemon/text-models.js";
+import type { FilmStoryboardDraft } from "../src/shared/film-storyboard.js";
 import { emptyFilm, FILM_FILE, type FilmDocument } from "../src/shared/film.js";
+import { DEFAULT_STAGE_CAMERA, sampleStageCamera } from "../src/shared/film-stage.js";
 
 const exec = promisify(execFile);
 
@@ -23,8 +27,11 @@ describe("film projects", () => {
   const prepare = vi.fn();
   const runPrepared = vi.fn();
   const file = vi.fn();
+  const supportsVideoRecovery = vi.fn();
   const hasVideoRecovery = vi.fn();
   const clearVideoRecovery = vi.fn();
+  const chooseStoryboardModel = vi.fn<TextModels["choose"]>();
+  const answerStoryboard = vi.fn<TextModels["answer"]>();
 
   beforeEach(async () => {
     workspace = await mkdtemp(path.join(tmpdir(), "ohmygame-film-test-"));
@@ -37,7 +44,9 @@ describe("film projects", () => {
       else await writeFile(destination, source.bytes);
       return `media/${name}`;
     };
-    store = new FilmStore({ projects: { get, addMedia }, tools: { prepare, runPrepared, file, hasVideoRecovery, clearVideoRecovery } });
+    supportsVideoRecovery.mockImplementation(async ({ provider }) => provider.startsWith("plugin.") || provider === "custom.alicloud");
+    store = new FilmStore({ projects: { get, addMedia }, tools: { prepare, runPrepared, file, supportsVideoRecovery, hasVideoRecovery, clearVideoRecovery },
+      textModels: { choose: chooseStoryboardModel, answer: answerStoryboard } });
     registerFilmRoutes(app, store);
   });
 
@@ -55,6 +64,77 @@ describe("film projects", () => {
     };
   }
 
+  function modelAnswer(value: unknown): TextAnswer {
+    return { text: JSON.stringify(value), stopReason: "stop", usage: { input: 1, output: 1 } };
+  }
+
+  const storyboardModel = { ref: { provider: "test", id: "story" }, name: "Story model", providerName: "Test provider", kind: "pi" } as TextModel;
+  const director = { brief: "Follow the tram out of the station.", continuity: ["Maintain the westbound direction"], questions: ["What time of day?"] };
+  const writer = { scenes: [{ title: "Main Street", summary: "The tram emerges.", shots: [{ title: "Westbound wide", prompt: "Follow the tram west in a wide pan.", durationSeconds: 5 }] }] };
+  const reviewer = { summary: "One lighting decision is pending.", findings: [{ shotNumber: 1, severity: "suggestion", issue: "Light direction is unspecified.", recommendation: "Match the station's key light." }] };
+
+  it("runs director, writer and reviewer through the configured text adapter and returns an unapplied draft", async () => {
+    const saved = await store.save("film", plan());
+    chooseStoryboardModel.mockResolvedValue(storyboardModel);
+    answerStoryboard.mockResolvedValueOnce(modelAnswer(director)).mockResolvedValueOnce(modelAnswer(writer)).mockResolvedValueOnce(modelAnswer(reviewer));
+    const response = await app.inject({ method: "POST", url: "/projects/film/film/storyboard-draft", payload: {
+      revision: saved.revision, focus: "Continue from the station", targetSeconds: 5, model: storyboardModel.ref,
+    } });
+    expect(response.statusCode, response.body).toBe(200);
+    const draft = response.json() as FilmStoryboardDraft;
+    expect(draft).toMatchObject({ revision: saved.revision, targetSeconds: 5, direction: director, review: reviewer, scenes: [{ title: "Main Street" }],
+      shots: [{ title: "Westbound wide", prompt: "Follow the tram west in a wide pan.", durationSeconds: 5, candidates: [] }] });
+    expect(draft.shots[0]!.sceneId).toBe(draft.scenes[0]!.id);
+    expect(chooseStoryboardModel).toHaveBeenCalledWith(storyboardModel.ref, workspace);
+    expect(answerStoryboard.mock.calls.map(([, request]) => request.system.split("\n", 1)[0])).toEqual(["Director", "Writer", "Reviewer"]);
+    expect(answerStoryboard.mock.calls.map(([, request]) => JSON.parse(request.messages[0]!.text))).toEqual([
+      expect.objectContaining({ script: saved.script, focus: "Continue from the station", targetSeconds: 5, existingScenes: ["Station"] }),
+      expect.objectContaining({ director }), expect.objectContaining({ director, draft: writer }),
+    ]);
+    expect(await store.read("film")).toEqual(saved);
+    expect(runPrepared).not.toHaveBeenCalled();
+  });
+
+  it("does not call the reviewer or change the film when writer output is malformed", async () => {
+    const saved = await store.save("film", plan());
+    chooseStoryboardModel.mockResolvedValue(storyboardModel);
+    answerStoryboard.mockResolvedValueOnce(modelAnswer(director)).mockResolvedValueOnce(modelAnswer({ scenes: [] }));
+    const tool = createFilmAgentTools("film", store, workspace).find(({ name }) => name === "draft_film_storyboard")!;
+    await expect(tool.execute("draft", { revision: saved.revision }, undefined, undefined, {} as never)).rejects.toThrow("writer did not return a valid storyboard");
+    expect(answerStoryboard).toHaveBeenCalledTimes(2);
+    expect(await store.read("film")).toEqual(saved);
+  });
+
+  it("rejects a draft if another editor saved while it was running", async () => {
+    const saved = await store.save("film", plan());
+    chooseStoryboardModel.mockResolvedValue(storyboardModel);
+    answerStoryboard.mockResolvedValueOnce(modelAnswer(director)).mockResolvedValueOnce(modelAnswer(writer)).mockImplementationOnce(async () => {
+      await store.save("film", { ...saved, script: "A newer version of the script" });
+      return modelAnswer(reviewer);
+    });
+    const response = await app.inject({ method: "POST", url: "/projects/film/film/storyboard-draft", payload: { revision: saved.revision } });
+    expect(response.statusCode).toBe(409);
+    expect(await store.read("film")).toMatchObject({ revision: saved.revision + 1, script: "A newer version of the script", shots: saved.shots });
+  });
+
+  it("stops a canceled draft before the next role and leaves the project ready to retry", async () => {
+    const saved = await store.save("film", plan());
+    const controller = new AbortController();
+    chooseStoryboardModel.mockResolvedValue(storyboardModel);
+    answerStoryboard.mockResolvedValueOnce(modelAnswer(director)).mockImplementationOnce(async (_model, request) => {
+      controller.abort();
+      expect(request.signal?.aborted).toBe(true);
+      return modelAnswer(writer);
+    });
+    await expect(store.draftStoryboard("film", { revision: saved.revision }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(answerStoryboard).toHaveBeenCalledTimes(2);
+    expect(await store.read("film")).toEqual(saved);
+    chooseStoryboardModel.mockResolvedValueOnce(undefined);
+    const unavailable = await app.inject({ method: "POST", url: "/projects/film/film/storyboard-draft", payload: { revision: saved.revision } });
+    expect(unavailable.statusCode).toBe(409);
+    expect(unavailable.json()).toMatchObject({ code: "no_text_model" });
+  });
+
   it("saves a portable plan and refuses a concurrent stale edit", async () => {
     const body = plan();
     const responses = await Promise.all(["First", "Second"].map((script) =>
@@ -65,6 +145,82 @@ describe("film projects", () => {
     expect(JSON.parse(await readFile(path.join(workspace, FILM_FILE), "utf8"))).toEqual(saved);
     expect(excludedFromProjectArchive(FILM_FILE)).toBe(false);
     await expect(store.attach("film", { revision: 1, shotId: "shot-one", path: "../outside.mp4" })).rejects.toThrow("Invalid shot attachment");
+  });
+
+  it("persists a shared stage and sorted per-shot camera keys while rejecting invalid stage references", async () => {
+    const document = plan();
+    document.scenes[0].stage = { version: 1, objects: [
+      { id: "actor", name: "Actor", kind: "person", color: "#aabbcc", position: { x: -1, y: 0, z: 2 }, yaw: 35, scale: 1 },
+      { id: "prop", name: "Prop", kind: "model", color: "#aabbcc", path: "assets/table.glb", position: { x: 1, y: 0, z: 2 }, yaw: 0, scale: 0.5 },
+    ] };
+    const track = [
+      { ...DEFAULT_STAGE_CAMERA, at: 0 },
+      { ...DEFAULT_STAGE_CAMERA, at: 1, focalLength: 65, target: { x: 2, y: 2, z: 0 } },
+    ];
+    document.shots[0].cameraTrack = track;
+    const stored = await store.save("film", document);
+    await expect(store.read("film")).resolves.toEqual(stored);
+    expect(sampleStageCamera(track, 0.5)).toMatchObject({ focalLength: 50, target: { x: 1, y: 1.4, z: 0 } });
+
+    const put = (value: FilmDocument) => app.inject({ method: "PUT", url: "/projects/film/film", payload: value });
+    const badPath = structuredClone(stored);
+    badPath.scenes[0].stage!.objects[1].path = "../outside.glb";
+    expect((await put(badPath)).statusCode).toBe(400);
+    const badTrack = structuredClone(stored);
+    badTrack.shots[0].cameraTrack!.reverse();
+    expect((await put(badTrack)).statusCode).toBe(400);
+    expect(JSON.parse(await readFile(path.join(workspace, FILM_FILE), "utf8"))).toEqual(stored);
+  });
+
+  it("saves a stage and selected shot tracks together through the agent tool, keeping the selected take and other shots", async () => {
+    const document = plan();
+    document.shots[0] = {
+      ...document.shots[0]!, selectedVideoId: "approved", trimStartSeconds: 1, trimEndSeconds: 2,
+      candidates: [{ id: "approved", kind: "video", path: "media/approved.mp4", name: "Approved", createdAt: "2026-12-11" }],
+    };
+    document.shots.push({ ...document.shots[0]!, id: "shot-two", cameraTrack: [{ ...DEFAULT_STAGE_CAMERA, at: 0, focalLength: 50 }] });
+    const saved = await store.save("film", document);
+    await mkdir(path.join(workspace, "media"));
+    const sceneJson = Buffer.from('{"asset":{"version":"2.0"}} ');
+    const header = Buffer.alloc(20);
+    header.write("glTF", 0);
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(header.length + sceneJson.length, 8);
+    header.writeUInt32LE(sceneJson.length, 12);
+    header.write("JSON", 16);
+    await writeFile(path.join(workspace, "media", "bench.glb"), Buffer.concat([header, sceneJson]));
+    const stage = { version: 1, objects: [{ id: "bench", name: "Bench", kind: "model", path: "media/bench.glb", color: "#abba00",
+      position: { x: 1, y: 0, z: -2 }, yaw: 20, scale: 1 }] };
+    const cameraTrack = [{ ...DEFAULT_STAGE_CAMERA, at: 0 }, { ...DEFAULT_STAGE_CAMERA, at: 1, focalLength: 80 }];
+    const tool = createFilmAgentTools("film", store, workspace).find(({ name }) => name === "save_film_previs")!;
+    const invoke = (input: unknown) => tool.execute("previs", input, undefined, undefined, {} as never);
+    const updated = await invoke({ revision: saved.revision, sceneId: "scene-one", stage, shotTracks: [{ shotId: "shot-one", cameraTrack }] });
+    expect(updated.content).toEqual([{ type: "text", text: JSON.stringify({ revision: saved.revision + 1, sceneId: "scene-one", changedShotIds: ["shot-one"] }) }]);
+    const staged = await store.read("film");
+    expect(staged.scenes[0]?.stage).toEqual(stage);
+    expect(staged.shots).toEqual([{ ...saved.shots[0], cameraTrack }, saved.shots[1]]);
+    await invoke({ revision: staged.revision, sceneId: "scene-one", stage: null });
+    const clearedStage = await store.read("film");
+    expect(clearedStage.scenes).toEqual(saved.scenes);
+    expect(clearedStage.shots).toEqual(staged.shots);
+    await invoke({ revision: clearedStage.revision, sceneId: "scene-one", shotTracks: [{ shotId: "shot-one", cameraTrack: null }] });
+    const clearedTrack = await store.read("film");
+    expect(clearedTrack.shots).toEqual(saved.shots);
+    expect(runPrepared).not.toHaveBeenCalled();
+  });
+
+  it("rejects a wrong-scene track, malformed camera keys, missing GLB or stale revision without partially applying the stage", async () => {
+    const document = plan();
+    document.scenes.push({ id: "scene-two", title: "Evening", summary: "Later at the terminal" });
+    document.shots.push({ ...document.shots[0]!, id: "late-shot", sceneId: "scene-two" });
+    const saved = await store.save("film", document);
+    const base = { revision: saved.revision, sceneId: "scene-one", stage: { version: 1, objects: [] } };
+    await expect(store.savePrevis("film", { ...base, shotTracks: [{ shotId: "late-shot", cameraTrack: null }] })).rejects.toThrow("selected scene");
+    await expect(store.savePrevis("film", { ...base, shotTracks: [{ shotId: "shot-one", cameraTrack: [{ ...DEFAULT_STAGE_CAMERA, at: 1 }, { ...DEFAULT_STAGE_CAMERA, at: 0 }] }] })).rejects.toThrow("order the keys");
+    await expect(store.savePrevis("film", { ...base, stage: { version: 1, objects: [{ id: "missing", name: "Missing", kind: "model", path: "missing.glb",
+      color: "#abba00", yaw: 0, scale: 1, position: { x: 0, y: 0, z: 0 } }] }, shotTracks: [{ shotId: "shot-one", cameraTrack: null }] })).rejects.toThrow("File not found");
+    await expect(store.savePrevis("film", { ...base, revision: saved.revision - 1 })).rejects.toThrow("The film changed");
+    expect(await store.read("film")).toEqual(saved);
   });
 
   it("generates only on request and keeps earlier candidates and choices", async () => {
@@ -87,6 +243,25 @@ describe("film projects", () => {
     });
   });
 
+  it("keeps a 45-second HappyWan shot and generation request across a Film reload", async () => {
+    const film = plan();
+    film.shots[0].durationSeconds = 45;
+    const saved = await store.save("film", film);
+    const model = { provider: "custom.alicloud", id: "happywan" };
+    clearVideoRecovery.mockResolvedValue(undefined);
+    prepare.mockImplementation(async (_tool, input) => input);
+    runPrepared.mockResolvedValue({ id: "happywan-result", model, createdAt: "2026-12-11T00:00:00.000Z",
+      files: [{ name: "output.mp4", mediaType: "video/mp4" }] });
+    file.mockResolvedValue({ bytes: Buffer.from("video"), mediaType: "video/mp4" });
+    const response = await app.inject({ method: "POST", url: "/projects/film/film/generate", payload: {
+      revision: saved.revision, shotId: "shot-one", kind: "video", model, resolution: "1080p", generateAudio: false,
+    } });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(prepare).toHaveBeenCalledWith("generate-video", expect.objectContaining({ model, duration: 45, resolution: "1080p" }), "film");
+    expect(await store.read("film")).toMatchObject({ shots: [{ durationSeconds: 45, candidates: [{ kind: "video" }] }],
+      jobs: [{ status: "succeeded", kind: "video", model }] });
+  });
+
   it("recognizes an interrupted paid generation after reopening without resubmission", async () => {
     await store.save("film", plan());
     const document = await store.read("film");
@@ -97,20 +272,34 @@ describe("film projects", () => {
     expect(runPrepared).not.toHaveBeenCalled();
   });
 
-  it("resumes the recorded video with its original prepared request and refuses a missing receipt", async () => {
-    const saved = await store.save("film", plan());
+  it.each(["plugin.example.video.provider", "custom.alicloud"])("resumes the recorded video with its original prepared request for %s and refuses a missing receipt", async (provider) => {
+    const body = plan();
+    body.shots[0]!.candidates = [
+      { id: "opening", kind: "image", path: "media/opening.png", name: "Opening", createdAt: "2026-12-02T00:00:00.000Z" },
+      { id: "closing", kind: "image", path: "media/closing.png", name: "Closing", createdAt: "2026-12-02T00:00:00.000Z" },
+    ];
+    const saved = await store.save("film", body);
     const controller = new AbortController();
-    const model = { provider: "plugin.example.video.provider", id: "video-model" };
-    const prepared = { prompt: "A tram departs", duration: 2, aspectRatio: "16:9", resolution: "720p", model };
+    const model = { provider, id: "video-model" };
+    const options = {
+      referenceCandidateIds: ["closing", "opening"], referenceMode: "frame", aspectRatio: "9:16", resolution: "1080p", generateAudio: false,
+    };
+    const input = {
+      prompt: "A tram departs", duration: 2, aspectRatio: "9:16", resolution: "1080p", referenceMode: "frame",
+      references: [{ type: "image", path: "media/closing.png" }, { type: "image", path: "media/opening.png" }],
+      generateAudio: false,
+    };
+    const prepared = { ...input, model };
     prepare.mockResolvedValue(prepared);
     runPrepared.mockImplementationOnce(async () => {
       controller.abort();
       controller.signal.throwIfAborted();
     });
-    await expect(store.generate("film", { revision: saved.revision, kind: "video", shotId: "shot-one" }, controller.signal)).rejects.toThrow();
+    await expect(store.generate("film", { revision: saved.revision, kind: "video", shotId: "shot-one", ...options }, controller.signal)).rejects.toThrow();
+    expect(prepare).toHaveBeenCalledWith("generate-video", input, "film");
     const interrupted = await store.read("film");
     const job = interrupted.jobs![0]!;
-    expect(job).toMatchObject({ status: "interrupted", videoRecoveryInput: { projectId: "film", request: prepared } });
+    expect(job).toMatchObject({ ...options, status: "interrupted", videoRecoveryInput: { projectId: "film", request: prepared } });
     expect(runPrepared).toHaveBeenCalledWith("generate-video", prepared, expect.any(AbortSignal), {
       projectId: "film", recoveryId: job.id, videoRecovery: "retain",
     });
@@ -131,12 +320,48 @@ describe("film projects", () => {
     expect(completed.jobs).toHaveLength(1);
     expect(completed.jobs![0]!).toMatchObject({ id: job.id, status: "succeeded" });
     expect(completed.jobs![0]!.videoRecoveryInput).toBeUndefined();
-    expect(completed.shots[0]!.selectedVideoId).toBe(completed.shots[0]!.candidates[0]!.id);
+    const completedShot = completed.shots[0]!;
+    expect(completedShot.candidates.find((candidate) => candidate.id === completedShot.selectedVideoId)).toMatchObject({ kind: "video" });
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(runPrepared).toHaveBeenLastCalledWith("generate-video", prepared, expect.any(AbortSignal), {
       projectId: "film", recoveryId: job.id, videoRecovery: "resume",
     });
     expect(clearVideoRecovery).toHaveBeenCalledWith(job.id);
+  });
+
+  it("accepts the original single image request and rejects ambiguous or invalid video references", async () => {
+    const body = plan();
+    body.shots[0]!.candidates = [
+      { id: "reference", kind: "image", path: "media/reference.png", name: "Reference", createdAt: "2026-12-02T00:00:00.000Z" },
+      { id: "audio", kind: "audio", path: "media/voice.wav", name: "Voice", createdAt: "2026-12-02T00:00:00.000Z" },
+    ];
+    const saved = await store.save("film", body);
+    const request = { revision: saved.revision, kind: "video", shotId: "shot-one" };
+    const invalidRequests = [
+      { ...request, referenceCandidateIds: ["reference", "reference"] },
+      { ...request, referenceCandidateIds: ["reference"], referenceCandidateId: "reference" },
+      { ...request, referenceCandidateIds: ["missing"] },
+      { ...request, referenceCandidateIds: ["audio"] },
+      { ...request, kind: "audio", resolution: "720p" },
+      { ...request, aspectRatio: "bad" },
+      { ...request, generateAudio: "false" },
+    ];
+    for (const payload of invalidRequests) {
+      expect((await app.inject({ method: "POST", url: "/projects/film/film/generate", payload })).statusCode).toBe(400);
+    }
+    expect(prepare).not.toHaveBeenCalled();
+    expect((await store.read("film")).revision).toBe(saved.revision);
+
+    prepare.mockImplementation(async (_tool, input) => input);
+    runPrepared.mockResolvedValue({
+      id: "video-result", model: { provider: "test", id: "video" },
+      createdAt: "2026-12-02T00:00:00.000Z", files: [{ name: "output.mp4", mediaType: "video/mp4" }],
+    });
+    file.mockResolvedValue({ bytes: Buffer.from("video"), mediaType: "video/mp4" });
+    await store.generate("film", { ...request, referenceCandidateId: "reference" });
+    expect(prepare).toHaveBeenCalledWith("generate-video", {
+      prompt: "A tram departs", aspectRatio: "16:9", duration: 2, references: [{ type: "image", path: "media/reference.png" }],
+    }, "film");
   });
 
   it("a resume-only journal cannot start a generation when the receipt is missing or unconfirmed", async () => {
@@ -161,6 +386,85 @@ describe("film projects", () => {
     expect(await resume()).toEqual({ state: "resume", task: { id: "vendor-task" } });
   });
 
+  it("detects visual cuts locally and appends editable shots without duplicating the source video", async () => {
+    const source = "reference clip.mp4";
+    await exec(ffmpegExecutable(), [
+      "-nostdin", "-hide_banner", "-loglevel", "error",
+      ...["red", "blue", "white"].flatMap((color) => ["-f", "lavfi", "-i", `color=${color}:size=160x90:rate=24:duration=1`]),
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0", "-c:v", "libx264", source,
+    ], { cwd: workspace });
+    const before = await store.save("film", plan());
+    const analyze = (revision: number, path: string) =>
+      app.inject({ method: "POST", url: "/projects/film/film/analyze-video", payload: { revision, path } });
+    expect((await analyze(before.revision, "../outside.mp4")).statusCode).toBe(400);
+    expect((await analyze(before.revision - 1, source)).statusCode).toBe(409);
+    const response = await analyze(before.revision, source);
+    expect(response.statusCode).toBe(200);
+    const analyzed = response.json() as FilmDocument;
+    expect(await store.read("film")).toEqual(analyzed);
+    expect(analyzed.scenes[0]).toEqual(before.scenes[0]);
+    expect(analyzed.shots[0]).toEqual(before.shots[0]);
+    expect(analyzed.scenes[1]?.title).toBe("reference clip");
+    expect(analyzed.shots.slice(1).map((shot) => [shot.trimStartSeconds, shot.trimEndSeconds])).toEqual([[0, 1], [1, 2], [2, 3]]);
+    for (const shot of analyzed.shots.slice(1)) {
+      expect(shot.sceneId).toBe(analyzed.scenes[1]?.id);
+      expect(shot.candidates).toMatchObject([{ id: shot.selectedVideoId, path: source, kind: "video" }]);
+    }
+
+    const tool = createFilmAgentTools("film", store, workspace).find(({ name }) => name === "analyze_film_video")!;
+    const analyzeFromChat = (revision: number, path: string) => tool.execute("analyze", { revision, path }, undefined, undefined, {} as never);
+    await expect(analyzeFromChat(before.revision, source)).rejects.toThrow("The film changed");
+    await expect(analyzeFromChat(analyzed.revision, "../outside.mp4")).rejects.toThrow("Invalid reference video path");
+    const toolResult = await analyzeFromChat(analyzed.revision, source);
+    const block = toolResult.content[0];
+    expect(block?.type).toBe("text");
+    const afterTool = await store.read("film");
+    const lastScene = afterTool.scenes.at(-1)!;
+    expect(block?.type === "text" && JSON.parse(block.text)).toEqual({
+      revision: analyzed.revision + 1, scene: { id: lastScene.id, title: lastScene.title }, sourcePath: source,
+      shots: afterTool.shots.slice(analyzed.shots.length).map(({ id, title, durationSeconds, trimStartSeconds, trimEndSeconds }) =>
+        ({ id, title, durationSeconds, trimStartSeconds, trimEndSeconds })),
+    });
+    expect(afterTool.shots.slice(0, analyzed.shots.length)).toEqual(analyzed.shots);
+    expect(runPrepared).not.toHaveBeenCalled();
+  });
+
+  it("clears detected source trims when the agent approves a shorter generated take", async () => {
+    const body = plan();
+    body.shots[0] = {
+      ...body.shots[0]!, selectedVideoId: "reference", trimStartSeconds: 12, trimEndSeconds: 14,
+      candidates: [{ id: "reference", kind: "video", path: "reference.mp4", name: "Reference", createdAt: "2026-12-02" }],
+    };
+    const saved = await store.save("film", body);
+    await exec(ffmpegExecutable(), [
+      "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:size=160x90:rate=30",
+      "-t", "1", "-c:v", "libx264", "short.mp4",
+    ], { cwd: workspace });
+    prepare.mockImplementation(async (_tool, input) => input);
+    runPrepared.mockResolvedValue({
+      id: "short-result", model: { provider: "test", id: "video" },
+      createdAt: "2026-12-02T00:00:00.000Z", files: [{ name: "output.mp4", mediaType: "video/mp4" }],
+    });
+    file.mockResolvedValue({ bytes: await readFile(path.join(workspace, "short.mp4")), mediaType: "video/mp4" });
+    const generated = await store.generate("film", { revision: saved.revision, shotId: "shot-one", kind: "video" });
+    expect(generated.shots[0]).toMatchObject({ selectedVideoId: "reference", trimStartSeconds: 12, trimEndSeconds: 14 });
+    const replacement = generated.shots[0]!.candidates.find(({ id }) => id !== "reference")!;
+    const tool = createFilmAgentTools("film", store, workspace).find(({ name }) => name === "select_film_take")!;
+    const select = async (revision: number, selection: { videoId: string; trimEndSeconds?: number }) => {
+      await tool.execute("select", { revision, shotId: "shot-one", ...selection }, undefined, undefined, {} as never);
+      return store.read("film");
+    };
+    const same = await select(generated.revision, { videoId: "reference" });
+    expect(same.shots[0]).toMatchObject({ trimStartSeconds: 12, trimEndSeconds: 14 });
+    const switched = await select(same.revision, { videoId: replacement.id });
+    expect(switched.shots[0]?.selectedVideoId).toBe(replacement.id);
+    expect(switched.shots[0]!.trimStartSeconds).toBeUndefined();
+    expect(switched.shots[0]!.trimEndSeconds).toBeUndefined();
+    expect(await store.export("film", switched.revision)).toMatchObject({ name: "Film export.mp4" });
+    const trimmed = await select(switched.revision, { videoId: "reference", trimEndSeconds: 14 });
+    expect(trimmed.shots[0]).toMatchObject({ selectedVideoId: "reference", trimEndSeconds: 14 });
+  });
+
   it("exports local clips with trims, mixed sound and timed subtitles", async () => {
     const ffmpeg = (args: string[]) => exec(ffmpegExecutable(), ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...args], { cwd: workspace });
     await ffmpeg(["-f", "lavfi", "-i", "color=red:size=160x90:rate=25", "-t", "2", "-c:v", "libx264", "first.mp4"]);
@@ -174,6 +478,15 @@ describe("film projects", () => {
     const first = await store.attach("film", { revision: saved.revision, shotId: "shot-one", path: "first.mp4" });
     const second = await store.attach("film", { revision: first.revision, shotId: "shot-two", path: "second.mp4" });
     const voiced = await store.attach("film", { revision: second.revision, shotId: "shot-two", path: "voice.wav" });
+    const exportSubtitles = (revision: number) =>
+      app.inject({ method: "POST", url: "/projects/film/film/export-subtitles", payload: { revision } });
+    expect((await exportSubtitles(second.revision)).statusCode).toBe(409);
+    const sidecar = await exportSubtitles(voiced.revision);
+    expect(sidecar.statusCode).toBe(200);
+    expect(sidecar.json()).toEqual({
+      name: "Film export.srt",
+      text: "1\n00:00:00,000 --> 00:00:00,800\nAnd we are off.\n\n2\n00:00:00,800 --> 00:00:01,900\nArriving now.\n",
+    });
     const rendered = await store.export("film", voiced.revision);
     const result = path.join(workspace, rendered.path);
     const input = new Input({ formats: ALL_FORMATS, source: new FilePathSource(result) });
@@ -189,6 +502,22 @@ describe("film projects", () => {
     const captions = await ffmpeg(["-i", result, "-map", "0:s:0", "-f", "srt", "-"]);
     expect(captions.stdout).toContain("00:00:00,800 --> 00:00:01,900");
     expect(captions.stdout).toContain("Arriving now.");
+    const withoutCaptions = await store.save("film", { ...voiced, shots: voiced.shots.map((shot) => ({ ...shot, subtitle: "" })) });
+    expect((await exportSubtitles(withoutCaptions.revision)).statusCode).toBe(400);
     expect(runPrepared).not.toHaveBeenCalled();
   }, 25_000);
+
+  it("returns stills from the selected reference take inside the shot trim without editing the film", async () => {
+    await exec(ffmpegExecutable(), ["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "2", "-c:v", "libx264", "reference.mp4"], { cwd: workspace });
+    const storyboard = plan();
+    storyboard.shots[0] = { ...storyboard.shots[0]!, trimStartSeconds: 0.5, trimEndSeconds: 1.5 };
+    const saved = await store.save("film", storyboard);
+    const withReference = await store.attach("film", { revision: saved.revision, shotId: "shot-one", path: "reference.mp4" });
+    const sampler = createFilmAgentTools("film", store, workspace).find((tool) => tool.name === "sample_film_shot")!;
+    const response = await sampler.execute("reference", { shotId: "shot-one" }, undefined, undefined, {} as never);
+    expect(response.content[0]).toEqual({ type: "text", text: JSON.stringify({ shotId: "shot-one", path: "reference.mp4",
+      start: 0.5, end: 1.5, hasAudio: false, timecodesSeconds: [0.6, 1, 1.4] }) });
+    expect(response.content.slice(1)).toEqual(Array.from({ length: 3 }, () => ({ type: "image", mimeType: "image/jpeg", data: expect.stringMatching(/^\/9j\//) })));
+    expect(await store.read("film")).toEqual(withReference);
+  });
 });

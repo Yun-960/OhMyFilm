@@ -1,0 +1,6 @@
+{
+  "plugin.name": "FFmpeg 媒体处理",
+  "plugin.description": "本地抽帧、拼接图片序列和制作动图，并保留输入素材。",
+  "plugin.example": "从前六秒等间隔抽帧，保存为包含时间清单的压缩包。",
+  "skill.film-ffmpeg-media.description": "通过本地媒体工具抽帧、整理帧序列并合成 GIF 或 MP4。"
+}

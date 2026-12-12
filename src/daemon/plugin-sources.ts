@@ -8,8 +8,10 @@ import { isAppWidePlugin, OHMYGAME_PUBLISHER, pluginApiIssue } from "../shared/p
 import { indexPluginPackage, localizePluginString, pluginAdds, type PluginIndexEntry } from "./plugin-index.js";
 import { assertAddablePlugin, type PluginServices } from "./plugin-services.js";
 import { PluginMarketError, type MarketRelease, type PluginMarket } from "./plugin-market.js";
+import { PluginConversionError } from "./plugin-conversion.js";
 import { downloadRelease, PluginReleaseError, unpackRelease } from "./plugin-releases.js";
 import { capabilityGrants, missingGrants, updatesWithoutAsking } from "./project-plugins.js";
+import { importSkillArchive } from "./skill-archive-import.js";
 
 // The Add plugin dialog's sources: the market, GitHub and this computer. Each
 // gives a package in a temporary folder, which is read and checked but never
@@ -59,6 +61,7 @@ interface FetchedPackage {
   root: string;
   source?: PluginAddSource;
   origin?: PluginOrigin;
+  convertedSkillArchive?: true;
   /** Refuses a package that isn't what its source says. */
   check?: (entry: PluginIndexEntry) => void;
   removeAfter?: string;
@@ -373,6 +376,7 @@ export class PluginSources {
       asks: capabilityGrants(entry.manifest),
       adds: pluginAdds(entry, (value) => localizePluginString(entry, value, language)),
       settings: Boolean(entry.manifest.configuration),
+      ...(fetched.convertedSkillArchive ? { convertedSkillArchive: true } : {}),
       installedVersions: this.services.index.versions(entry.id).map((installed) => installed.version),
       // What was allowed stays with the plugin, so a new version asks only for what it adds.
       ...(this.services.index.versions(entry.id).length
@@ -496,9 +500,22 @@ export class PluginSources {
   }
 
   async #unpackUpload(file: Buffer): Promise<FetchedPackage> {
+    if (!Buffer.isBuffer(file)) throw new PluginSourceError("Choose a plugin archive file to import.");
+    const signature = file.length >= 4 ? file.readUInt32LE(0) : 0;
+    const zip = signature === 0x04034b50 || signature === 0x06054b50;
+    if (!zip && (file[0] !== 0x1f || file[1] !== 0x8b)) {
+      throw new PluginSourceError("This file can't be unpacked. Choose an OhMyFilm .tgz or a portable Skill ZIP. Toonflow node, tool, and file extension packages require a native port.");
+    }
     return this.#inTemporaryFolder(async (folder) => {
-      const archive = path.join(folder, "package.tgz");
+      const archive = path.join(folder, zip ? "skill.zip" : "package.tgz");
       await writeFile(archive, file, { flag: "wx" });
+      if (zip) {
+        const root = await importSkillArchive(archive, folder).catch((cause: unknown) => {
+          if (cause instanceof PluginConversionError) throw new PluginSourceError(cause.message);
+          throw cause;
+        });
+        return { root, convertedSkillArchive: true };
+      }
       return { root: await unpack(archive, folder, true) };
     });
   }

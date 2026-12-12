@@ -195,6 +195,26 @@ describe("PluginAddDialog", () => {
     expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("50 MB");
   });
 
+  it("offers a portable Skill ZIP and explains the limits in its install review", async () => {
+    answer = (route) => route.includes("inspect") ? Response.json({ ...preview, source: undefined, origin: undefined,
+      id: "imported-skills/portable-notes", convertedSkillArchive: true, appWide: true, settings: false, asks: [],
+      adds: { projectTypes: [], panels: [], commands: [], mcpServers: [], modelProviders: [], agents: [], tools: 0, skills: 1 } })
+      : Response.json({ id: "imported-skills/portable-notes", version: preview.version }, { status: 201 });
+    await open();
+    await tab("This computer");
+    const file = new File(["zip"], "portable-notes.zip");
+    const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(input.accept).toContain(".zip");
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await submit();
+    expect(dialog().textContent).toContain("Instructions may refer to tools from another app");
+    expect(onAdded).not.toHaveBeenCalled();
+    await submit();
+    expect(requests.at(-1)).toEqual({ route: `/plugin-sources/file/install?digest=${preview.digest}`, body: file });
+    expect(onAdded).toHaveBeenCalledWith("imported-skills/portable-notes");
+  });
+
   it("offers a folder on the desktop and reviews what it picks, warning about native code", async () => {
     const selectPluginDirectory = vi.fn(async () => "/plugins/maker");
     Object.assign(window, { ohMyGameDesktop: { selectPluginDirectory } });

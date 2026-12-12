@@ -20,6 +20,8 @@ export function FilmPlayback({ projectId, shots, allowPlayback }: {
   const [cut, setCut] = useState<Clip[]>();
   const [index, setIndex] = useState(0);
   const clip = cut?.[index];
+  const video = useWorkspaceAssetUrl(clip ? projectId : undefined, clip?.video.path ?? "");
+  const audio = useWorkspaceAssetUrl(clip?.audio ? projectId : undefined, clip?.audio?.path ?? "");
 
   function playCut() {
     const clips = shots.flatMap((shot) => {
@@ -45,7 +47,7 @@ export function FilmPlayback({ projectId, shots, allowPlayback }: {
     {cut && clip ? (
       <div className="film-cut-preview">
         <p>{t("filmWorkspace.previewShot", { title: clip.shot.title, number: index + 1, total: cut.length })}</p>
-        <FilmClip key={clip.shot.id} projectId={projectId} clip={clip} onEnd={() => {
+        <FilmClip key={clip.shot.id} clip={clip} video={video} audio={audio} onEnd={() => {
           if (index + 1 < cut.length) setIndex(index + 1);
           else setCut(undefined);
         }} />
@@ -54,10 +56,10 @@ export function FilmPlayback({ projectId, shots, allowPlayback }: {
   </>;
 }
 
-function FilmClip({ projectId, clip, onEnd }: { projectId: string; clip: Clip; onEnd: () => void }) {
+type PlaybackSource = Pick<ReturnType<typeof useWorkspaceAssetUrl>, "url" | "error" | "loading">;
+
+function FilmClip({ clip, video, audio, onEnd }: { clip: Clip; video: PlaybackSource; audio: PlaybackSource; onEnd: () => void }) {
   const { shot } = clip;
-  const video = useWorkspaceAssetUrl(projectId, clip.video.path);
-  const audio = useWorkspaceAssetUrl(clip.audio ? projectId : undefined, clip.audio?.path ?? "");
   const videoElement = useRef<HTMLVideoElement>(null);
   const audioElement = useRef<HTMLAudioElement>(null);
   const started = useRef(false);

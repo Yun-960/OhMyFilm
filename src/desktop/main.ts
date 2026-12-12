@@ -1,7 +1,7 @@
 ﻿import { ElectronBrowserDriver } from "./browser-driver.js";
 import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { rmdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -773,7 +773,7 @@ try {
   await systemProxySession.setProxy({ mode: "system" });
   const network = await prepareDesktopNetwork({
     dataDirectory,
-    environment: app.isPackaged ? await packagedEnvironment() : { ...process.env },
+    environment: app.isPackaged ? packagedEnvironment() : { ...process.env },
     resolveProxy: (url) => systemProxySession.resolveProxy(url),
   });
   // Main uses the same local bypasses; preserve the original environment for daemon policy resolution.
@@ -786,7 +786,7 @@ try {
     await systemProxySession.forceReloadProxyConfig();
     const refreshed = await prepareDesktopNetwork({
       dataDirectory,
-      environment: app.isPackaged ? await packagedEnvironment() : { ...process.env },
+      environment: app.isPackaged ? packagedEnvironment() : { ...process.env },
       resolveProxy: (url) => systemProxySession.resolveProxy(url),
     });
     const refreshedProxyConfig = electronProxyConfig(refreshed.active);
@@ -973,15 +973,10 @@ async function openMainWindow(): Promise<void> {
   });
 }
 
-async function packagedEnvironment(): Promise<NodeJS.ProcessEnv> {
+function packagedEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env };
   // esbuild spawns a native binary, which cannot run from inside app.asar.
   environment.ESBUILD_BINARY_PATH ??= packagedEsbuildBinary();
-  const config = JSON.parse(readFileSync(path.join(process.resourcesPath, "desktop-config.json"), "utf8")) as {
-    cloudApiUrl?: unknown;
-  };
-  if (!environment.CLOUD_API_URL && typeof config.cloudApiUrl === "string" && config.cloudApiUrl)
-    environment.CLOUD_API_URL = config.cloudApiUrl;
   return environment;
 }
 

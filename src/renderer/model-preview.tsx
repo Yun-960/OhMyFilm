@@ -15,6 +15,12 @@ export interface ThumbnailCapture {
   capture(frame: ModelFrame): void;
 }
 
+interface ModelStillCapture {
+  label: string;
+  disabled?: boolean;
+  onCapture: (frame: ModelFrame) => void;
+}
+
 type ModelViewerElement = HTMLElement & ModelFrame & {
   loaded: boolean;
   availableAnimations: string[];
@@ -62,7 +68,16 @@ export function ModelPlaceholder({ error }: { error?: string }) {
 }
 
 /** `autoPlay` starts a model's clip as it loads: for a view of one model, not a board or chat of them. */
-export function ModelPreview({ source, label, minHeight = 320, interactive = true, controls = true, autoPlay = false, thumbnail }: { source: string; label: string; minHeight?: number; interactive?: boolean; controls?: boolean; autoPlay?: boolean; thumbnail?: ThumbnailCapture }) {
+export function ModelPreview({ source, label, minHeight = 320, interactive = true, controls = true, autoPlay = false, thumbnail, capture }: {
+  source: string;
+  label: string;
+  minHeight?: number;
+  interactive?: boolean;
+  controls?: boolean;
+  autoPlay?: boolean;
+  thumbnail?: ThumbnailCapture;
+  capture?: ModelStillCapture;
+}) {
   const viewerRef = useRef<ModelViewerElement | null>(null);
   const [componentReady, setComponentReady] = useState(Boolean(customElements.get("model-viewer")));
   const [componentError, setComponentError] = useState(false);
@@ -220,14 +235,13 @@ export function ModelPreview({ source, label, minHeight = 320, interactive = tru
         </span>
       ) : null}
       {!compact && modelError ? <span className="model-preview-state model-preview-error" role="alert">{modelError}</span> : null}
-      {controls && loaded && !modelError && clips.length > 0 ? (
-        // A model with nothing to play is a still: it gets no controls.
+      {loaded && !modelError && (capture || (controls && clips.length > 0)) ? (
         // nodrag/nowheel keep canvas nodes from treating the controls as a drag or zoom.
         <div className="model-preview-controls nodrag nowheel">
-          <Button size="sm" icon={playing ? <Pause size="sm" fill="currentColor" /> : <Play size="sm" fill="currentColor" />} aria-label={t(playing ? "modelPreview.pause" : "modelPreview.play")} title={t(playing ? "modelPreview.pause" : "modelPreview.play")} aria-pressed={playing || undefined} onClick={() => setPlaying((value) => !value)}>
+          {controls && clips.length > 0 ? <Button size="sm" icon={playing ? <Pause size="sm" fill="currentColor" /> : <Play size="sm" fill="currentColor" />} aria-label={t(playing ? "modelPreview.pause" : "modelPreview.play")} title={t(playing ? "modelPreview.pause" : "modelPreview.play")} aria-pressed={playing || undefined} onClick={() => setPlaying((value) => !value)}>
             {t(playing ? "modelPreview.pauseAction" : "modelPreview.playAction")}
-          </Button>
-          {clips.length > 1 ? <select
+          </Button> : null}
+          {controls && clips.length > 1 ? <select
             className="model-preview-clips"
             aria-label={t("modelPreview.clip")}
             value={clip ?? clips[0]}
@@ -235,6 +249,13 @@ export function ModelPreview({ source, label, minHeight = 320, interactive = tru
           >
             {clips.map((name) => <option key={name} value={name}>{name.replace(/_/g, " ")}</option>)}
           </select> : null}
+          {capture ? <Button size="sm" disabled={capture.disabled} onClick={() => {
+            const viewer = viewerRef.current;
+            if (!viewer?.loaded || !viewer.modelIsVisible) return;
+            viewer.pause();
+            setPlaying(false);
+            capture.onCapture(viewer);
+          }}>{capture.label}</Button> : null}
         </div>
       ) : null}
     </div>

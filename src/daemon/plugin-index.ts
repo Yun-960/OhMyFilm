@@ -594,10 +594,12 @@ export class PluginIndex {
   }
 
   /** Indexes an unpacked package. Managed installs replace the previous entry for its ID. */
-  add(root: string, { replace = false }: { replace?: boolean } = {}): Promise<PluginPackageResult> {
+  add(root: string, { replace = false, accept }: { replace?: boolean; accept?: (entry: PluginIndexEntry) => boolean } = {}): Promise<PluginPackageResult> {
     return this.#serial(async () => {
       const result = await indexPluginPackage(root);
       if (result.ok) {
+        if (accept && !accept(result.entry))
+          return { ok: false, issues: [{ path: "/contributes", message: "This package is not eligible for the local catalog." }] };
         const { id, version } = result.entry;
         const next = new Map(this.#entries);
         if (replace) for (const other of this.versions(id)) next.delete(key(id, other.version));

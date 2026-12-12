@@ -154,6 +154,8 @@ export interface PluginAddPreview {
   /** What it adds, as its plugin page lists it. */
   adds: StorePlugin["adds"];
   settings: boolean;
+  /** The package was converted from a portable Skill archive. */
+  convertedSkillArchive?: true;
   /** Versions already installed, so the dialog can say what adding this does to them. */
   installedVersions: string[];
   /** With a version installed: what it asks that the person hasn't allowed yet, the only part asked again. */

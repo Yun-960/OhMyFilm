@@ -5,7 +5,7 @@ import { openPluginBuilder } from "./plugin-builder-navigation.js";
 import { ChevronLeft, CirclePlus, Package, RefreshCw, Server, SlidersHorizontal, Sparkles, Spinner as SpinnerIcon, TriangleAlert, X } from "./icons.js";
 import { Activity, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PluginMarketSourcesDialog } from "./plugin-market-sources.js";
-import { FILM_BUNDLED_PLUGIN_IDS } from "../shared/film.js";
+import { FILM_BUNDLED_PLUGIN_IDS, LOCAL_TOONFLOW_PUBLISHER } from "../shared/film.js";
 import { type MarketPlugin, type PluginAddPreview, type PluginAddSource, type PluginMarketListing, type PluginSourceUpdate, type StorePlugin } from "../shared/plugins.js";
 import { PERSONAL_PUBLISHER } from "../shared/plugin-manifest.js";
 import { addPlugin, ApiError, inspectAddedPlugin, listStorePlugins, readPluginMarket, readPluginStatus, readPluginUpdates, waitForRuntime } from "./api.js";
@@ -29,9 +29,10 @@ const isMine = (plugin: StorePlugin) => plugin.id.startsWith(`${PERSONAL_PUBLISH
 
 const bundledFilmIds = new Set<string>(FILM_BUNDLED_PLUGIN_IDS);
 
-/** Show the built-in Skill packs even when the remote marketplace is offline. */
+/** Show the built-in and local Toonflow Skill packs even when the marketplace is offline. */
 function discoverPlugins(installed: readonly StorePluginGroup[], market: readonly MarketPlugin[]): MarketPlugin[] {
-  const bundled = installed.map(({ plugin }) => plugin).filter((plugin) => plugin.bundled && bundledFilmIds.has(plugin.id));
+  const bundled = installed.map(({ plugin }) => plugin).filter((plugin) =>
+    plugin.bundled && (bundledFilmIds.has(plugin.id) || plugin.id.startsWith(`${LOCAL_TOONFLOW_PUBLISHER}/`)));
   return [...bundled.map((plugin): MarketPlugin => ({
     id: plugin.id,
     version: plugin.version,

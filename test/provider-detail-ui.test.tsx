@@ -11,6 +11,9 @@ import type {
   ProviderSummary,
   SaveCustomProviderRequest,
 } from "../src/shared/contracts.js";
+import { defaultVideoSettings } from "../src/shared/custom-models.js";
+import { DASHSCOPE_VIDEO_MODELS, DASHSCOPE_WORKSPACE_EXAMPLE } from "../src/shared/dashscope-video.js";
+import { t } from "../src/renderer/i18n.js";
 
 const model = (id: string, visible = true) => ({
   provider: "openai",
@@ -34,6 +37,7 @@ const audioProviders: ProviderSummary[] = [
 ];
 const api = {
   listProviders: vi.fn(async () => audioProviders),
+  readPluginMarket: vi.fn(async () => ({ status: "off", plugins: [], blocked: [] })),
   getVolcengineTtsSettings: vi.fn(async () => ({
     configured: true,
     distinctKeys: true,
@@ -122,6 +126,96 @@ async function render(onViewChange = vi.fn(), provider = openai) {
     ),
   );
 }
+
+async function fillDashScopeDialog(dialog: Element, baseUrl: string) {
+  const endpoint = dialog.querySelector<HTMLInputElement>('input[type="url"]')!;
+  const key = dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
+  expect(endpoint.placeholder).toBe(DASHSCOPE_WORKSPACE_EXAMPLE);
+  expect(dialog.textContent).not.toContain(t("customProvider.defaultProtocol"));
+  await act(async () => {
+    for (const [input, value] of [[endpoint, baseUrl], [key, "sk-test"]] as const) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await act(async () => endpoint.form!.requestSubmit());
+}
+
+it("connects HappyWan from the video card while retaining the existing Wan presets", async () => {
+  const name = t("providers.dashscopeName");
+  const baseUrl = "https://llm-test.cn-beijing.maas.aliyuncs.com/api/v1";
+  const saved: ProviderSummary = { id: "custom-dashscope", name, custom: true, preset: "dashscope", status: "connected", configured: true, capabilities: ["video"], methods: [] };
+  api.listProviders.mockResolvedValueOnce([]).mockResolvedValueOnce([saved]);
+  api.discoverCustomProviderModels.mockResolvedValueOnce({
+    source: "presets",
+    models: DASHSCOPE_VIDEO_MODELS.map((model) => ({
+      id: model.id, name: model.name, api: "openai-completions", maxTokens: 1024, contextWindow: 4096,
+      reasoning: false, supportsImages: false, usages: { video: defaultVideoSettings("dashscope-video", model.id) },
+    })),
+  });
+  api.saveCustomProvider.mockImplementationOnce(async (request) => ({ ...request, id: saved.id, hiddenModelIds: request.hiddenModelIds ?? [], models: request.models ?? [] }));
+  const onViewChange = vi.fn();
+  await act(async () => root.render(<ModelsSettings view={{ page: "providers" }} kind="video" onViewChange={onViewChange} onOpenAgents={() => {}} />));
+  const connectLabel = t("providers.rowAction", { action: t("providers.action.connect"), name });
+  const connect = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.getAttribute("aria-label") === connectLabel)!;
+  expect(connect).toBeDefined();
+  await act(async () => connect.click());
+
+  const dialog = document.querySelector('[role="dialog"]')!;
+  await fillDashScopeDialog(dialog, baseUrl);
+  expect(api.discoverCustomProviderModels).toHaveBeenCalledWith(
+    { baseUrl, api: "openai-completions", authentication: "api_key", apiKey: "sk-test", preset: "dashscope" },
+    expect.anything(),
+  );
+  expect(dialog.textContent).toContain("Wan 3.0 Video Prime");
+  expect(dialog.textContent).toContain("HappyWan Prime");
+  const happywan = [...dialog.querySelectorAll(".custom-provider-pick-row")].find((row) => row.querySelector("strong")?.textContent === "HappyWan");
+  await act(async () => happywan!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await act(async () => dialog.querySelector("form")!.requestSubmit());
+  expect(api.saveCustomProvider).toHaveBeenCalledWith(expect.objectContaining({
+    baseUrl, preset: "dashscope", models: expect.arrayContaining([
+      expect.objectContaining({ id: "happywan", usages: { video: expect.objectContaining({ protocol: "dashscope-video" }) } }),
+    ]),
+    hiddenModelIds: expect.arrayContaining(["wan3.0-video", "wan3.0-video-prime", "happywan-prime"]),
+  }), undefined);
+  expect(onViewChange).toHaveBeenCalledWith({ page: "provider", provider: saved });
+  expect(host.querySelector(`[aria-label="${connectLabel}"]`)).toBeNull();
+});
+
+it("offers a separate Alibaba audio connection and distinguishes voice and sound models", async () => {
+  const name = t("providers.dashscopeAudioName");
+  const videoName = t("providers.dashscopeName");
+  const baseUrl = "https://llm-audio.cn-beijing.maas.aliyuncs.com/api/v1";
+  const video: ProviderSummary = { id: "custom-video", name: videoName, custom: true, preset: "dashscope", status: "connected", configured: true, capabilities: ["video"], methods: [] };
+  const audio: ProviderSummary = { id: "custom-audio", name, custom: true, preset: "dashscope-audio", status: "connected", configured: true, capabilities: ["audio"], methods: [] };
+  api.listProviders.mockResolvedValueOnce([video]).mockResolvedValueOnce([video, audio]);
+  api.discoverCustomProviderModels.mockResolvedValueOnce({
+    source: "presets",
+    models: [
+      { id: "qwen-audio-3.1-tts-plus", name: "Qwen Audio TTS Plus", usages: { audio: { protocol: "dashscope-tts" } } },
+      { id: "qwen-audio-3.1-tts-next", name: "Qwen Audio TTS Next", usages: { audio: { protocol: "dashscope-audio-generation" } } },
+    ].map((model) => ({ ...model, api: "openai-completions", maxTokens: 1024, contextWindow: 4096, reasoning: false, supportsImages: false })),
+  });
+  api.saveCustomProvider.mockImplementationOnce(async (request) => ({ ...request, id: audio.id, hiddenModelIds: request.hiddenModelIds ?? [], models: request.models ?? [] }));
+  const onViewChange = vi.fn();
+  await act(async () => root.render(<ModelsSettings view={{ page: "providers" }} kind="audio" onViewChange={onViewChange} onOpenAgents={() => {}} />));
+  const connectLabel = t("providers.rowAction", { action: t("providers.action.connect"), name });
+  await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${connectLabel}"]`)!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  await fillDashScopeDialog(dialog, baseUrl);
+  expect(api.discoverCustomProviderModels).toHaveBeenCalledWith(expect.objectContaining({ baseUrl, preset: "dashscope-audio", apiKey: "sk-test" }), expect.anything());
+  expect(dialog.textContent).toContain(t("modelUsage.dashscopeVoice"));
+  expect(dialog.textContent).toContain(t("modelUsage.dashscopeSound"));
+  const next = [...dialog.querySelectorAll(".custom-provider-pick-row")].find((row) => row.querySelector("strong")?.textContent === "Qwen Audio TTS Next");
+  await act(async () => next!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await act(async () => dialog.querySelector("form")!.requestSubmit());
+  expect(api.saveCustomProvider).toHaveBeenCalledWith(expect.objectContaining({
+    preset: "dashscope-audio",
+    hiddenModelIds: ["qwen-audio-3.1-tts-plus"],
+  }), undefined);
+  expect(onViewChange).toHaveBeenCalledWith({ page: "provider", provider: audio });
+});
+
 const button = (label: string) =>
   [...host.querySelectorAll("button")].find(
     (item) => item.textContent?.trim() === label,

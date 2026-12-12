@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Motion Comic Production",
+  "plugin.description": "Develop a comic episode from story and reference art through storyboard, video takes, voice, captions, and the final cut.",
+  "plugin.example": "Build a 45-second pilot from my comic outline, keep the lead visually consistent, and save the storyboard for review."
+}

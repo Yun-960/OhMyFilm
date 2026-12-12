@@ -4,6 +4,8 @@ import {
   IMAGE_MAX_REFERENCE_IMAGES,
   IMAGE_RESOLUTIONS,
   VIDEO_ASPECT_RATIOS,
+  VIDEO_MAX_DURATION_SECONDS,
+  VIDEO_MAX_REFERENCE_IMAGES,
   VIDEO_RESOLUTIONS,
 } from "./contracts.js";
 import { AUDIO_KINDS, AUDIO_PROMPT_MAX_LENGTH } from "./audio.js";
@@ -113,8 +115,8 @@ const nodes = [
       model,
       resolution: { enum: VIDEO_RESOLUTIONS },
       aspectRatio: { enum: VIDEO_ASPECT_RATIOS },
-      duration: { type: "integer", minimum: 1, maximum: 30 },
-      references: { type: "array", maxItems: 30, items: reference },
+      duration: { type: "integer", minimum: 1, maximum: VIDEO_MAX_DURATION_SECONDS },
+      references: { type: "array", maxItems: VIDEO_MAX_REFERENCE_IMAGES, items: reference },
       referenceMode: { enum: ["frame", "reference"] },
       referenceMentions: { type: "object", patternProperties: { "^Image[1-9][0-9]*$": reference }, additionalProperties: false },
       assetId: id,

@@ -1,0 +1,6 @@
+{
+  "plugin.name": "漫剧一体化生成",
+  "plugin.description": "把故事和参考图转成分镜，逐镜生成画面与配音，再加字幕并导出成片。",
+  "plugin.example": "把这份漫画梗概做成 45 秒试播集，保持主角外观一致，先保存分镜供我审阅。",
+  "skill.film-comic-production.description": "把漫画梗概、小说或剧本做成动态漫或漫剧，覆盖分镜、统一角色参考、配音、字幕和交付。"
+}

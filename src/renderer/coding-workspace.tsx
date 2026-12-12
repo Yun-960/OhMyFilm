@@ -45,6 +45,8 @@ import "./library.css";
 import { ProjectRenameDialog } from "./project-rename-dialog.js";
 import { HighlightedCode } from "./highlighted-code.js";
 import { MarkdownContent } from "./markdown-content.js";
+import { isWorkspaceHtml, WorkspaceHtmlPreview } from "./workspace-html-preview.js";
+import { WorkspaceEpisodePreview } from "./workspace-episode-preview.js";
 import { AssetMedia } from "./asset-gallery.js";
 import { useWorkspaceAssetUrl, useWorkspaceImagePreview } from "./use-workspace-asset-url.js";
 import { useWorkspaceFiles } from "./use-workspace-files.js";
@@ -372,8 +374,11 @@ export function WorkspaceFileBrowser({
               : openFile.binary
               ? <WorkspaceState label={t("workspace.binaryUnavailable")} />
               : renderFile ? renderFile(openFile)
-              : isMarkdownFile(openFile.path) ? <WorkspaceMarkdownPreview projectId={projectId} revision={imageRevision} file={openFile} onOpenFile={onSelect} />
-              : <HighlightedCode path={openFile.path} content={openFile.content ?? ""} />}
+              : isWorkspaceHtml(openFile.path) ? <WorkspaceHtmlPreview key={openFile.path} projectId={projectId} file={openFile} revision={imageRevision} />
+              : <WorkspaceEpisodePreview key={openFile.path} file={openFile}>
+                {isMarkdownFile(openFile.path) ? <WorkspaceMarkdownPreview projectId={projectId} revision={imageRevision} file={openFile} onOpenFile={onSelect} />
+                  : <HighlightedCode path={openFile.path} content={openFile.content ?? ""} />}
+              </WorkspaceEpisodePreview>}
           </>
         ) : error ? <WorkspaceState error={error} /> : loading ? <WorkspaceState loading label={t("workspace.loadingFile")} /> : <WorkspaceState icon={<FolderOpen size="md" />} label={t("workspace.selectFile")} />}
       </div>

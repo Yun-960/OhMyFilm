@@ -117,6 +117,9 @@ export class MediaRequests {
     const ref = preferredModel(input.model, projectDefault, this.globalDefault?.("video") ?? catalog?.defaultModel) ?? catalog?.models[0];
     if (!ref) return undefined;
     const model = catalog?.models.find((candidate) => sameModel(candidate, ref));
+    if (input.generateAudio !== undefined && (typeof input.generateAudio !== "boolean" || !model?.supportsGenerateAudio)) {
+      throw new ToolRunError("The selected video model does not support an audio generation option", 400);
+    }
     return model ? completeVideoOptions(model, { ...input, model: ref }) : { ...input, model: { ...ref } };
   }
 }

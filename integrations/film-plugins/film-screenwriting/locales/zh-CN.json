@@ -1,6 +1,9 @@
 {
   "plugin.name": "电影剧本",
-  "plugin.description": "把创意发展成故事梗概和可拍摄的场景，再打磨对白，为分镜做好准备。",
-  "plugin.details": "适合写一句话梗概、场景节拍、剧本片段、对白和 Fountain 初稿，也能将剧本保存到电影项目。",
-  "plugin.example": "把这个构想发展成一部五分钟短片，写出第一场戏。"
+  "plugin.description": "创作或改编剧本、打磨对白，并规划多集故事。",
+  "plugin.details": "包含故事梗概和 Fountain 初稿、可追溯至原文的改编，以及跨集复用已确认素材和剧情设定的制作流程。",
+  "plugin.example": "把这个构想发展成一部五分钟短片，写出第一场戏。",
+  "skill.film-screenwriting.description": "把创意写成梗概、情节节拍、剧本场次、对白或 Fountain 初稿，也可针对已有剧本进行修改。",
+  "skill.film-story-adaptation.description": "将小说、现有故事或已锁定剧本拆成可追溯到原文的情节节点、镜头与视频提示词。",
+  "skill.film-episodic-production.description": "为系列电影或短剧规划分集剧本、跨集统一的角色与场景参考、独立分镜及交付进度。"
 }

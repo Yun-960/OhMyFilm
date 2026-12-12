@@ -217,7 +217,7 @@ function encodePath(value: string): string {
   return value.split("/").map((part) => (part === ".." || part === "." ? part : encodeURIComponent(part))).join("/");
 }
 
-function skillName(value: string | undefined): string | undefined {
+export function skillName(value: string | undefined): string | undefined {
   const name = value?.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "");
   return name && SKILL_NAME.test(name) ? name : undefined;
 }

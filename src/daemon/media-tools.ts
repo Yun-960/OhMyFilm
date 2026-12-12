@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import yazl from "yazl";
-import { MAX_MEDIA_FRAMES, MAX_MEDIA_OUTPUT_BYTES, MAX_MEDIA_TOTAL_PIXELS } from "../shared/media-tools.js";
+import { MAX_MEDIA_FRAMES, MAX_MEDIA_OUTPUT_BYTES, MAX_MEDIA_TOTAL_PIXELS, type ImageGrade } from "../shared/media-tools.js";
 import { readMediaDimensions } from "./media-dimensions.js";
 
 // libvips keeps recently read files open, and Windows cannot delete or move an
@@ -111,6 +111,50 @@ export async function cropImage(
     .toFormat(format)
     .toBuffer();
   return boundedOutput(imageOutput(`cropped.${extensionFor(format)}`, bytes, format));
+}
+
+export async function gradeImage(inputPath: string, grade: ImageGrade): Promise<MediaOutput> {
+  const image = sharp(inputPath, { limitInputPixels: MAX_PIXELS });
+  const { width, height, pages, hasAlpha } = await image.metadata();
+  if (!width || !height || (pages ?? 1) !== 1) throw new MediaLimitError("Color grading requires a still image", 400);
+  checkPixelBudget(width * height);
+
+  const saturation = grade.saturation / 100;
+  const red = 0.213 * (1 - saturation);
+  const green = 0.715 * (1 - saturation);
+  const blue = 0.072 * (1 - saturation);
+  const contrast = grade.contrast / 100;
+  const temperature = grade.temperature / 100;
+  const channelGain = [1 + 0.13 * temperature, 1 + 0.03 * temperature, 1 - 0.18 * temperature];
+  const maxMedianSize = 2 * Math.floor((Math.min(width, height) - 1) / 2) + 1;
+  const medianSize = Math.min(grade.denoise * 2 + 1, maxMedianSize);
+  const restoreAlpha = hasAlpha && medianSize > 1;
+  const adjusted = image.autoOrient();
+  if (medianSize > 1) adjusted.median(medianSize);
+  if (grade.sharpness > 0) {
+    const amount = grade.sharpness / 100;
+    adjusted.sharpen({ sigma: 1, m1: amount * 0.7, m2: amount * 2 });
+  }
+  if (restoreAlpha) adjusted.removeAlpha();
+  let bytes = await adjusted
+    .recomb([
+      [red + saturation, green, blue],
+      [red, green + saturation, blue],
+      [red, green, blue + saturation],
+    ])
+    .linear(channelGain.map((gain) => gain * grade.brightness / 100 * contrast), channelGain.map((gain) => gain * 127.5 * (1 - contrast)))
+    .png()
+    .toBuffer();
+  if (restoreAlpha) {
+    const alpha = await sharp(inputPath, { limitInputPixels: MAX_PIXELS }).autoOrient().extractChannel("alpha").png().toBuffer();
+    bytes = await sharp(bytes, { limitInputPixels: MAX_PIXELS }).joinChannel(alpha).png().toBuffer();
+  }
+  return boundedOutput(imageOutput("color-graded.png", bytes, "png"));
+}
+
+export async function previewImageGrade(inputPath: string, grade: ImageGrade): Promise<Buffer> {
+  const { bytes } = await gradeImage(inputPath, grade);
+  return sharp(bytes).resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true }).png().toBuffer();
 }
 
 export async function extractGifFrames(

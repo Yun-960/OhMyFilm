@@ -36,6 +36,38 @@ lists its keywords; picking one searches for it. An
 installed plugin without an icon shows its first letter on a colour its id
 picks (`PluginMonogram`), and `ohmygame-plugin check` warns about it.
 
+### Local Toonflow library
+
+In a source checkout, **Plugins → Discover** includes the Toonflow library
+prepared in `.runtime/toonflow-plugins/`. Search for **Toonflow** or for the
+marketplace name. Open a card to read its supported workflow and select a Film
+project to try it. Skill packages carry adapted instructions and references.
+Node, tool, and file-extension cards use OhMyFilm's native features and show
+any steps that need provider configuration or have a limited equivalent.
+
+Equivalent workflows share one listing. This covers the generation queue,
+comic-drama production, face masking, and 3D direction. Project-specific
+choices take precedence in the project picker. Earlier package IDs remain
+available to existing project configurations.
+
+In Simplified Chinese, the store and composer use the Chinese Skill
+descriptions supplied by a pack. Opening a Skill shows its translated usage
+guide when the pack ships a `SKILL.zh-CN.md` alongside `SKILL.md`.
+
+The preparation scripts read the verified download inventory and original
+packages under `.runtime/toonflow-market-downloads/`:
+
+```bash
+bun scripts/prepare-toonflow-skills.ts
+bun scripts/prepare-toonflow-workflows.ts
+```
+
+Restart the studio after preparing the library. The catalog accepts only
+Skill contributions without runtime entrypoints or permission grants. The
+original downloads and locally prepared packages remain in the ignored
+runtime directory. The preparation receipts record each source SHA-256, the
+local package version, and files omitted from the Skill conversion.
+
 The marks beside a plugin's name are defined once (`src/renderer/plugin-marks.tsx`).
 **Official** is the only icon: a solid blue seal on OhMyGame's own plugins,
 bundled, from its `@ohmygame` npm scope, or released from a `WhiteTowerAI/`
@@ -855,8 +887,8 @@ edges. Presets are no longer listed in the add menu, which keeps to nodes.
   (`{ path }`) and `POST move` (`{ from, to }`). They answer a plugin the
   project uses, with a panel and the level of `project.files` the route needs.
 - Adding: `POST /plugin-sources/inspect` and `/plugin-sources/install` take a
-  source as JSON; `POST /plugin-sources/file/inspect` and
-  `/plugin-sources/file/install?digest=` take a `.tgz` as `application/gzip`.
+  source as JSON. `POST /plugin-sources/file/inspect` and
+  `/plugin-sources/file/install?digest=` accept plugin `.tgz` files and portable Skill ZIPs.
 - Market: `GET /plugin-market?locale=` gives the
   [listing](#the-plugin-market); installing uses the Adding routes.
 - Themes: `GET /plugin-themes?locale=` lists the themes of the plugins that
@@ -1538,7 +1570,10 @@ adds, the same `pluginAdds` rows as the plugin's page.
 | --- | --- | --- |
 | The market | A card's plugin id and exact version (`{ type: "market", id, version }`) | The market's signature over the release's id, version and SHA-256; the download's size and SHA-256; and that the package is that id and version. See [the plugin market](#the-plugin-market) |
 | GitHub | A public repository's URL, optionally `/tree/<branch or tag>`, with the package at its top | Pinned to the commit that exact branch or tag is at, recorded as the plugin's origin. GitHub's general commit lookup isn't used, since it also reaches commits in the repository's forks |
-| This computer | A folder, chosen on the desktop or typed as a full path, or an uploaded `.tgz` | As any package. A folder gives the files a release would include ([Tools for plugin authors](#tools-for-plugin-authors)) |
+| This computer | A folder, chosen on the desktop or typed as a full path, a plugin `.tgz`, or a portable Skill ZIP | A folder gives the files a release would include ([Tools for plugin authors](#tools-for-plugin-authors)). A Skill ZIP is converted and reviewed as a documentation-only plugin. |
+
+To import a portable Toonflow Skill, choose its ZIP in **Add plugin → From GitHub or this computer**. A supported ZIP has one `SKILL.md` at the root or in a single wrapper folder, optionally with documentation, data files, and raster references. Check the generated Skill's title, version, and any tools its instructions require before confirming. Toonflow's runnable node, tool, and file extension packages need native ports to OhMyFilm's plugin API.
+
 
 - **npm.** Plugins are no longer added from npm. A plugin added from npm before
   keeps working with its npm origin, but gets no updates from there: its page
@@ -1557,7 +1592,7 @@ adds, the same `pluginAdds` rows as the plugin's page.
   new release needs a new version.
 - A folder is copied to a private temporary folder before it's reviewed or
   installed, so it can't change between the two checks that matter.
-- Choosing a folder or a `.tgz` only picks it, and picking one clears the other;
+- Choosing a folder or archive only picks it, and picking one clears the other.
   **Continue** reads it, with **Development** as it is then. Changing either
   clears the last error. An `ohmygame/` package refused for coming from outside
   the market answers with the code `official-publisher`, and the dialog says to

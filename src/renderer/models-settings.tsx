@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CircleCheck, CirclePlus, Code2, ExternalLink, Spinner, Pencil, Plug, Server, RefreshCw, SettingsMinimal, Trash2, UserRound } from "./icons.js";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type {
   CustomProviderDetails,
   CustomProviderModel,
@@ -44,6 +44,7 @@ import { PROVIDER_ICONS } from "./provider-icons.js";
 import { usePluginIcon } from "./plugin-mark-icon.js";
 import { CustomProviderDialog, PROVIDER_API_LABELS, type CustomProviderField } from "./custom-provider-dialog.js";
 import { CustomProviderModels } from "./custom-provider-model-list.js";
+import { DASHSCOPE_PROVIDER_PRESETS, dashScopeProviderSetup, isDashScopeProviderPreset, type DashScopeProviderPreset } from "./dashscope-provider-presets.js";
 import { ProviderModels } from "./provider-models.js";
 import { PluginMediaModels } from "./plugin-media-models.js";
 import { PLUGIN_MEDIA_KINDS } from "../shared/plugin-manifest.js";
@@ -56,11 +57,7 @@ import { useModelProviderAuth } from "./use-model-provider-auth.js";
 import { ExternalLinkFallback, useExternalLink } from "./external-link.js";
 import { Badge, Button, Dialog, Disclosure, IconButton, SearchInput, Switch, Tabs, type MenuEntry } from "./ui/index.js";
 import { SettingsDetailHead, SettingsGroup, SettingsNote, SettingsRow } from "./settings-parts.js";
-import { useAuth } from "./auth.js";
-import { accountCloudState, cloudQuotaSummary, CloudQuotaDetails } from "./cloud-quota.js";
-import { getCloudQuotas } from "./api.js";
 import { followProviderSettings } from "./model-settings-events.js";
-import { HYPER3D_CONNECTION_ID } from "../shared/cloud-models.js";
 import { isLocalModelProvider, LOCAL_MODEL_PROVIDERS, withLocalModelProviders, type LocalModelProviderId } from "./local-model-providers.js";
 import { groupProviders } from "./provider-groups.js";
 import { VENDOR_PLUGINS } from "../shared/vendor-plugins.js";
@@ -98,14 +95,12 @@ export function ModelsSettings({ view, kind, onViewChange, onOpenAgents }: { vie
 
 /** `kind` filters the catalogue to the providers that make it. */
 function ProviderList({ kind, onProvider }: { kind?: ProviderCapability; onProvider: (provider: ProviderSummary) => void }) {
-  const auth = useAuth();
-  const userId = auth.state.status === "signed-in" ? auth.state.user.id : undefined;
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
-  const [adding, setAdding] = useState<"custom" | LocalModelProviderId>();
+  const [adding, setAdding] = useState<"custom" | DashScopeProviderPreset | LocalModelProviderId>();
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [capability, setCapability] = useState<"all" | ProviderCapability>(kind ?? "all");
   useEffect(() => { if (kind) setCapability(kind); }, [kind]);
@@ -129,7 +124,7 @@ function ProviderList({ kind, onProvider }: { kind?: ProviderCapability; onProvi
       }
     });
     return () => { active = false; stop(); };
-  }, [userId]);
+  }, []);
   async function toggleProvider(provider: ProviderSummary, enabled: boolean): Promise<void> {
     setPending((current) => new Set(current).add(provider.id));
     setError(undefined);
@@ -170,20 +165,25 @@ function ProviderList({ kind, onProvider }: { kind?: ProviderCapability; onProvi
   }
   const openProvider = (provider: CatalogueProvider): void => {
     if (provider.installs) void connectPlugin(provider.installs);
+    else if (!provider.custom && isDashScopeProviderPreset(provider.preset)) setAdding(provider.preset);
     else if (!provider.custom && isLocalModelProvider(provider)) setAdding(provider.preset);
     else onProvider(provider);
   };
-  const availableProviders = (loading ? providers : withLocalModelProviders(providers)).map((provider) => {
-    if (!provider.managed) return provider;
-    const cloud = accountCloudState(provider.cloud, userId);
-    return { ...provider, cloud, ...(provider.cloud?.userId !== userId || !userId ? { configured: false, status: "not_configured" as const } : {}) };
-  });
+  const listedProviders = (loading ? providers : withLocalModelProviders(providers)).filter((provider) => !provider.managed);
+  if (!loading) {
+    for (const preset of Object.keys(DASHSCOPE_PROVIDER_PRESETS) as DashScopeProviderPreset[]) {
+      const offer = DASHSCOPE_PROVIDER_PRESETS[preset];
+      if (listedProviders.some((provider) => provider.preset === preset)) continue;
+      listedProviders.push({
+        id: preset, name: t(offer.name), preset, capabilities: [offer.kind],
+        configured: false, status: "not_configured", methods: [],
+      });
+    }
+  }
   const normalizedQuery = query.trim().toLowerCase();
-  // Hyper3D's account and key connections share one settings entry.
-  const listedProviders = availableProviders.filter((provider) => provider.id !== HYPER3D_CONNECTION_ID || !availableProviders.some((item) => item.id === "hyper3d"));
   const grouping = {
     isConnected: (provider: ProviderSummary) => provider.status === "connected",
-    isFree: (provider: ProviderSummary) => provider.managed === "free_cloud" || provider.id === "hyper3d",
+    isFree: () => false,
     isLocal: (provider: ProviderSummary) => provider.id === "codex-cli" || isLocalModelProvider(provider),
   };
   // What the person has leads: their connections, then plugins' providers,
@@ -194,17 +194,20 @@ function ProviderList({ kind, onProvider }: { kind?: ProviderCapability; onProvi
   const matches = (provider: ProviderSummary): boolean => (capability === "all" || provider.capabilities.includes(capability)) && (!normalizedQuery || [
     provider.name,
     ...(isLocalModelProvider(provider) ? [LOCAL_MODEL_PROVIDERS[provider.preset].name] : []),
+    ...(isDashScopeProviderPreset(provider.preset) ? ["DashScope", "Bailian", "阿里云百炼", ...DASHSCOPE_PROVIDER_PRESETS[provider.preset].keywords] : []),
     providerDescription(provider),
     ...provider.capabilities.map((item) => PROVIDER_CAPABILITY_LABELS[item]),
   ].some((value) => value.toLowerCase().includes(normalizedQuery)));
   const catalogue = vendorPluginOffers(listedProviders, market).filter((provider) => !provider.plugin && !connectedProviders.includes(provider) && matches(provider));
-  const { free: freeProviders, popular: popularProviders, local: localProviders, more: moreProviders } = groupProviders(catalogue, grouping);
+  const { popular: popularProviders, local: localProviders, more: moreProviders } = groupProviders(catalogue, grouping);
   const filtering = capability !== "all" || Boolean(normalizedQuery);
   // With nothing connected yet, the page is one path: choose a provider below.
   const hasConnections = connectedProviders.length > 0 || pluginProviders.some((provider) => provider.status === "connected");
+  const dashscopeSetup = adding !== "custom" && isDashScopeProviderPreset(adding) ? dashScopeProviderSetup(adding) : undefined;
   return (
     <>
-      {adding ? <CustomProviderDialog initialProvider={adding === "custom" ? undefined : LOCAL_MODEL_PROVIDERS[adding]} onClose={() => setAdding(undefined)} onSaved={(saved) => {
+      {adding ? <CustomProviderDialog initialFocus={dashscopeSetup ? "baseUrl" : undefined}
+        initialProvider={adding === "custom" ? undefined : isDashScopeProviderPreset(adding) ? dashscopeSetup : LOCAL_MODEL_PROVIDERS[adding]} onClose={() => setAdding(undefined)} onSaved={(saved) => {
         setAdding(undefined);
         setQuery("");
         setCapability("all");
@@ -239,7 +242,6 @@ function ProviderList({ kind, onProvider }: { kind?: ProviderCapability; onProvi
         {loading ? <div className="settings-loading-row"><Spinner size="md" />{t("providers.loadingProviders")}</div> : null}
         {!loading && catalogue.length === 0 ? <SettingsNote>{filtering ? t("providers.noMatch") : t("providers.allConnected")}</SettingsNote> : null}
         {filtering && catalogue.length ? <ProviderGroup {...rowActions} title={t("providers.group.providers")} providers={catalogue} onProvider={openProvider} /> : null}
-        {!filtering && freeProviders.length ? <ProviderGroup {...rowActions} title={t("providers.group.free")} providers={freeProviders} onProvider={openProvider} /> : null}
         {!filtering && popularProviders.length ? <ProviderGroup {...rowActions} title={t("providers.group.popular")} providers={popularProviders} onProvider={openProvider} /> : null}
         {!filtering && localProviders.length ? <ProviderGroup {...rowActions} title={t("providers.group.local")} providers={localProviders} onProvider={openProvider} /> : null}
         {!filtering && moreProviders.length ? (
@@ -305,16 +307,15 @@ function ProviderGroup({ detail, onProvider, providers, title, ...actions }: { d
 }
 
 function ProviderRow({ detail, featured = false, onProvider, provider, onToggle, onRemove, pending }: { detail?: string; featured?: boolean; onProvider: (provider: CatalogueProvider) => void; provider: CatalogueProvider } & ProviderRowActions) {
-  const combined = provider.id === "hyper3d";
-  const actionLabel = combined ? t("providers.manageHyper3d") : t("providers.rowAction", { action: providerAction(provider), name: provider.name });
-  const labels = [...provider.capabilities.map((capability) => PROVIDER_CAPABILITY_LABELS[capability]), ...(provider.custom && !isLocalModelProvider(provider) ? [t("providers.custom")] : [])];
+  const actionLabel = t("providers.rowAction", { action: providerAction(provider), name: provider.name });
+  const labels = [...provider.capabilities.map((capability) => PROVIDER_CAPABILITY_LABELS[capability]), ...(provider.custom && !isDashScopeProviderPreset(provider.preset) && !isLocalModelProvider(provider) ? [t("providers.custom")] : [])];
   const busy = provider.status === "connecting" || pending.has(provider.id);
   // A connection's right-click menu: what its switch and button do, and deleting it.
-  const menu: MenuEntry[] | undefined = combined || provider.configured ? [
+  const menu: MenuEntry[] | undefined = provider.configured ? [
     { label: t("providers.action.manage"), icon: <SettingsMinimal size="sm" />, disabled: busy, onSelect: () => onProvider(provider) },
     { label: t("common.enabled"), icon: <CircleCheck size="sm" />, checked: provider.enabled !== false, disabled: pending.has(provider.id), onSelect: () => onToggle(provider, provider.enabled === false) },
     ...(onRemove && provider.configured && providerRemovable(provider) ? ["separator" as const, {
-      label: combined ? t("providers.delete.removeKey") : t("common.delete"), icon: <Trash2 size="sm" />, danger: true, disabled: busy,
+      label: provider.id === "hyper3d" ? t("providers.delete.removeKey") : t("common.delete"), icon: <Trash2 size="sm" />, danger: true, disabled: busy,
       onSelect: () => onRemove(provider),
     }] : []),
   ] : undefined;
@@ -326,7 +327,7 @@ function ProviderRow({ detail, featured = false, onProvider, provider, onToggle,
       title={<><span className="settings-provider-name">{provider.name}</span>{featured && !provider.configured ? <Badge tone="outline">{t("providers.recommended")}</Badge> : null}</>}
       description={
         <span className="settings-meta settings-provider-details">
-          <span className="settings-provider-description">{provider.managed ? cloudQuotaSummary(provider.cloud) : providerDescription(provider)}{detail ? <> · {detail}</> : null}</span>
+          <span className="settings-provider-description">{providerDescription(provider)}{detail ? <> · {detail}</> : null}</span>
           <span className="settings-meta" aria-label={t("providers.labels", { labels: labels.join(", ") })}>
             {labels.map((label) => <span className="settings-cap" key={label}>{label}</span>)}
           </span>
@@ -334,10 +335,10 @@ function ProviderRow({ detail, featured = false, onProvider, provider, onToggle,
       }
       onClick={busy ? undefined : () => onProvider(provider)}
     >
-      {combined || provider.configured ? (
+      {provider.configured ? (
         <Switch label={t("providers.enableProvider", { name: provider.name })} checked={provider.enabled !== false} disabled={pending.has(provider.id)} onChange={(enabled) => onToggle(provider, enabled)} />
       ) : provider.status === "not_configured" ? null : <span className={`settings-provider-status is-${provider.status}`}>{providerStatus(provider)}</span>}
-      {combined || provider.configured ? (
+      {provider.configured ? (
         <IconButton size="sm" label={actionLabel} disabled={busy} onClick={() => onProvider(provider)}><SettingsMinimal size="md" /></IconButton>
       ) : (
         <Button size="sm" aria-label={actionLabel} disabled={busy} icon={provider.status === "connecting" ? <Spinner size="sm" /> : provider.status === "error" ? <RefreshCw size="sm" /> : undefined} onClick={() => onProvider(provider)}>
@@ -351,7 +352,8 @@ function ProviderRow({ detail, featured = false, onProvider, provider, onToggle,
 // A provider without a logo shows its initial, as the model picker does.
 function ProviderMark({ provider }: { provider: Pick<ProviderSummary, "id" | "preset" | "name" | "plugin"> }) {
   const pluginIcon = usePluginIcon(provider.plugin?.icon ? provider.id : undefined, provider.plugin?.icon);
-  const known = PROVIDER_ICONS[isLocalModelProvider(provider) ? provider.preset : provider.id];
+  const iconId = isDashScopeProviderPreset(provider.preset) ? "dashscope" : isLocalModelProvider(provider) ? provider.preset : provider.id;
+  const known = PROVIDER_ICONS[iconId];
   const icon = known ?? (pluginIcon ? { src: pluginIcon, tone: "color" as const } : undefined);
   const initial = provider.name.trim().charAt(0).toUpperCase();
   // While a plugin's icon loads, the mark stays empty rather than flashing the initial.
@@ -365,11 +367,9 @@ function ProviderMark({ provider }: { provider: Pick<ProviderSummary, "id" | "pr
 
 export function ProviderAuthView({ provider, onBack, onCompleted, onOpenAgents }: { provider: ProviderSummary; onBack: () => void; onCompleted: () => void; onOpenAgents?: () => void }) {
   if (provider.id === "codex-cli") return <CodexImageProviderDetail provider={provider} onBack={onBack} onOpenAgents={onOpenAgents} />;
-  if (provider.id === "hyper3d") return <Hyper3DProviderDetail provider={provider} onBack={onBack} onRemoved={onCompleted} />;
-  if (provider.managed === "free_cloud") return <FreeCloudProviderDetail provider={provider} onBack={onBack} />;
   if (provider.plugin) return <PluginProviderDetail provider={provider} onBack={onBack} />;
   if (provider.custom) return <CustomProviderDetail provider={provider} onBack={onBack} onRemoved={onCompleted} />;
-  if (provider.id === "meshy" || provider.id === "tripo") return <Native3DProviderAuthView provider={provider} onBack={onBack} onCompleted={onCompleted} />;
+  if (provider.id === "meshy" || provider.id === "tripo" || provider.id === "hyper3d") return <Native3DProviderAuthView provider={provider} onBack={onBack} onCompleted={onCompleted} />;
   if (SEEDANCE_PROVIDER_IDS.has(provider.id)) return <SeedanceAuthView provider={provider} onBack={onBack} onCompleted={onCompleted} />;
   if (MINIMAX_PROVIDER_IDS.has(provider.id)) return <MinimaxAuthView provider={provider} onBack={onBack} onCompleted={onCompleted} />;
   if (provider.id === "volcengine-tts") return <AudioProviderAuthView provider={provider} onBack={onBack} onCompleted={onCompleted} />;
@@ -590,109 +590,6 @@ function CodexImageProviderDetail({ provider, onBack, onOpenAgents }: { provider
       <ExternalLinkFallback url={link.failedUrl} />
     </section>
     <ProviderImageModels key={revision} providerId="codex-cli" />
-  </section>;
-}
-
-function Hyper3DProviderDetail({ provider, onBack, onRemoved }: { provider: ProviderSummary; onBack: () => void; onRemoved: () => void }) {
-  const auth = useAuth();
-  const userId = auth.state.status === "signed-in" ? auth.state.user.id : undefined;
-  const [providers, setProviders] = useState([provider]);
-  const [error, setError] = useState<string>();
-  const [refreshing, setRefreshing] = useState(false);
-  const [modelsRevision, setModelsRevision] = useState(0);
-  const [savingKey, setSavingKey] = useState(false);
-  const deletion = useProviderDeletion("hyper3d", onRemoved);
-  const refreshRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
-  useEffect(() => {
-    let active = true, sequence = 0;
-    const load = async (force = false) => {
-      const revision = ++sequence;
-      setRefreshing(true);
-      try {
-        if (force) await getCloudQuotas?.();
-        const loaded = await listProviders();
-        if (active && revision === sequence) { setProviders(loaded); setError(undefined); if (force) setModelsRevision((value) => value + 1); }
-      } catch (cause) { if (active && revision === sequence) setError(errorMessage(cause)); }
-      finally { if (active && revision === sequence) setRefreshing(false); }
-    };
-    refreshRef.current = load;
-    const stop = followProviderSettings(load);
-    return () => { active = false; stop(); };
-  }, [userId]);
-  const keyProvider = providers.find((item) => item.id === "hyper3d");
-  const account = providers.find((item) => item.id === HYPER3D_CONNECTION_ID);
-  const current = keyProvider ?? provider;
-  return <section className="settings-panel settings-provider-detail">
-    <ProviderDetailHeader provider={current} description={t("providers.hyper3d.description")} onBack={onBack}>
-      {keyProvider?.configured ? <ProviderDeleteButton deletion={deletion} disabled={savingKey} label={t("providers.delete.removeKey")} /> : null}
-      <ProviderEnableControl provider={current} disabled={deletion.busy || savingKey} onChanged={() => void refreshRef.current()} />
-    </ProviderDetailHeader>
-    <ProviderDeleteConfirmation provider={current} deletion={deletion} disabled={savingKey} />
-    <FreeCloudAccount provider={account} refreshing={refreshing} onRefresh={() => void refreshRef.current(true)} />
-    {keyProvider ? <Native3DProviderKeyForm key={String(keyProvider.configured)} provider={keyProvider} deletion={deletion} onSavingChange={setSavingKey} /> : null}
-    {error ? <p className="settings-note is-danger" role="alert">{error}</p> : null}
-    <ProviderModels key={`${userId}-${keyProvider?.configured}-${modelsRevision}`} providerId="hyper3d" additionalProviderId={account?.id}
-      sourceLabels={{ hyper3d: keyProvider?.configured ? t("providers.hyper3d.yourKey") : t("providers.hyper3d.keyRequired"), [HYPER3D_CONNECTION_ID]: t("providers.hyper3d.freeAccount") }} />
-  </section>;
-}
-
-function FreeCloudAccount({ provider, refreshing, onRefresh }: { provider?: ProviderSummary; refreshing: boolean; onRefresh: () => void }) {
-  const auth = useAuth();
-  const userId = auth.state.status === "signed-in" ? auth.state.user.id : undefined;
-  const cloud = accountCloudState(provider?.cloud, userId);
-  const needsSignIn = !userId || cloud?.availability === "sign_in_required";
-  const quota = cloud?.quota;
-  return <>
-    <div className="settings-provider-connection">
-      <div className="settings-provider-setting-row settings-provider-auth-row">
-        <span className="settings-search-field-label">{t("providers.account")}</span>
-        <span className="settings-provider-setting-value" title={auth.state.status === "signed-in" ? auth.state.user.email : undefined}>{auth.state.status === "signed-in" ? auth.state.user.email ?? auth.state.user.name : t("providers.ohMyGameAccount")}</span>
-        {needsSignIn ? <Button onClick={auth.openSignIn}>{t("common.signIn")}</Button> : null}
-      </div>
-    </div>
-    <section className="settings-detail-section provider-models" aria-label={t("providers.quota.title")}>
-      <div className="provider-models-heading">
-        <h4>{t("providers.quota.title")}</h4>
-        {userId ? <IconButton size="sm" disabled={refreshing} onClick={onRefresh} label={t("providers.quota.refresh")}><RefreshCw size="sm" className={refreshing ? "spin" : undefined} aria-hidden="true" /></IconButton> : null}
-      </div>
-      {quota ? <CloudQuotaDetails quota={quota} /> : <p className="settings-detail-hint" role="status">{needsSignIn ? t("providers.quota.signIn") : refreshing ? t("providers.quota.checking") : cloudQuotaSummary(cloud)}</p>}
-      {quota && cloud?.availability !== "ready" ? <p className="settings-detail-hint" role="status">{cloud?.availability === "personal_exhausted" ? t("providers.quota.exhausted") : cloudQuotaSummary(cloud)}</p> : null}
-    </section>
-  </>;
-}
-
-function FreeCloudProviderDetail({ provider, onBack }: { provider: ProviderSummary; onBack: () => void }) {
-  const auth = useAuth();
-  const userId = auth.state.status === "signed-in" ? auth.state.user.id : undefined;
-  const [current, setCurrent] = useState(provider);
-  const [modelsRevision, setModelsRevision] = useState(0);
-  const [error, setError] = useState<string>();
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshRef = useRef<(force?: boolean) => void>(() => {});
-  useEffect(() => {
-    let active = true, sequence = 0;
-    const load = (force = false) => {
-      const revision = ++sequence;
-      setRefreshing(true);
-      return (force ? getCloudQuotas?.() ?? Promise.resolve() : Promise.resolve()).then(listProviders).then((providers) => {
-        if (!active || revision !== sequence) return;
-        setCurrent(providers.find((item) => item.id === provider.id) ?? provider);
-        setError(undefined);
-        if (force) setModelsRevision((value) => value + 1);
-      }).catch((cause) => { if (active && revision === sequence) setError(errorMessage(cause)); })
-        .finally(() => { if (active && revision === sequence) setRefreshing(false); });
-    };
-    refreshRef.current = load;
-    const stop = followProviderSettings(load);
-    return () => { active = false; stop(); };
-  }, [provider.id, userId]);
-  return <section className="settings-panel settings-provider-detail">
-    <ProviderDetailHeader provider={current} onBack={onBack}>
-      <ProviderEnableControl provider={current} onChanged={() => refreshRef.current()} />
-    </ProviderDetailHeader>
-    <FreeCloudAccount provider={current} refreshing={refreshing} onRefresh={() => refreshRef.current(true)} />
-    {error ? <p className="settings-note is-danger" role="alert">{error}</p> : null}
-    <ProviderModels key={`${provider.id}-${userId}-${modelsRevision}`} providerId={provider.id} />
   </section>;
 }
 
@@ -1176,7 +1073,7 @@ function CustomProviderDetail({ provider, onBack, onRemoved }: { provider: Provi
   const fields: Array<{ field: CustomProviderField; label: string; value: string }> = settings ? [
     { field: "apiKey", label: t("providers.apiKey"), value: settings.authentication === "api_key" ? "••••••••" : t("providers.notRequired") },
     { field: "baseUrl", label: t("providers.baseUrl"), value: settings.baseUrl },
-    { field: "api", label: t("providers.api"), value: PROVIDER_API_LABELS[settings.api] ?? settings.api },
+    ...(isDashScopeProviderPreset(settings.preset) ? [] : [{ field: "api" as const, label: t("providers.api"), value: PROVIDER_API_LABELS[settings.api] ?? settings.api }]),
   ] : [];
   // Models may override the provider URL; show one balance per distinct compatible connection.
   const balanceConnections = new Map<string, CustomProviderModel>();
@@ -1214,7 +1111,7 @@ function Native3DProviderAuthView({ provider, onBack, onCompleted }: { provider:
   const [savingKey, setSavingKey] = useState(false);
   return <section className="settings-panel settings-provider-detail">
     <ProviderDetailHeader provider={provider} description={t("providers.apiKey")} onBack={onBack}>
-      {provider.configured ? <><ProviderDeleteButton deletion={deletion} disabled={savingKey} /><ProviderEnableControl provider={provider} disabled={deletion.busy || savingKey} /></> : null}
+      {provider.configured ? <><ProviderDeleteButton deletion={deletion} disabled={savingKey} label={provider.id === "hyper3d" ? t("providers.delete.removeKey") : undefined} /><ProviderEnableControl provider={provider} disabled={deletion.busy || savingKey} /></> : null}
     </ProviderDetailHeader>
     <ProviderDeleteConfirmation provider={provider} deletion={deletion} disabled={savingKey} />
     <Native3DProviderKeyForm provider={provider} deletion={deletion} onSaved={onCompleted} onSavingChange={setSavingKey} />
@@ -1572,7 +1469,7 @@ function useProviderEndpoint(providerId: string) {
   return { supported, baseUrl, savedBaseUrl, setBaseUrl, reset: () => setBaseUrl(savedBaseUrl), dirty: baseUrl.trim() !== savedBaseUrl, loading, saving, error, save };
 }
 
-function providerDescription(provider: Pick<CatalogueProvider, "id" | "methods" | "custom" | "preset" | "managed" | "plugin" | "installs">): string {
+function providerDescription(provider: Pick<CatalogueProvider, "id" | "methods" | "custom" | "preset" | "plugin" | "installs">): string {
   if (provider.plugin) return t("providers.description.plugin", { plugin: provider.plugin.name });
   if (provider.installs) return t("providers.description.installPlugin");
   if (provider.id === "codex-cli") return t("codexImages.description");
@@ -1581,7 +1478,7 @@ function providerDescription(provider: Pick<CatalogueProvider, "id" | "methods" 
   if (provider.id === "volcengine-ark") return t("providers.description.volcengineArk");
   if (provider.id === "byteplus-modelark") return t("providers.description.byteplusModelArk");
   if (provider.id === "volcengine-tts") return t("providers.description.doubaoSpeech");
-  if (provider.managed) return t("providers.group.free");
+  if (isDashScopeProviderPreset(provider.preset)) return t(DASHSCOPE_PROVIDER_PRESETS[provider.preset].description);
   if (isLocalModelProvider(provider)) return t("providers.description.local");
   if (provider.custom) return t("providers.description.custom");
   const oauth = provider.methods.some((method) => method.type === "oauth");

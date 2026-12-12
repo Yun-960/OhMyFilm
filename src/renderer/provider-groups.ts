@@ -7,6 +7,8 @@ const POPULAR_PROVIDER_IDS = [
   "openrouter",
   "google",
   "deepseek",
+  "dashscope",
+  "dashscope-audio",
   "meshy",
   "tripo",
 ];

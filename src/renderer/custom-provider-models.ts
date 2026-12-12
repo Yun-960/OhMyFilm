@@ -58,7 +58,7 @@ export function initialCustomThinkingLevelMap(model: CustomProviderModel): Custo
 
 export function modelError(model: CustomProviderModel, enabled = false): string | undefined {
   if (!model.id.trim() || /[\s\x00-\x1f]/.test(model.id) || model.id.length > 200) return t("customProvider.errors.modelId");
-  try { normalizeModelUsages(model.usages); } catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
+  try { normalizeModelUsages(model.usages, model.id); } catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
   if (enabled && !Object.values(modelUsages(model)).some(Boolean)) return t("customProvider.errors.chooseUse", { name: model.name || model.id });
   if (modelUsages(model).language && (!Number.isSafeInteger(model.contextWindow) || model.contextWindow < 1 || model.contextWindow > 100_000_000 || !Number.isSafeInteger(model.maxTokens) || model.maxTokens < 1 || model.maxTokens > model.contextWindow)) return t("customProvider.errors.tokenLimits", { name: model.name || model.id });
   if (model.thinkingLevelMap) {

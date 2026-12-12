@@ -1,0 +1,6 @@
+{
+  "plugin.name": "制作素材管理",
+  "plugin.description": "在电影、素材画布和白模预演间复用已确认的图片、音频、视频和 GLB。",
+  "plugin.example": "为第二场复用已确认的服装和房间参考，并保留来源记录。",
+  "skill.film-asset-management.description": "整理并复用已确认的图片、音频、视频和 GLB，保持素材变体、来源和对应镜头可追溯。"
+}

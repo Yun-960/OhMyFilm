@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Frame-by-Frame Analysis",
+  "plugin.description": "Detect cuts locally, inspect selected shot frames, and annotate shot size, angle and motion.",
+  "plugin.example": "Split this project clip into shots and show the visual details that should carry across cuts."
+}

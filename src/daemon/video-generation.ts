@@ -9,6 +9,7 @@ export interface VideoGenerationInput {
   duration?: number;
   resolution?: VideoResolution;
   aspectRatio?: VideoAspectRatio;
+  generateAudio?: boolean;
 }
 
 export interface GeneratedVideo {
@@ -28,6 +29,7 @@ export interface VideoGenerationOptions {
 
 export interface VideoGenerator {
   generate(input: VideoGenerationInput, signal?: AbortSignal, options?: VideoGenerationOptions): Promise<GeneratedVideo>;
+  supportsResume?(model: VideoModelRef): Promise<boolean>;
   /** Continue a journaled provider task through the journal's resume-only guard. */
   resume?(input: VideoGenerationInput, signal: AbortSignal | undefined, journal: MediaTaskJournal): Promise<GeneratedVideo>;
 }

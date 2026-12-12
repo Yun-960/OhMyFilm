@@ -42,7 +42,11 @@ export const EXTERNAL_PROJECT_TOOLS = [
   "generate_canvas_media",
   "asset_search",
   "get_film",
+  "analyze_film_video",
+  "draft_film_storyboard",
+  "sample_film_shot",
   "save_film_storyboard",
+  "save_film_previs",
   "attach_film_asset",
   "generate_film_shot",
   "resume_film_shot",
@@ -54,7 +58,7 @@ export const EXTERNAL_PROJECT_TOOLS = [
   "fork_plugin",
 ] as const;
 
-/** Tools that call a media provider and may take minutes; they run as jobs that outlive the request. */
+/** Long-running model and media operations run as jobs that outlive the request. */
 const JOB_TOOLS = new Set<string>([
   "generate_image",
   "remove_image_background",
@@ -63,6 +67,8 @@ const JOB_TOOLS = new Set<string>([
   "animate_3d_asset",
   "generate_audio",
   "generate_canvas_media",
+  "analyze_film_video",
+  "draft_film_storyboard",
   "generate_film_shot",
   "resume_film_shot",
   "export_film",

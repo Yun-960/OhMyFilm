@@ -1,0 +1,6 @@
+{
+  "plugin.name": "音频生成",
+  "plugin.description": "按对白、环境音、音效或音乐类型选择模型，生成并保存项目音频。",
+  "plugin.example": "为当前镜头生成一条干声旁白，保留原台词。",
+  "skill.film-audio-generation.description": "使用已配置的音频模型生成对白、旁白、环境音、音效或配乐，并把结果关联到相应镜头。"
+}

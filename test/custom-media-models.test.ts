@@ -9,6 +9,7 @@ import { ProjectManager } from "../src/daemon/projects.js";
 import { ProviderModelSettingsStore } from "../src/daemon/provider-model-settings.js";
 import { defaultImageSettings, defaultModel3DSettings, defaultVideoSettings } from "../src/shared/custom-models.js";
 import type { CustomProviderModel, SaveCustomProviderRequest, ToolId } from "../src/shared/contracts.js";
+import { wavFixture } from "./audio-fixtures.js";
 import { canvasReference, generateOnCanvas, TINY_PNG } from "./canvas-generation.js";
 
 const directories: string[] = [];
@@ -30,7 +31,7 @@ async function fixture(request: typeof fetch = vi.fn(async () => Response.json({
   await writeFile(path.join(directory, "agent-runtimes.json"), JSON.stringify({ runtimes: { "codex-cli": { binaryPath: path.join(directory, "missing-codex") } } }));
   const runtime = await ModelRuntime.create({ authPath: path.join(directory, "auth.json"), modelsPath: path.join(directory, "models.json"), modelsStorePath: path.join(directory, "catalog.json"), allowModelNetwork: false });
   const app = createApp({ dataDirectory: directory, piAgentDirectory: directory, createModelRuntime: async () => runtime,
-    imageFetch: request, videoFetch: request, model3DFetch: request, modelDiscoveryFetch: request });
+    imageFetch: request, videoFetch: request, audioFetch: request, model3DFetch: request, modelDiscoveryFetch: request });
   apps.push(app);
   const save = async (models: CustomProviderModel[], overrides: Partial<SaveCustomProviderRequest> = {}) => {
     const result = await app.inject({ method: "POST", url: "/settings/models/providers/custom", payload: { ...connection, modelConfigurationVersion: 2, models, ...overrides } });
@@ -54,6 +55,35 @@ async function generate(app: ReturnType<typeof createApp>, tool: ToolId, payload
 }
 
 describe("unified custom media models", () => {
+  it("connects Alibaba audio, keeps the key separate and generates a Canvas voice asset", async () => {
+    const baseUrl = "https://studio.cn-beijing.maas.aliyuncs.com/api/v1";
+    const resultUrl = "https://dashscope-result.oss-cn-beijing.aliyuncs.com/take.wav";
+    const audioFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ request_id: "alibaba-take", output: { audio: { url: resultUrl } } }))
+      .mockResolvedValueOnce(new Response(Uint8Array.from(wavFixture(1, 24000))));
+    const { app, runtime, directory, save } = await fixture(audioFetch);
+    const settings = { ...connection, name: "Model Studio Audio", preset: "dashscope-audio", baseUrl } as const;
+    const discovery = await app.inject({ method: "POST", url: "/settings/models/providers/discover", payload: settings });
+    expect(discovery.statusCode, discovery.body).toBe(200);
+    const { id } = await save(discovery.json<{ models: CustomProviderModel[] }>().models, settings);
+    expect(runtime.getModels(id)).toEqual([]);
+    expect((await app.inject({ method: "GET", url: "/settings/providers" })).json()).toContainEqual(expect.objectContaining({ id, preset: "dashscope-audio", capabilities: ["audio"] }));
+    expect((await app.inject({ method: "GET", url: `/audio-providers/${id}/voices` })).json().voices[0].id).toBe("longanlingxin_v3.1");
+
+    const model = { provider: id, id: "qwen-audio-3.1-tts-plus" };
+    expect((await app.inject({ method: "PUT", url: "/audio-models/speech/default", payload: model })).statusCode).toBe(204);
+    const defaultModel = (await app.inject({ method: "GET", url: "/audio-models/catalog" })).json().defaultModels.speech;
+    expect(defaultModel).toEqual(model);
+    const job = await (await generateOnCanvas(app, "audio", {
+      prompt: "今晚还会下雨。", kind: "speech", voiceId: "xunanchuan_v3.1", output: { format: "wav", sampleRate: 24000 },
+    })).finished();
+    expect(job.status, job.error).toBe("succeeded");
+    expect(job.assetId).toBeTruthy();
+    expect(audioFetch.mock.calls.map(([url]) => String(url))).toEqual([`${baseUrl}/services/audio/tts/SpeechSynthesizer`, resultUrl]);
+    expect(audioFetch.mock.calls[0]?.[1]?.headers).toMatchObject({ authorization: `Bearer ${connection.apiKey}` });
+    expect(await readFile(path.join(directory, "model-visibility.json"), "utf8")).not.toContain(connection.apiKey);
+  });
+
   it("saves a GPT Image default and sends all 16 references through the generation route", async () => {
     const request = vi.fn<typeof fetch>(async () => Response.json({ data: [{ b64_json: Buffer.from("generated").toString("base64") }] }));
     const { app, save } = await fixture(request);

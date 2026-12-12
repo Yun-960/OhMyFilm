@@ -2,8 +2,12 @@ import type { BackgroundRemovalModel, TextEffort } from "../shared/contracts.js"
 import { defaultAudioModelForKind } from "./canvas-audio-selection.js";
 import { followCanvasChanges } from "./canvas-sync.js";
 import { CanvasImageCrop } from "./canvas-image-crop.js";
-import { MEDIA_TOOL_GROUPS, isMultiImageOperation, type CanvasMediaToolbarAction } from "../shared/media-tools.js";
-import { CanvasLayerEditor, CanvasVideoFrameEditor, type CanvasLayerSetting } from "./canvas-media-editors.js";
+import { DEFAULT_IMAGE_GRADE, IMAGE_GRADE_CONTROLS, MEDIA_TOOL_GROUPS, isMultiImageOperation, type CanvasMediaToolbarAction } from "../shared/media-tools.js";
+import { CanvasImageGradeEditor, CanvasLayerEditor, CanvasVideoFrameEditor, type CanvasLayerSetting } from "./canvas-media-editors.js";
+import { CanvasMultiAngleDialog, type ViewpointDraft } from "./canvas-multi-angle-dialog.js";
+import { CanvasGenerationQueue, type CanvasQueueNode, type CanvasQueuePlan, type CanvasQueueProgress } from "./canvas-generation-queue.js";
+import { CanvasSubmissionHistory } from "./canvas-submission-history.js";
+import { referenceAnglePrompt } from "../shared/canvas-reference-angle.js";
 import { workspaceVersion } from "./workspace-version.js";
 import { CanvasTableNode, type CanvasTables } from "./canvas-table-node.js";
 import {
@@ -20,6 +24,7 @@ import {
   Film,
   Folder,
   FolderPlus,
+  History,
   Image as ImageIcon,
   Spinner,
   Library,
@@ -348,6 +353,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   const rememberedSettings = useRef<RememberedSettings>({});
   const [viewedAsset, setViewedAsset] = useState<ViewableCanvasAsset>();
   const [cropNodeId, setCropNodeId] = useState<string>();
+  const [multiAngleSource, setMultiAngleSource] = useState<{ nodeId: string; assetId: string }>();
   const [mediaToolDialog, setMediaToolDialog] = useState<{ operation: DialogMediaOperation; assetIds: string[] }>();
   const [mediaToolBusy, setMediaToolBusy] = useState(false);
   // The latest Check pixel art result, shown in its own dialog.
@@ -391,6 +397,9 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   )) : [];
   const [batchExecuting, setBatchExecuting] = useState(false);
   const batchRun = useRef<AbortController | undefined>(undefined);
+  const [generationPanel, setGenerationPanel] = useState<"queue" | "history">();
+  const [queueActive, setQueueActive] = useState(false);
+  const [queueProgress, setQueueProgress] = useState<CanvasQueueProgress>({});
   const [regenerateConfirm, setRegenerateConfirm] = useState<string>();
   useEffect(() => () => { batchRun.current?.abort(); }, [storage, closing]);
   const selectedMediaNodes = selectedNodes.filter((node) => {
@@ -955,6 +964,27 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     }
   }
 
+  function appendSelectedReferences(targetId: string): void {
+    if (hidden || resolving || conflicted || nodeBusy(targetId)) return;
+    const current = nodesRef.current;
+    let next = current;
+    for (const source of selectedNodes) {
+      const target = next.find((node) => node.id === targetId);
+      if (!target) return;
+      const relation = connectionRelation(source, target, OUTPUT_HANDLE, next, canvasAssets, imageModels, model3DModels, audioModels, pluginNodes);
+      // Unlike a single drag, a batch only appends to reference lists.
+      if (!relation || relation === "prompt" || relation === "model-reference") continue;
+      const connected = connectCanvasNodes(next, source.id, target.id, relation, pluginInputIds(target, pluginNodes));
+      if (!canvasChainHasCycle(connected.map((node) => toAssetCanvasNode(node, model3DModels)), target.id)) next = connected;
+    }
+    if (next !== current) {
+      commitPendingHistory();
+      setNodes(next);
+    } else {
+      setActionNotice(t("assetCanvas.noSelectedReferences"));
+    }
+  }
+
   function nodeBusy(id: string): boolean {
     const node = nodes.find((candidate) => candidate.id === id);
     return canvasJobs[id]?.status === "running" || startingCanvasNodes.has(id) || generatingTextNodeIds.has(id) ||
@@ -1282,21 +1312,58 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     setMarqueeSelectedIds(new Set());
   }
 
-  async function executeGroup(): Promise<void> {
-    if (batchRun.current || closing || !executableGroupNodes.length) return;
-    const plan = canvasGroupExecutionPlan(executableGroupNodes.map((node) => toAssetCanvasNode(node, model3DModels)));
-    if (!plan) { setActionNotice(t("assetCanvas.groupDependencyCycle")); return; }
+  function queueNodes(): CanvasQueueNode[] {
+    return orderedCanvasNodes(nodes).flatMap((node): CanvasQueueNode[] => node.type === "image" && !node.data.sourceInput || node.type === "video" || node.type === "audio"
+      ? [{ id: node.id, kind: node.type, title: canvasNodeTitle(toAssetCanvasNode(node, model3DModels)), busy: nodeBusy(node.id), complete: canvasJobs[node.id]?.status === "succeeded" }]
+      : []);
+  }
+
+  function executeQueue(queue: CanvasQueuePlan): void {
+    const chosen = queue.ids.flatMap((id) => {
+      const node = nodesRef.current.find((item) => item.id === id);
+      return node && !nodeBusyRef.current(id) ? [node] : [];
+    });
+    void executeGroup(chosen, queue);
+  }
+
+  async function executeGroup(generators = executableGroupNodes, queue?: CanvasQueuePlan): Promise<void> {
+    if (batchRun.current || closing || !generators.length) return;
+    const plan = canvasGroupExecutionPlan(generators.map((node) => toAssetCanvasNode(node, model3DModels)));
+    if (!plan) {
+      const error = t("assetCanvas.groupDependencyCycle");
+      setActionNotice(error);
+      if (queue) setQueueProgress(Object.fromEntries(generators.map((node) => [node.id, { status: "failed", error }])));
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
+    const origin = storageRef.current;
+    const ownedJobs = new Set<string>();
+    function cancelJob(id: string) {
+      void origin.cancel(id).catch((cause: unknown) => {
+        if (mounted.current && storageRef.current === origin) setActionNotice(errorMessage(cause));
+      });
+    }
+    const stopOwned = () => { for (const id of ownedJobs) cancelJob(id); };
+    if (queue) signal.addEventListener("abort", stopOwned, { once: true });
     batchRun.current = controller;
     setActionNotice(undefined);
     setBatchExecuting(true);
+    if (queue) {
+      setQueueActive(true);
+      setQueueProgress(Object.fromEntries(plan.map(({ node }) => [node.id, { status: "waiting" }])));
+    }
+    function progress(id: string, status: CanvasQueueProgress[string]["status"], error?: string) {
+      if (queue && mounted.current && storageRef.current === origin) setQueueProgress((current) => ({ ...current, [id]: { status, error } }));
+    }
     const failed = new Set<string>();
     const failures: string[] = [];
     const completed = new Set<string>();
     const pending = new Map(plan.map((item) => [item.node.id, item]));
     const running = new Map<string, Promise<void>>();
     const execute = async (item: (typeof plan)[number]) => {
+      const id = item.node.id;
+      progress(id, "running");
       try {
         if (signal.aborted) return;
         if (item.dependencies.some((id) => failed.has(id))) throw new Error(t("assetCanvas.groupDependencyFailed"));
@@ -1310,28 +1377,37 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
           const effort = listed ? textEffort(listed, node.data, textDefaults) : { ...(node.data.reasoningLevel ? { reasoningLevel: node.data.reasoningLevel } : {}), ...(node.data.nativeReasoningLevel ? { nativeReasoningLevel: node.data.nativeReasoningLevel } : {}) };
           await generateTextNode(node, model, effort, true, signal);
         } else {
-          const job = await generateMedia(node, true, signal);
+          const job = await generateMedia(node, true, signal, queue ? (current) => {
+            if (current.status !== "running") return;
+            if (signal.aborted) cancelJob(current.id);
+            else ownedJobs.add(current.id);
+          } : undefined);
           if (signal.aborted) return;
           if (!job) throw new Error(t("assetCanvas.groupNodeUnavailable"));
           const result = await waitForGroupJob(job, signal);
+          ownedJobs.delete(job.id);
           if (result.status !== "succeeded") throw new Error(result.error || t("assetCanvas.groupGenerationFailed"));
           // The daemon has persisted the output. Merge it before releasing dependents.
           if (signal.aborted) return;
           await sync();
         }
+        progress(id, signal.aborted ? "cancelled" : "succeeded");
       } catch (cause) {
         if (signal.aborted) return;
-        failed.add(item.node.id);
-        failures.push(`${canvasNodeTitle(item.node)}: ${errorMessage(cause)}`);
+        const error = errorMessage(cause);
+        failed.add(id);
+        failures.push(`${canvasNodeTitle(item.node)}: ${error}`);
+        progress(id, "failed", error);
       } finally {
-        completed.add(item.node.id);
+        if (signal.aborted) progress(id, "cancelled");
+        completed.add(id);
       }
     };
     try {
       while (pending.size || running.size) {
-        if (signal.aborted) return;
+        if (signal.aborted || queue?.stopOnError && failures.length) break;
         for (const [id, item] of pending) {
-          if (running.size >= GROUP_GENERATION_CONCURRENCY) break;
+          if (running.size >= (queue?.concurrency ?? GROUP_GENERATION_CONCURRENCY)) break;
           if (!item.dependencies.every((dependency) => completed.has(dependency))) continue;
           pending.delete(id);
           const operation = execute(item).finally(() => { running.delete(id); });
@@ -1340,11 +1416,17 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         // Refill a slot as soon as one node finishes, including newly ready dependents.
         await Promise.race(running.values());
       }
+      for (const id of pending.keys()) progress(id, signal.aborted ? "cancelled" : "skipped");
+      if (queue) await Promise.allSettled(running.values());
       if (failures.length) setActionNotice(failures.join("\n"));
     } finally {
+      signal.removeEventListener("abort", stopOwned);
       if (batchRun.current === controller) {
         batchRun.current = undefined;
-        if (mounted.current) setBatchExecuting(false);
+        if (mounted.current) {
+          setBatchExecuting(false);
+          if (queue) setQueueActive(false);
+        }
       }
     }
   }
@@ -1603,6 +1685,10 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       startAiImageCutout(targets[0]!);
       return;
     }
+    if (operation === "reference-angle") {
+      if (targets.length === 1 && ids[0]) setMultiAngleSource({ nodeId: targets[0]!.id, assetId: ids[0] });
+      return;
+    }
     if (operation === "crop-image") { setCropNodeId(targets[0]!.id); return; }
     setCropNodeId(undefined);
     if (operation === "transcribe-audio") {
@@ -1679,6 +1765,42 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     const flow = flowInstance.current;
     void flow?.setCenter(node.position.x + 220, node.position.y + 220, { zoom: Math.min(flow.getViewport().zoom, 1), duration: 300 });
     void generateMedia(node);
+  }
+
+  function createReferenceViews(
+    source: { nodeId: string; assetId: string },
+    views: readonly ViewpointDraft[],
+    model: ImageModel,
+    output: ImageModel["generationOptions"][number] | undefined,
+    generate: boolean,
+  ): void {
+    const current = nodesRef.current;
+    if (current.length + views.length > MAX_ASSET_CANVAS_NODES) {
+      setMultiAngleSource(undefined);
+      setActionNotice(t("assetCanvas.canvasFull"));
+      return;
+    }
+    const from = current.find((node) => node.id === source.nodeId);
+    const sourceAt = from ? canvasAbsolutePosition(from, current) : { x: 0, y: 0 };
+    const block = { width: views.length * 480 - 40, height: 520 };
+    const start = snapCanvasPosition(findCanvasFreeArea(current, block, { x: sourceAt.x + (from?.measured?.width ?? 440) + 60, y: sourceAt.y }));
+    const created = views.map(({ title, angle }, index): AssetCanvasFlowNode => {
+      const node = createFlowNode("image", { x: start.x + index * 480, y: start.y }, [model], videoModels, defaultTextModel);
+      return { ...node, title, selected: views.length === 1, data: {
+        ...node.data, prompt: referenceAnglePrompt(angle),
+        ...(output ? { aspectRatio: output.aspectRatio, resolution: output.resolution } : {}),
+        // Use the exact take selected in the dialog even if the source node later regenerates.
+        images: [{ type: "library", assetId: source.assetId }],
+      } };
+    });
+    commitPendingHistory();
+    flushSync(() => setNodes((previous) => [...previous.map((node) => node.selected ? { ...node, selected: false } : node), ...created]));
+    setSelectedAssetEdgeId(undefined);
+    setMultiAngleSource(undefined);
+    const flow = flowInstance.current;
+    if (created.length > 1) void flow?.fitBounds({ ...start, ...block }, { padding: 0.15, duration: 300 });
+    else void flow?.setCenter(start.x + 220, start.y + 220, { zoom: Math.min(flow.getViewport().zoom, 1), duration: 300 });
+    if (generate && created[0]) void generateMedia(created[0]);
   }
 
   async function executeMediaTool(operation: CanvasMediaOperation, assetIds: string[], toolOptions: Record<string, unknown>): Promise<void> {
@@ -1921,7 +2043,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     }
   }
 
-  async function generateMedia(node: AssetCanvasFlowNode, propagateError = false, signal?: AbortSignal): Promise<ToolJob | undefined> {
+  async function generateMedia(node: AssetCanvasFlowNode, propagateError = false, signal?: AbortSignal, onSubmitted?: (job: ToolJob) => void): Promise<ToolJob | undefined> {
     const running = canvasJobsRef.current[node.id];
     if (running?.status === "running") return propagateError ? running : undefined;
     if (startingCanvasNodesRef.current.has(node.id)) {
@@ -1938,9 +2060,11 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       await flush();
       signal?.throwIfAborted();
       const job = await targetStorage.generate(node.id);
+      const observed = observedGroupJobs.current.get(job.id) ?? job;
+      onSubmitted?.(observed);
+      if (mounted.current && storageRef.current === targetStorage) setCanvasJobs((current) => ({ ...current, [node.id]: observed }));
       signal?.throwIfAborted();
-      setCanvasJobs((current) => ({ ...current, [node.id]: job }));
-      return job;
+      return observed;
     } catch (error) {
       if (!signal?.aborted) setGenerationError({ nodeId: node.id, message: errorMessage(error) });
       if (propagateError) throw error;
@@ -2392,6 +2516,10 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
               connectionDragThreshold={CANVAS_CONNECTION_DRAG_THRESHOLD}
               nodeTypes={CANVAS_NODE_TYPES}
               onInit={(instance) => { flowInstance.current = instance; }}
+              selectionAction={<>
+                <button type="button" data-tooltip={t("assetCanvas.generationQueue.title")} aria-label={t("assetCanvas.generationQueue.title")} onClick={() => setGenerationPanel("queue")}><Layers3 size="md" /></button>
+                <button type="button" data-tooltip={t("assetCanvas.submissionHistory.title")} aria-label={t("assetCanvas.submissionHistory.title")} onClick={() => setGenerationPanel("history")}><History size="md" /></button>
+              </>}
               addControl={<AssetCanvasAddControl
                 project={project}
                 pluginCanvas={pluginCanvas}
@@ -2504,6 +2632,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
             onClose={() => setCanvasContextMenu(undefined)}
             onRegenerate={contextMenuNode && canRegenerateFrom(boardNodes, contextMenuNode.id) && !nodeBusy(contextMenuNode.id) ? () => void regenerateFrom(contextMenuNode.id) : undefined}
             onBatch={contextMenuNode && canRunWithImages(boardNodes, contextMenuNode.id) ? () => setBatchSourceId(contextMenuNode.id) : undefined}
+            onBatchConnect={contextMenuNode?.selected && selectedNodes.length > 1 && canPickReferences(contextMenuNode.id) ? () => appendSelectedReferences(contextMenuNode.id) : undefined}
             onDetails={contextMenuNode ? () => setNodeDetails({ id: contextMenuNode.id, title: contextMenuNode.type === "group" ? contextMenuNode.data.name ?? "" : contextMenuNode.title ?? "", description: contextMenuNode.description ?? "" }) : undefined}
             onUngroup={ungroupSelection}
             onUndo={undoEditorChange}
@@ -2542,7 +2671,15 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       /> : null}
       {sentAsset ? <SendToProjectDialog from={sentAsset.from} name={sentAsset.name} onClose={() => setSentAsset(undefined)} /> : null}
       {pixelCheck ? <PixelArtCheckDialog {...pixelCheck} onClose={() => setPixelCheck(undefined)} /> : null}
+      {multiAngleSource ? <CanvasMultiAngleDialog
+        assetId={multiAngleSource.assetId}
+        models={imageModels}
+        preferredModel={defaultImageModel ?? rememberedSettings.current.image?.model}
+        onClose={() => setMultiAngleSource(undefined)}
+        onCreate={(views, model, output, generate) => createReferenceViews(multiAngleSource, views, model, output, generate)}
+      /> : null}
       {mediaToolDialog ? <MediaToolDialog
+        projectId={projectId}
         operation={mediaToolDialog.operation}
         key={mediaToolDialog.operation}
         assetIds={mediaToolDialog.assetIds}
@@ -2552,6 +2689,9 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         onSubmit={(options, orderedIds) => void executeMediaTool(mediaToolDialog.operation, orderedIds, options)}
       /> : null}
       {folderPrompt ? createPortal(<FolderImportDialog folders={folderPrompt.folders} onAnswer={folderPrompt.answer} />, window.document.body) : null}
+      {generationPanel === "queue" ? <CanvasGenerationQueue nodes={queueNodes()} selectedIds={selectedNodes.map((node) => node.id)} active={queueActive} available={!batchExecuting && !closing} progress={queueProgress}
+        onClose={() => setGenerationPanel(undefined)} onStart={executeQueue} onStop={() => batchRun.current?.abort()} /> : null}
+      {generationPanel === "history" ? <CanvasSubmissionHistory projectId={project.id} onClose={() => setGenerationPanel(undefined)} /> : null}
       {batchSourceId ? <MediaPicker title={t("assetCanvas.batchTitle")} projectId={project.id} accept={isBatchImage}
         multiple={{ min: 2, max: 10, action: (count) => t("assetCanvas.batchAction", { count, runs: count * canvasDownstream(boardNodes, batchSourceId).filter(canvasNodeRuns).length }), onSubmit: (picked) => {
           const source = batchSourceId;
@@ -2630,7 +2770,7 @@ function MediaCanvasToolbar({ mediaType, imageCount, isGif, busy, menuBelow, onO
       {extra}
     </div> : null}
   </div>;
-  const operation = (id: CanvasMediaToolbarAction) => ({ id, label: t(`assetCanvas.mediaTools.${id}`), title: id === "ai-image-cutout" ? t("assetCanvas.mediaTools.aiImageCutoutHint") : id === "fix-pixel-art" ? t("assetCanvas.mediaTools.fixPixelArtHint") : id === "check-pixel-art" ? t("assetCanvas.mediaTools.checkPixelArtHint") : undefined, onClick: () => onOpen(id), disabled: (isMultiImageOperation(id) && imageCount < 2) || (id === "extract-gif-frames" && !isGif) });
+  const operation = (id: CanvasMediaToolbarAction) => ({ id, label: t(`assetCanvas.mediaTools.${id}`), title: id === "ai-image-cutout" ? t("assetCanvas.mediaTools.aiImageCutoutHint") : id === "fix-pixel-art" ? t("assetCanvas.mediaTools.fixPixelArtHint") : id === "check-pixel-art" ? t("assetCanvas.mediaTools.checkPixelArtHint") : undefined, onClick: () => onOpen(id), disabled: (isMultiImageOperation(id) && imageCount < 2) || (id === "reference-angle" && (imageCount !== 1 || isGif)) || (id === "extract-gif-frames" && !isGif) });
   return <div ref={toolbar} className="asset-media-toolbar" role="toolbar" aria-label={t("assetCanvas.mediaTools.toolbar") } onPointerDown={(event) => event.stopPropagation()}>
     {onGroup ? <button className="asset-media-toolbar-button" type="button" onClick={onGroup}><Layers3 size="md" /><span>{t("assetCanvas.createGroup")}</span></button> : null}
     {onUngroup ? <button className="asset-media-toolbar-button" type="button" onClick={onUngroup}><Layers3 size="md" /><span>{t("assetCanvas.ungroup")}</span></button> : null}
@@ -2760,7 +2900,8 @@ function MediaCanvasToolbarOverlay({ node, nodes, canvasElement, mediaType, imag
   </NodeToolbar>;
 }
 
-function MediaToolDialog({ operation, assetIds, busy, error, onClose, onSubmit }: {
+function MediaToolDialog({ projectId, operation, assetIds, busy, error, onClose, onSubmit }: {
+  projectId: string;
   operation: DialogMediaOperation;
   assetIds: string[];
   busy: boolean;
@@ -2776,11 +2917,14 @@ function MediaToolDialog({ operation, assetIds, busy, error, onClose, onSubmit }
   const [format, setFormat] = useState(operation === "compose-video" ? "mp4" : "png");
   const [orderedIds, setOrderedIds] = useState(assetIds);
   const [layers, setLayers] = useState<CanvasLayerSetting[]>(() => assetIds.map((assetId) => ({ assetId, x: 0, y: 0, scale: 1, opacity: 1, visible: true })));
+  const [imageGrade, setImageGrade] = useState(DEFAULT_IMAGE_GRADE);
   const [selectedFrames, setSelectedFrames] = useState<number[]>([]);
   const [videoPreviewUnavailable, setVideoPreviewUnavailable] = useState(false);
   const [showVideoRange, setShowVideoRange] = useState(false);
   const [showFrameSelection, setShowFrameSelection] = useState(false);
-  const needsPreview = operation === "compose-image-layers" || operation === "video-frame-strip";
+  const gradingImage = operation === "grade-image";
+  const gradeChanged = IMAGE_GRADE_CONTROLS.some(({ key }) => imageGrade[key] !== DEFAULT_IMAGE_GRADE[key]);
+  const needsPreview = gradingImage || operation === "compose-image-layers" || operation === "video-frame-strip";
   const sourcePreview = useWorkspaceAssetUrl(undefined, "", 0, needsPreview ? assetIds[0] : undefined);
   const title = t(`assetCanvas.mediaTools.${operation}`);
   const field = (label: string, value: string, setValue: (value: string) => void, props: { min?: number; max?: number; step?: number; required?: boolean } = {}) => (
@@ -2790,6 +2934,10 @@ function MediaToolDialog({ operation, assetIds, busy, error, onClose, onSubmit }
     event.preventDefault();
     const value: Record<string, unknown> = {};
     const number = (raw: string): number | undefined => raw.trim() ? Number(raw) : undefined;
+    if (gradingImage) {
+      if (gradeChanged && sourcePreview.url) onSubmit(imageGrade, orderedIds);
+      return;
+    }
     if (operation === "compose-image-layers") { value.width = Number(width); value.height = Number(height); value.layers = layers.map(({ x, y, scale, opacity, visible }) => ({ x, y, scale, opacity, visible })); }
     if (operation === "video-frame-strip") {
       value.fps = number(fps);
@@ -2803,9 +2951,13 @@ function MediaToolDialog({ operation, assetIds, busy, error, onClose, onSubmit }
     onSubmit(value, operation === "compose-image-layers" ? layers.map((layer) => layer.assetId) : orderedIds);
   }
   return <div className="asset-media-tool-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <form className={`ui-dialog asset-media-tool-dialog${operation === "compose-image-layers" || operation === "video-frame-strip" ? " is-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} onSubmit={submit}>
+    <form className={`ui-dialog asset-media-tool-dialog${needsPreview ? " is-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} onSubmit={submit}>
       <div className="ui-dialog-head"><h2 className="ui-dialog-title">{title}</h2><IconButton size="sm" label={t("common.close")} className="ui-dialog-close" onClick={onClose} disabled={busy}><X size="md" /></IconButton></div>
       <div className="asset-media-tool-body">
+      {gradingImage ? <>
+        <CanvasAssetRecovery preview={sourcePreview} />
+        <CanvasImageGradeEditor projectId={projectId} assetId={assetIds[0]!} sourceUrl={sourcePreview.url} grade={imageGrade} changed={gradeChanged} onChange={setImageGrade} disabled={busy} />
+      </> : null}
       {operation === "compose-image-layers" ? <p className="asset-media-tool-input-count">{t("assetCanvas.mediaTools.inputCount", { count: assetIds.length })}</p> : null}
       {operation === "compose-gif" || operation === "compose-video" ? <>
         <div className="asset-media-frame-heading"><strong>{t("assetCanvas.mediaTools.frameOrder")}</strong><span>{t("assetCanvas.mediaTools.inputCount", { count: assetIds.length })}</span></div>
@@ -2895,7 +3047,7 @@ function MediaToolDialog({ operation, assetIds, busy, error, onClose, onSubmit }
       {operation === "compose-video" ? <label><span>{t("assetCanvas.mediaTools.format")}</span><select value={format} onChange={(event) => setFormat(event.target.value)}><option value="mp4">MP4</option></select></label> : null}
       {error ? <p className="asset-media-tool-error" role="alert">{error}</p> : null}
       </div>
-      <div className="ui-dialog-footer"><Button onClick={onClose} disabled={busy}>{t("common.cancel")}</Button><Button type="submit" variant="primary" icon={busy ? <Spinner size="sm" /> : undefined} disabled={busy || (operation === "video-frame-strip" && showFrameSelection && !videoPreviewUnavailable && !selectedFrames.length) || (operation === "compose-image-layers" && (!width || !height || layers.every((layer) => !layer.visible)))}>{t(busy ? "assetCanvas.mediaTools.running" : "assetCanvas.mediaTools.run")}</Button></div>
+      <div className="ui-dialog-footer"><Button onClick={onClose} disabled={busy}>{t("common.cancel")}</Button><Button type="submit" variant="primary" icon={busy ? <Spinner size="sm" /> : undefined} disabled={busy || (gradingImage && (!gradeChanged || !sourcePreview.url)) || (operation === "video-frame-strip" && showFrameSelection && !videoPreviewUnavailable && !selectedFrames.length) || (operation === "compose-image-layers" && (!width || !height || layers.every((layer) => !layer.visible)))}>{t(busy ? "assetCanvas.mediaTools.running" : gradingImage ? "assetCanvas.mediaTools.grade.save" : "assetCanvas.mediaTools.run")}</Button></div>
     </form>
   </div>;
 }
@@ -3189,6 +3341,7 @@ function AssetCanvasContextMenu({
   onDetails,
   onRegenerate,
   onBatch,
+  onBatchConnect,
   pluginTarget,
 }: {
   pluginCanvas: ProjectPluginCanvas;
@@ -3220,6 +3373,7 @@ function AssetCanvasContextMenu({
   onDetails?: () => void;
   onRegenerate?: () => void;
   onBatch?: () => void;
+  onBatchConnect?: () => void;
   /** The node, for the project's plugins' entries (`canvas.node`). */
   pluginTarget?: PluginCommandTarget;
 }) {
@@ -3264,6 +3418,7 @@ function AssetCanvasContextMenu({
     [
       onRegenerate ? <button type="button" role="menuitem" key="regenerate" onClick={() => run(onRegenerate)}><RefreshCw size="sm" /><span>{t("assetCanvas.regenerateFrom")}</span></button> : null,
       onBatch ? <button type="button" role="menuitem" key="batch" onClick={() => run(onBatch)}><Layers3 size="sm" /><span>{t("assetCanvas.batchRun")}</span></button> : null,
+      onBatchConnect ? <button type="button" role="menuitem" key="batch-connect" onClick={() => run(onBatchConnect)}><Layers3 size="sm" /><span>{t("assetCanvas.connectSelectedReferences")}</span></button> : null,
     ],
     [
       <button type="button" role="menuitem" key="copy" disabled={nodeActionsDisabled} onClick={() => run(onCopy)}><Copy size="sm" /><span>{t("assetCanvas.copyNode")}</span><kbd>{shortcut("c")}</kbd></button>,

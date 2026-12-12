@@ -1,7 +1,9 @@
 import { usesModel3DPresets } from "../shared/model3d-presets.js";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { AGENT_REASONING_LEVELS, CUSTOM_MODEL_APIS, type DiscoveredProviderModels, type DiscoveredProviderModel, type CustomModelUsages, type CustomProviderDetails, type CustomProviderModel, type SaveCustomProviderRequest, type CustomProviderPreset } from "../shared/contracts.js";
-import { defaultModel3DSettings, modelUsageList, modelUsages } from "../shared/custom-models.js";
+import { defaultModel3DSettings, defaultVideoSettings, modelUsageList, modelUsages } from "../shared/custom-models.js";
+import { DASHSCOPE_WORKSPACE_EXAMPLE } from "../shared/dashscope-video.js";
+import { DASHSCOPE_PROVIDER_PRESETS, dashScopeProviderSetup, isDashScopeProviderPreset } from "./dashscope-provider-presets.js";
 import { CustomModelUsageFields } from "./custom-model-usage-fields.js";
 import { automaticThinkingLevelMap, supportedReasoningLevels } from "../shared/reasoning.js";
 import { reasoningLabel } from "./reasoning-label.js";
@@ -27,7 +29,7 @@ const emptyModel = (provider: Pick<SaveCustomProviderRequest, "api" | "preset">)
 
 /** A model someone types an ID for: a 3D model on a 3D service, otherwise a language model. */
 export function typedModel(provider: Pick<SaveCustomProviderRequest, "api" | "preset" | "baseUrl">, id: string): CustomProviderModel {
-  const usages: CustomModelUsages = usesModel3DPresets(provider.baseUrl, provider.preset)
+  const usages: CustomModelUsages = provider.preset === "dashscope" ? { video: defaultVideoSettings("dashscope-video", id) } : usesModel3DPresets(provider.baseUrl, provider.preset)
     ? { "3d": defaultModel3DSettings("standard", provider.preset === "tripo" ? "tripo" : provider.preset === "hyper3d" ? "hyper3d" : "meshy") }
     : { language: true };
   return { ...emptyModel(provider), id, name: id, usages };
@@ -48,7 +50,10 @@ export function addTypedModel(rows: ModelRow[], model: CustomProviderModel): { r
 
 /** Uses other than language get a tag: on a chat service nearly every model is a language model. */
 export function usageTags(model: CustomProviderModel): string[] {
-  return modelUsageList(model).filter((usage) => usage !== "language").map((usage) => t(`capability.${usage}`));
+  return modelUsageList(model).filter((usage) => usage !== "language").map((usage) => {
+    if (usage === "audio" && model.usages?.audio) return t(model.usages.audio.protocol === "dashscope-tts" ? "modelUsage.dashscopeVoice" : "modelUsage.dashscopeSound");
+    return t(`capability.${usage}`);
+  });
 }
 
 export type CustomProviderField = "name" | "baseUrl" | "api" | "apiKey";
@@ -93,7 +98,8 @@ export function CustomProviderForm({ settings, initialProvider, initialFocus = "
   const [lastDiscovery, setLastDiscovery] = useState<DiscoveredProviderModels>();
   const [fetching, setFetching] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string>();
-  const usesPresets = usesModel3DPresets(form.baseUrl, form.preset);
+  const dashscope = isDashScopeProviderPreset(form.preset) ? DASHSCOPE_PROVIDER_PRESETS[form.preset] : undefined;
+  const usesPresets = dashscope || usesModel3DPresets(form.baseUrl, form.preset);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   closeRef.current = onClose;
@@ -134,6 +140,14 @@ export function CustomProviderForm({ settings, initialProvider, initialFocus = "
 
   function connectionValid(): boolean {
     return Boolean(nameInput.current?.reportValidity() && endpointInput.current?.reportValidity() && (!keyInput.current || keyInput.current.reportValidity()));
+  }
+
+  function toggleDashScope(): void {
+    cancelDiscovery();
+    setDiscoveryError(undefined);
+    setRows([]);
+    setForm(dashscope ? { name: "", baseUrl: "", api: "openai-completions", authentication: "api_key" } : dashScopeProviderSetup("dashscope"));
+    endpointInput.current?.focus();
   }
 
   /** Lists the service's models and moves on to choosing them; on failure the error stays here. */
@@ -249,16 +263,17 @@ export function CustomProviderForm({ settings, initialProvider, initialFocus = "
   const backLabel = choosing ? t("common.back") : t("common.cancel");
 
   const connection = <fieldset className="project-settings-section" disabled={saving}>
+    {!settings && !initialProvider ? <div><Button size="sm" variant="ghost" onClick={toggleDashScope}>{t(dashscope ? "customProvider.useGeneric" : "customProvider.useDashScope")}</Button></div> : null}
     <label><span>{t("models.displayName")}</span><input ref={nameInput} value={form.name} onChange={(event) => field("name", event.target.value)} placeholder={t("customProvider.namePlaceholder")} maxLength={100} required autoComplete="off" /></label>
-    <label><span>{t("providers.baseUrl")}</span><input ref={endpointInput} type="url" value={form.baseUrl} onChange={(event) => field("baseUrl", event.target.value)} placeholder="https://api.example.com/v1" required autoComplete="off" spellCheck={false} /><small>{t("customProvider.baseUrlHint")}</small></label>
-    <div className="project-settings-field-row">
+    <label><span>{t("providers.baseUrl")}</span><input ref={endpointInput} type="url" value={form.baseUrl} onChange={(event) => field("baseUrl", event.target.value)} placeholder={dashscope ? DASHSCOPE_WORKSPACE_EXAMPLE : "https://api.example.com/v1"} required autoComplete="off" spellCheck={false} /><small>{t(dashscope?.hint ?? "customProvider.baseUrlHint")}</small></label>
+    {!dashscope ? <div className="project-settings-field-row">
       <label htmlFor={apiId}><span>{t("customProvider.defaultProtocol")}</span><Select id={apiId} label={t("customProvider.defaultProtocol")} value={form.api} onChange={(value) => field("api", value)} options={CUSTOM_MODEL_APIS.map((api) => ({ value: api, label: PROVIDER_API_LABELS[api] ?? api }))} /></label>
       <label htmlFor={authenticationId}><span>{t("customProvider.authentication")}</span><Select<SaveCustomProviderRequest["authentication"]> id={authenticationId} label={t("customProvider.authentication")} value={form.authentication} onChange={(value) => field("authentication", value)} options={[{ value: "api_key", label: t("providers.apiKey") }, { value: "none", label: t("customProvider.noApiKey") }]} /></label>
-    </div>
+    </div> : null}
     {form.authentication === "api_key" ? <label><span>{t("providers.apiKey")}</span><input ref={keyInput} type="password" value={form.apiKey ?? ""} onChange={(event) => field("apiKey", event.target.value)} required={!settings || settings.authentication !== "api_key"} placeholder={settings?.authentication === "api_key" ? t("customProvider.keepKeyPlaceholder") : t("customProvider.keyPlaceholder")} autoComplete="new-password" spellCheck={false} /></label> : null}
     {discoveryError ? <div className="custom-provider-connect-error" role="alert">
       <p>{discoveryError}</p>
-      <Button size="sm" variant="ghost" onClick={enterModels}>{t("customProvider.enterModels")}</Button>
+      {!dashscope ? <Button size="sm" variant="ghost" onClick={enterModels}>{t("customProvider.enterModels")}</Button> : null}
     </div> : null}
   </fieldset>;
 
@@ -278,11 +293,11 @@ export function CustomProviderForm({ settings, initialProvider, initialFocus = "
       })}
       {!listed.length ? <p className="custom-provider-hint">{t("customProvider.noSearchMatch")}</p> : null}
     </div> : null}
-    <div className="custom-provider-add-row">
+    {!dashscope ? <div className="custom-provider-add-row">
       <input ref={typedInput} value={typed} onChange={(event) => { setTyped(event.target.value); setError(undefined); }} placeholder={rows.length ? t("customProvider.typeUnlisted") : form.preset === "ollama" ? "qwen3:8b" : t("customProvider.modelIdPlaceholder")} aria-label={t("models.modelId")} maxLength={200} disabled={saving} autoComplete="off" spellCheck={false}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTyped(); } }} />
       <Button disabled={saving || !pending} onClick={addTyped}><Plus size="sm" />{t("common.add")}</Button>
-    </div>
+    </div> : null}
   </div>;
 
   // One body for both: the dialog puts its buttons in its footer, the inline form keeps its own.
@@ -311,7 +326,8 @@ export function ModelFields({ model, discovered, preset, onChange, disabled }: {
   const usages = modelUsages(model);
   return <fieldset className="project-settings-section" disabled={disabled}>
     <label><span>{t("customProvider.modelDisplayName")}</span><input value={model.name} onChange={(event) => onChange({ ...model, name: event.target.value })} placeholder={model.id || t("customProvider.sameAsId")} maxLength={200} /></label>
-    <CustomModelUsageFields usages={usages} preset={preset} modelId={model.id} onChange={(usages) => onChange({ ...model, usages })} />
+    {preset === "dashscope-audio" ? <p className="custom-provider-hint">{usageTags(model).join(" · ")}</p>
+      : <CustomModelUsageFields usages={usages} preset={preset} modelId={model.id} onChange={(usages) => onChange({ ...model, usages })} />}
     {usages.language ? <Disclosure className="custom-provider-advanced" summary={t("customProvider.languageSettings")}><LanguageModelFields model={model} discovered={discovered} onChange={onChange} disabled={disabled} /></Disclosure> : null}
   </fieldset>;
 }

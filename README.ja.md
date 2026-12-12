@@ -20,6 +20,8 @@ bun install --frozen-lockfile
 bun run dev:desktop
 ```
 
+Windows では、プロジェクトの依存関係をインストールした後、[OhMyFilm.cmd](OhMyFilm.cmd) からデスクトップアプリをビルドして起動できます。
+
 `bun run package:win` で Windows x64 インストーラーを、`bun run package:win:dir` で展開済みの Windows アプリをビルドできます。プロバイダーの設定、プロジェクトファイル、移行については[映画ワークスペースのガイド](docs/film-workspace.md)を参照してください。
 
 ## ライセンスと謝辞

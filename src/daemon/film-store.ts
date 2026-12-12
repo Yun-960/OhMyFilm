@@ -1,16 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Check } from "typebox/value";
 import { AUDIO_KINDS } from "../shared/audio.js";
-import type { RunToolRequest, ToolRunFile } from "../shared/contracts.js";
+import type { RunToolRequest, ToolRunFile, VideoGenerationReference } from "../shared/contracts.js";
+import { isFilmStage, isStageCameraTrack } from "../shared/film-stage.js";
+import type { FilmStoryboardDraft } from "../shared/film-storyboard.js";
 import {
-  emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, filmObject,
-  isFilmDocument, isFilmId, isFilmMediaKind, isFilmMediaPath, isFilmModel, isFilmRevision, isFilmVideoRecoveryInput,
+  emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, filmObject,
+  isFilmDocument, isFilmId, isFilmMediaKind, isFilmMediaPath, isFilmModel, isFilmRevision, isFilmVideoOptions, isFilmVideoRecoveryInput,
   type FilmAttachRequest, type FilmCandidate, type FilmDocument, type FilmExportResult,
   type FilmGenerateRequest, type FilmGenerationJob, type FilmMediaKind, type FilmResumeRequest, type FilmShot,
+  type FilmSubtitleExportResult,
 } from "../shared/film.js";
 import { PROJECT_DATA_DIRECTORY } from "../shared/project-layout.js";
-import { exportFilm } from "./film-export.js";
+import { detectFilmShots } from "./film-analysis.js";
+import { exportFilm, exportFilmSubtitles } from "./film-export.js";
+import { filmPrevisInput } from "./film-previs-input.js";
+import { draftFilmStoryboard, filmStoryboardRequest, type StoryboardTextModels } from "./film-storyboard.js";
+import { FILM_MAX_SOURCE_BYTES } from "./film-video.js";
 import { GenerationShutdown } from "./media-task-journal.js";
 import { realFolders } from "./project-layout.js";
 import type { ProjectManager } from "./projects.js";
@@ -29,7 +37,8 @@ const GENERATION_TOOLS: Record<FilmMediaKind, string> = {
 
 interface FilmStoreOptions {
   projects: Pick<ProjectManager, "get" | "addMedia">;
-  tools: Pick<ToolRunner, "prepare" | "runPrepared" | "file" | "hasVideoRecovery" | "clearVideoRecovery">;
+  tools: Pick<ToolRunner, "prepare" | "runPrepared" | "file" | "supportsVideoRecovery" | "hasVideoRecovery" | "clearVideoRecovery">;
+  textModels?: StoryboardTextModels;
 }
 
 export class FilmStore {
@@ -72,6 +81,49 @@ export class FilmStore {
     });
   }
 
+  async savePrevis(projectId: string, body: unknown, signal?: AbortSignal): Promise<FilmDocument> {
+    if (!Check(filmPrevisInput, body)) throw new FilmError("Invalid film 3D stage or camera track request.");
+    const { revision, sceneId, stage, shotTracks = [] } = body;
+    if (stage === undefined && !shotTracks.length) throw new FilmError("Include a stage or shot camera track to save.");
+    if (stage && !isFilmStage(stage, isFilmMediaPath)) throw new FilmError("Invalid film 3D stage or model path.");
+    if (shotTracks.some(({ cameraTrack }) => cameraTrack !== null && !isStageCameraTrack(cameraTrack))) {
+      throw new FilmError("Invalid shot camera track. Use distinct camera and target positions and order the keys by time.");
+    }
+    const tracks = new Map(shotTracks.map(({ shotId, cameraTrack }) => [shotId, cameraTrack]));
+    if (tracks.size !== shotTracks.length) throw new FilmError("Specify a shot's camera track only once.");
+
+    signal?.throwIfAborted();
+    const current = await this.#atRevision(projectId, revision);
+    if (!current.scenes.some((scene) => scene.id === sceneId)) throw new FilmError("Film scene not found.", 404);
+    const sceneShots = new Set(current.shots.filter((shot) => shot.sceneId === sceneId).map(({ id }) => id));
+    if ([...tracks.keys()].some((id) => !sceneShots.has(id))) throw new FilmError("Every camera track shot must belong to the selected scene.");
+    const models = new Set(stage?.objects.flatMap((item) => item.kind === "model" && item.path ? [item.path] : []));
+    if (models.size) {
+      const workspace = this.#project(projectId).workspacePath;
+      for (const modelPath of models) {
+        signal?.throwIfAborted();
+        const media = await getWorkspaceMedia(workspace, modelPath);
+        if (media.mediaType !== "model" || media.contentType !== "model/gltf-binary") throw new FilmError("Choose an existing project GLB for each model on the stage.");
+      }
+    }
+
+    signal?.throwIfAborted();
+    return this.save(projectId, {
+      ...current,
+      scenes: current.scenes.map((scene) => {
+        if (scene.id !== sceneId || stage === undefined) return scene;
+        const { stage: _previous, ...rest } = scene;
+        return stage ? { ...rest, stage } : rest;
+      }),
+      shots: current.shots.map((shot) => {
+        const track = tracks.get(shot.id);
+        if (track === undefined) return shot;
+        const { cameraTrack: _previous, ...rest } = shot;
+        return track ? { ...rest, cameraTrack: track } : rest;
+      }),
+    });
+  }
+
   async attach(projectId: string, body: unknown): Promise<FilmDocument> {
     const { revision, shotId, path: assetPath } = readAttachRequest(body);
     return this.#mutate(projectId, async () => {
@@ -103,17 +155,17 @@ export class FilmStore {
         candidateSpace(shot);
         const prompt = (request.prompt ?? (request.kind === "audio" && (request.audioKind ?? "speech") === "speech" ? shot.subtitle : undefined) ?? shot.prompt).trim();
         if (!prompt) throw new FilmError("Write a generation prompt for the shot.");
+        const { revision: _revision, ...generation } = request;
         const job: FilmGenerationJob = {
-          id, shotId: shot.id, kind: request.kind, prompt, status: "running", startedAt: new Date().toISOString(),
-          ...(request.model ? { model: request.model } : {}),
-          ...(request.referenceCandidateId ? { referenceCandidateId: request.referenceCandidateId } : {}),
-          ...(request.audioKind ? { audioKind: request.audioKind } : {}),
-          ...(request.voiceId ? { voiceId: request.voiceId } : {}),
+          ...generation, id, prompt, status: "running", startedAt: new Date().toISOString(),
         };
-        const referenceId = request.referenceCandidateId;
-        const reference = referenceId ? shot.candidates.find((candidate) => candidate.id === referenceId && candidate.kind === "image") : undefined;
-        if (referenceId && !reference) throw new FilmError("Choose an image reference from this shot.");
-        const input = toolInput(shot, request, prompt, reference);
+        const referenceIds = request.referenceCandidateIds ?? (request.referenceCandidateId ? [request.referenceCandidateId] : []);
+        const references = referenceIds.map((referenceId): VideoGenerationReference => {
+          const reference = shot.candidates.find((candidate) => candidate.id === referenceId && candidate.kind === "image");
+          if (!reference) throw new FilmError("Choose image references from this shot.");
+          return { type: "image", path: reference.path };
+        });
+        const input = toolInput(shot, request, prompt, references);
         signal.throwIfAborted();
         await this.#write(projectId, { ...document, jobs: [...(document.jobs ?? []).slice(-19), job] });
         return { job, input };
@@ -122,7 +174,7 @@ export class FilmStore {
       const tool = GENERATION_TOOLS[request.kind];
       const prepared = await this.options.tools.prepare(tool, input, projectId);
       signal.throwIfAborted();
-      if (request.kind === "video" && isFilmVideoRecoveryInput(prepared)) {
+      if (request.kind === "video" && isFilmVideoRecoveryInput(prepared) && await this.options.tools.supportsVideoRecovery(prepared.model)) {
         await this.#mutate(projectId, async () => {
           signal.throwIfAborted();
           const document = await this.read(projectId);
@@ -215,18 +267,78 @@ export class FilmStore {
   }
 
   async export(projectId: string, revision: unknown, externalSignal?: AbortSignal): Promise<FilmExportResult> {
+    return this.#operateAtRevision(projectId, revision, externalSignal, (workspace, document, signal) =>
+      exportFilm(workspace, document.shots, signal, async (file) => {
+        signal.throwIfAborted();
+        const name = "Film export.mp4";
+        const assetPath = await this.options.projects.addMedia(projectId, name, { file }, { origin: "generated" });
+        return { name: path.basename(assetPath), path: assetPath };
+      }));
+  }
+
+  async exportSubtitles(projectId: string, revision: unknown, externalSignal?: AbortSignal): Promise<FilmSubtitleExportResult> {
+    return this.#operateAtRevision(projectId, revision, externalSignal, async (workspace, document, signal) => ({
+      name: "Film export.srt",
+      text: await exportFilmSubtitles(workspace, document.shots, signal),
+    }));
+  }
+
+  async draftStoryboard(projectId: string, body: unknown, externalSignal?: AbortSignal): Promise<FilmStoryboardDraft> {
+    if (!Check(filmStoryboardRequest, body)) throw new FilmError("Invalid storyboard draft request.");
+    const models = this.options.textModels;
+    if (!models) throw new FilmError("The storyboard team is not available.", 503);
+    return this.#operateAtRevision(projectId, body.revision, externalSignal, async (workspace, document, signal) => {
+      const draft = await draftFilmStoryboard(models, workspace, document, body, signal);
+      await this.#atRevision(projectId, document.revision);
+      signal.throwIfAborted();
+      return draft;
+    });
+  }
+
+  async analyzeVideo(projectId: string, body: unknown, externalSignal?: AbortSignal): Promise<FilmDocument> {
+    if (!filmObject(body) || !isFilmMediaPath(body.path)) throw new FilmError("Invalid reference video path.");
+    const { path: assetPath, revision } = body;
+    return this.#operateAtRevision(projectId, revision, externalSignal, async (workspace, document, signal) => {
+      const available = FILM_MAX_SHOTS - document.shots.length;
+      if (!available || document.scenes.length >= FILM_MAX_SHOTS) throw new FilmError("The film has reached its scene or shot limit.", 409);
+      const media = await getWorkspaceMedia(workspace, assetPath);
+      if (media.mediaType !== "video") throw new FilmError("Choose a project video to detect shots.");
+      if (media.size > FILM_MAX_SOURCE_BYTES) throw new FilmError("The reference video exceeds the 1 GiB input limit.", 413);
+      const ranges = await detectFilmShots(media.absolutePath, Math.min(32, available), signal);
+      const name = path.basename(media.relativePath);
+      const scene = { id: randomUUID(), title: path.basename(name, path.extname(name)).slice(0, 200) || name.slice(0, 200), summary: "" };
+      const createdAt = new Date().toISOString();
+      const shots = ranges.map(({ start, end }, index): FilmShot => {
+        const candidate: FilmCandidate = {
+          id: randomUUID(), kind: "video", path: media.relativePath, name: name.slice(0, 250), createdAt,
+        };
+        return {
+          id: randomUUID(), sceneId: scene.id, title: `${scene.title.slice(0, 190)} · ${index + 1}`, prompt: "",
+          durationSeconds: Math.max(1, Math.min(30, Math.round((end - start) * 10) / 10)),
+          trimStartSeconds: start, trimEndSeconds: end, candidates: [candidate], selectedVideoId: candidate.id,
+        };
+      });
+      return this.#mutate(projectId, async () => {
+        const current = await this.#atRevision(projectId, document.revision);
+        signal.throwIfAborted();
+        return this.#write(projectId, { ...current, scenes: [...current.scenes, scene], shots: [...current.shots, ...shots] });
+      });
+    });
+  }
+
+  async #operateAtRevision<T>(
+    projectId: string,
+    revision: unknown,
+    externalSignal: AbortSignal | undefined,
+    operation: (workspace: string, document: FilmDocument, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     if (!isFilmRevision(revision)) throw new FilmError("Invalid film revision.");
     const controller = this.#startOperation(projectId, randomUUID());
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15 * 60 * 1000), ...(externalSignal ? [externalSignal] : [])]);
     try {
       const document = await this.#atRevision(projectId, revision);
       const project = this.#project(projectId);
-      return await exportFilm(project.workspacePath, document.shots, signal, async (file) => {
-        signal.throwIfAborted();
-        const name = "Film export.mp4";
-        const assetPath = await this.options.projects.addMedia(projectId, name, { file }, { origin: "generated" });
-        return { name: path.basename(assetPath), path: assetPath };
-      });
+      return await operation(project.workspacePath, document, signal);
     } finally {
       this.#operations.delete(projectId);
     }
@@ -266,7 +378,7 @@ export class FilmStore {
   #startOperation(projectId: string, id: string): AbortController {
     this.#project(projectId);
     if (this.#closing) throw new FilmError("The studio is closing.", 503);
-    if (this.#operations.has(projectId)) throw new FilmError("A film generation or export is already running in this project.", 409);
+    if (this.#operations.has(projectId)) throw new FilmError("A film operation is already running in this project.", 409);
     if (this.#operations.size >= MAX_ACTIVE_OPERATIONS) throw new FilmError("Too many film operations are running.", 429);
     const controller = new AbortController();
     this.#operations.set(projectId, { id, controller });
@@ -310,14 +422,26 @@ function readGenerateRequest(value: unknown): FilmGenerateRequest {
   if (!filmObject(value) || !isFilmRevision(value.revision) || !isFilmId(value.shotId) || !isFilmMediaKind(value.kind) ||
     (value.model !== undefined && !isFilmModel(value.model)) ||
     (value.prompt !== undefined && (typeof value.prompt !== "string" || value.prompt.length > 40_000)) ||
-    (value.referenceCandidateId !== undefined && (value.kind !== "video" || !isFilmId(value.referenceCandidateId))) ||
+    !isFilmVideoOptions(value, value.kind) ||
     (value.audioKind !== undefined && (value.kind !== "audio" || !AUDIO_KINDS.some((kind) => kind === value.audioKind))) ||
     (value.voiceId !== undefined && (value.kind !== "audio" || typeof value.voiceId !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(value.voiceId)))) {
     throw new FilmError("Invalid shot generation request.");
   }
-  const request = value as unknown as FilmGenerateRequest;
-  const model = request.model;
-  return model ? { ...request, model: { provider: model.provider, id: model.id } } : request;
+  const { revision, shotId, kind, model, prompt, referenceCandidateId, referenceCandidateIds, referenceMode, aspectRatio,
+    resolution, generateAudio, audioKind, voiceId } = value as unknown as FilmGenerateRequest;
+  return {
+    revision, shotId, kind,
+    ...(model ? { model: { provider: model.provider, id: model.id } } : {}),
+    ...(prompt === undefined ? {} : { prompt }),
+    ...(referenceCandidateId ? { referenceCandidateId } : {}),
+    ...(referenceCandidateIds ? { referenceCandidateIds } : {}),
+    ...(referenceMode ? { referenceMode } : {}),
+    ...(aspectRatio ? { aspectRatio } : {}),
+    ...(resolution ? { resolution } : {}),
+    ...(generateAudio === undefined ? {} : { generateAudio }),
+    ...(audioKind ? { audioKind } : {}),
+    ...(voiceId ? { voiceId } : {}),
+  };
 }
 
 function readAttachRequest(value: unknown): FilmAttachRequest {
@@ -334,12 +458,15 @@ function readResumeRequest(value: unknown): FilmResumeRequest {
   return { revision: value.revision, jobId: value.jobId };
 }
 
-function toolInput(shot: FilmShot, request: FilmGenerateRequest, prompt: string, reference?: FilmCandidate): RunToolRequest {
+function toolInput(shot: FilmShot, request: FilmGenerateRequest, prompt: string, references: VideoGenerationReference[]): RunToolRequest {
   const { model } = request;
   if (request.kind === "image") return { prompt, ...(model ? { imageModel: model } : {}) };
   if (request.kind === "video") return {
-    prompt, ...(model ? { model } : {}), duration: Math.round(shot.durationSeconds), aspectRatio: "16:9",
-    ...(reference ? { references: [{ type: "image", path: reference.path }] } : {}),
+    prompt, ...(model ? { model } : {}), duration: Math.round(shot.durationSeconds), aspectRatio: request.aspectRatio ?? "16:9",
+    ...(request.referenceMode ? { referenceMode: request.referenceMode } : {}),
+    ...(request.resolution ? { resolution: request.resolution } : {}),
+    ...(request.generateAudio === undefined ? {} : { generateAudio: request.generateAudio }),
+    ...(references.length ? { references } : {}),
   };
   const kind = request.audioKind ?? "speech";
   return {

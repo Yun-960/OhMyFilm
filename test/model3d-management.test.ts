@@ -17,7 +17,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
-async function fixture(provider: "meshy" | "tripo" | "hyper3d", directory?: string, options: Pick<AppOptions, "model3DMigrations"> = {}) {
+async function fixture(provider: "meshy" | "tripo" | "hyper3d", directory?: string, options: Pick<AppOptions, "model3DMigrations" | "cloudApiUrl"> = {}) {
   directory ??= await mkdtemp(path.join(tmpdir(), "ohmygame-model3d-management-"));
   if (!directories.includes(directory)) directories.push(directory);
   const runtime = await ModelRuntime.create({ authPath: path.join(directory, "auth.json"), modelsPath: path.join(directory, "models.json"), modelsStorePath: path.join(directory, "catalog.json"), allowModelNetwork: false });
@@ -50,7 +50,7 @@ describe("native 3D model management", () => {
       references: { source: "hyper3d" as const, target: "plugin.ohmygame.hyper3d.hyper3d", models: MODEL_3D_PRESETS.hyper3d.map(({ id }) => ({ id, operations: ["image", "text"] as const })) },
       recovery: { models: MODEL_3D_PRESETS.hyper3d.map(({ id, settings }) => ({ id, settings: structuredClone(settings) })), processing: { id: "connection", settings: structuredClone(MODEL_3D_PRESETS.hyper3d[0]!.settings) } },
     };
-    const { app, request } = await fixture("hyper3d", directory, { model3DMigrations: migrated ? [record] : [] });
+    const { app, request } = await fixture("hyper3d", directory, { model3DMigrations: migrated ? [record] : [], cloudApiUrl: "https://cloud.example" });
     const providers = (await app.inject("/settings/providers")).json();
     expect(providers.find((provider: { id: string }) => provider.id === "cloud-hyper3d").enabled).toBe(false);
     expect(providers.some((provider: { id: string }) => provider.id === "hyper3d")).toBe(!migrated);

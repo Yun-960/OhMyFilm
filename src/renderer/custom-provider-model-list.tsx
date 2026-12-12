@@ -4,6 +4,7 @@ import { modelUsageList } from "../shared/custom-models.js";
 import { discoverCustomProviderModels, listModels, saveCustomProvider } from "./api.js";
 import { addTypedModel, ModelFields, typedModel, usageTags } from "./custom-provider-dialog.js";
 import { mergeDiscoveredProviderModels, modelError, type ModelRow } from "./custom-provider-models.js";
+import { isDashScopeProviderPreset } from "./dashscope-provider-presets.js";
 import { ChevronDown, Pencil, Plus, RefreshCw } from "./icons.js";
 import { t } from "./i18n.js";
 import { Button, IconButton, Input, SearchInput } from "./ui/index.js";
@@ -137,7 +138,7 @@ export function CustomProviderModels({ settings, disabled = false, onSaved }: { 
       <h4>{t("models.title")} <small>{shownCount}</small></h4>
       <div className="provider-models-heading-actions">
         <Button disabled={locked || adding || Boolean(editing)} onClick={() => void refresh()}><RefreshCw size="sm" className={busy ? "spin" : undefined} /><span>{t("models.refresh")}</span></Button>
-        <Button disabled={locked || Boolean(editing)} aria-expanded={adding} onClick={() => { setAdding((value) => !value); setError(undefined); }}><Plus size="sm" /><span>{t("models.add")}</span></Button>
+        {!isDashScopeProviderPreset(settings.preset) ? <Button disabled={locked || Boolean(editing)} aria-expanded={adding} onClick={() => { setAdding((value) => !value); setError(undefined); }}><Plus size="sm" /><span>{t("models.add")}</span></Button> : null}
       </div>
     </div>
     {adding ? <form className="custom-provider-add-row is-page" onSubmit={(event) => { event.preventDefault(); void add(); }}>

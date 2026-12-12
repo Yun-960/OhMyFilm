@@ -102,6 +102,26 @@ async function fixture() {
               details: {},
             }),
           }),
+          defineTool({
+            name: "draft_film_storyboard",
+            label: "Draft film storyboard",
+            description: "Draft a storyboard",
+            parameters: Type.Object({ revision: Type.Integer() }),
+            execute: async (_id, input) => ({
+              content: [{ type: "text", text: `draft for ${current.id} at ${input.revision}` }],
+              details: {},
+            }),
+          }),
+          defineTool({
+            name: "sample_film_shot",
+            label: "Sample a film shot",
+            description: "Get reference frames",
+            parameters: Type.Object({ shotId: Type.String() }),
+            execute: async () => ({
+              content: [{ type: "image", mimeType: "image/jpeg", data: "/9j/" }],
+              details: {},
+            }),
+          }),
         ]
       : []),
   ];
@@ -285,8 +305,20 @@ it("lists the public tools only, the same before a project is chosen", async () 
     "generate_image",
     "canvas_check",
     "get_film",
+    "draft_film_storyboard",
+    "sample_film_shot",
   ]);
   expect(tools.some((tool) => tool._meta)).toBe(false);
+});
+
+it("exposes film drafts and sampled images to the selected external project", async () => {
+  const { game, story, open, call, rpc } = await fixture();
+  const otherProject = await open([game]);
+  expect(await call(otherProject, "draft_film_storyboard", { revision: 4 })).toMatchObject({ isError: true });
+  const session = await open([story]);
+  expect(await call(session, "draft_film_storyboard", { revision: 4 })).toEqual({ text: "draft for story at 4", isError: false });
+  const sampled = await rpc(session, "tools/call", { name: "sample_film_shot", arguments: { shotId: "shot-one" } });
+  expect(sampled.body).toMatchObject({ result: { content: [{ type: "image", mimeType: "image/jpeg", data: "/9j/" }] } });
 });
 
 it("binds the project containing the client's folder, until one is opened explicitly", async () => {
@@ -526,7 +558,11 @@ it("serves the public contract from the daemon without the app token", async () 
     "canvas_initialize",
     "generate_canvas_media",
     "get_film",
+    "analyze_film_video",
+    "sample_film_shot",
+    "draft_film_storyboard",
     "save_film_storyboard",
+    "save_film_previs",
     "attach_film_asset",
     "generate_film_shot",
     "resume_film_shot",

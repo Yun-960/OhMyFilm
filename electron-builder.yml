@@ -62,12 +62,12 @@ extraResources:
   - from: integrations/film-plugins
     to: integrations/film-plugins
     filter:
-      - film-{screenwriting,storyboard,video-direction}/.ohmygame-plugin/plugin.json
-      - film-{screenwriting,storyboard,video-direction}/locales/*.json
-      - film-{screenwriting,storyboard,video-direction}/skills/**/*.md
-      - film-{screenwriting,storyboard,video-direction}/README.md
-      - film-{screenwriting,storyboard,video-direction}/LICENSE*
-      - film-{screenwriting,storyboard,video-direction}/NOTICE*
+        - film-*/.ohmygame-plugin/plugin.json
+        - film-*/locales/*.json
+        - film-*/skills/**/*.md
+        - film-*/README.md
+        - film-*/LICENSE*
+        - film-*/NOTICE*
   - from: .runtime/film-plugins
     to: preinstalled-plugins
   # Match from the parent so electron-builder retains Node's root node_modules.

@@ -1,0 +1,5 @@
+{
+  "plugin.name": "3D Director",
+  "plugin.description": "Start from a scene template, block actors and props, plan camera moves, and save the previs as shot reference frames or clips.",
+  "plugin.example": "Set up a two-person conversation on the previs board, then plan a wide establishing shot and a matching reverse."
+}

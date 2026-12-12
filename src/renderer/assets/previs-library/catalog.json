@@ -1,0 +1,3079 @@
+[
+  {
+    "id": "architecture-0000",
+    "name": {
+      "en": "Courtyard house",
+      "zh": "庭院住宅"
+    },
+    "category": "architecture",
+    "keywords": [
+      "住宅",
+      "庭院住宅",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "architecture-0100",
+    "name": {
+      "en": "Stepped apartment building",
+      "zh": "阶梯公寓"
+    },
+    "category": "architecture",
+    "keywords": [
+      "住宅",
+      "阶梯公寓",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "architecture-0700",
+    "name": {
+      "en": "Residential block with inner street",
+      "zh": "内街住区"
+    },
+    "category": "architecture",
+    "keywords": [
+      "住宅",
+      "内街住区",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "architecture-1000",
+    "name": {
+      "en": "Courtyard schoolhouse",
+      "zh": "庭院学舍"
+    },
+    "category": "architecture",
+    "keywords": [
+      "公共建筑",
+      "庭院学舍",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "architecture-1100",
+    "name": {
+      "en": "City library",
+      "zh": "城市图书馆"
+    },
+    "category": "architecture",
+    "keywords": [
+      "公共建筑",
+      "城市图书馆",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "architecture-2100",
+    "name": {
+      "en": "Pedestrian street shop",
+      "zh": "步行街商铺"
+    },
+    "category": "architecture",
+    "keywords": [
+      "商业建筑",
+      "步行街商铺",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "architecture-2600",
+    "name": {
+      "en": "Shopping mall",
+      "zh": "综合商场"
+    },
+    "category": "architecture",
+    "keywords": [
+      "商业建筑",
+      "综合商场",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "architecture-4700",
+    "name": {
+      "en": "Multistory parking garage",
+      "zh": "立体停车楼"
+    },
+    "category": "architecture",
+    "keywords": [
+      "交通建筑",
+      "立体停车楼",
+      "线性六翼",
+      "本地原创",
+      "结构设计"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "civic-apartment-block",
+    "name": {
+      "en": "Urban apartment building",
+      "zh": "城市公寓楼"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 6.9778
+  },
+  {
+    "id": "civic-office-tower",
+    "name": {
+      "en": "Glass curtain-wall office building",
+      "zh": "玻璃幕墙办公楼"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 12.5556
+  },
+  {
+    "id": "civic-fuel-station",
+    "name": {
+      "en": "Urban gas station",
+      "zh": "城市加油站"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 4.6056
+  },
+  {
+    "id": "civic-warehouse",
+    "name": {
+      "en": "Freight loading warehouse",
+      "zh": "物流装卸仓库"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 7.1889
+  },
+  {
+    "id": "civic-conservatory",
+    "name": {
+      "en": "Glass conservatory",
+      "zh": "玻璃花房温室"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.7778
+  },
+  {
+    "id": "civic-stone-bridge",
+    "name": {
+      "en": "Small stone arch bridge",
+      "zh": "石拱小桥"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.4444
+  },
+  {
+    "id": "eastern-cn-courtyard-house",
+    "name": {
+      "en": "Main hall of a courtyard house",
+      "zh": "四合院正房"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.7556
+  },
+  {
+    "id": "eastern-cn-covered-bridge",
+    "name": {
+      "en": "Covered bridge",
+      "zh": "廊桥"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 4.1278
+  },
+  {
+    "id": "eastern-cn-thatched-hut",
+    "name": {
+      "en": "Thatched hut",
+      "zh": "草庐"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代",
+      "古装剧",
+      "茅草房",
+      "乡村民居"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.3556
+  },
+  {
+    "id": "eastern-jp-temple-gate",
+    "name": {
+      "en": "Buddhist temple gate",
+      "zh": "寺院山门"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.0556
+  },
+  {
+    "id": "eastern-jp-arched-bridge",
+    "name": {
+      "en": "Red-railed arched bridge",
+      "zh": "朱栏反桥"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.9444
+  },
+  {
+    "id": "themed-paifang",
+    "name": {
+      "en": "Chinese ceremonial archway",
+      "zh": "中式牌坊"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.6667
+  },
+  {
+    "id": "themed-pagoda",
+    "name": {
+      "en": "Four-story Chinese pagoda",
+      "zh": "四层中式宝塔"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.125
+  },
+  {
+    "id": "themed-moon-gate",
+    "name": {
+      "en": "Garden moon gate",
+      "zh": "园林月洞门"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.0611
+  },
+  {
+    "id": "themed-torii",
+    "name": {
+      "en": "Japanese torii gate",
+      "zh": "日式鸟居"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.5833
+  },
+  {
+    "id": "themed-gothic-arch",
+    "name": {
+      "en": "Gothic pointed arch",
+      "zh": "哥特式尖拱门"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.6444
+  },
+  {
+    "id": "themed-stone-well",
+    "name": {
+      "en": "European roofed well",
+      "zh": "欧式棚顶水井"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.7611
+  },
+  {
+    "id": "master-architecture-2794",
+    "name": {
+      "en": "Abandoned hospital ward building with outpatient canopy",
+      "zh": "废弃医院住院楼门诊雨棚"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视破败年代与现代废弃建筑",
+      "影视破败：荒废的四层住院楼，窗玻璃大面积破碎、藤蔓爬满立面，门诊入口雨棚塌斜，红十字招牌掉在地上，楼前杂草没膝",
+      "本地原创",
+      "废墟",
+      "破败",
+      "残破",
+      "荒废",
+      "破屋",
+      "影视外景",
+      "废弃"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 17.905
+  },
+  {
+    "id": "master-architecture-2881",
+    "name": {
+      "en": "Three-wall Republican-era cafe with bar counter and round tables",
+      "zh": "民国咖啡厅三壁内景吧台圆桌"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·民国与年代",
+      "影视置景·民国：老式咖啡厅，竖纹墙纸配深色墙裙，六张圆桌各配两把椅子，后墙长吧台、咖啡机和蛋糕柜，墙上黑板写着菜单，留声机、吊扇、吊灯和盆栽，窗挂红帘",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "咖啡厅",
+      "西餐厅",
+      "民国",
+      "老上海"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.1667
+  },
+  {
+    "id": "master-architecture-2887",
+    "name": {
+      "en": "Three-wall period classroom with blackboard and two-person desks",
+      "zh": "年代教室三壁内景黑板双人课桌"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·民国与年代",
+      "影视置景·七八十年代：小学教室，绿墙裙白灰墙，水泥地，后墙大黑板上方贴着红色标语，讲台和三排九张双人木课桌，左墙三扇木窗，右门半掩，日光灯管吊在顶上",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "老旧",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "教室",
+      "课堂",
+      "八十年代",
+      "学校"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.1667
+  },
+  {
+    "id": "master-architecture-2904",
+    "name": {
+      "en": "Three-wall modern gym with treadmill, mirrored wall and equipment",
+      "zh": "现代健身房三壁内景跑步机镜墙器械"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（二）",
+      "影视置景·现代：健身房，黑色橡胶地面，后墙整面大镜子，三台跑步机一字排开面对镜子，右侧哑铃架和卧推架、天花吊着沙袋，地上几块瑜伽垫，左墙窗透进天光，灯管成排",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "健身房",
+      "运动",
+      "器械"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.7222
+  },
+  {
+    "id": "master-architecture-2958",
+    "name": {
+      "en": "Blockout · Columns and beams · Factory bent frame · 18 m × 12 m · Column height 6 m",
+      "zh": "白模·柱梁·厂房排架·18m×12m·柱高6m"
+    },
+    "category": "architecture",
+    "keywords": [
+      "白模·建筑模块",
+      "白模预演结构模块：单跨工业厂房排架，8 根 0.5m 方柱（柱距 6m、跨度 12m）、纵向檐梁、横向屋架梁和 10° 双坡屋面，柱顶标高 6.0；原点在平面中心，+z 为外立面，沿 3m 格线首尾相接；层高 3.0（楼板 0.2 + 净高 2.8）",
+      "本地原创",
+      "白模",
+      "预演",
+      "建筑白模",
+      "模块",
+      "柱",
+      "厂房",
+      "结构"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 10.9444
+  },
+  {
+    "id": "master-architecture-3027",
+    "name": {
+      "en": "Blockout · Building · Underground garage · Two storeys · Includes two ramps",
+      "zh": "白模·楼栋·地下车库·两层·含双坡道"
+    },
+    "category": "architecture",
+    "keywords": [
+      "白模·整栋建筑",
+      "白模预演整栋建筑：地下车库：24m×36m、两层（B2、B1）加顶板，6m 柱网共 15 根方柱、四周挡土墙，B2→B1 坡道在右侧、B1→地面坡道在左侧（宽 3m、坡度 1:6），正面（+z）去墙剖切；原点在平面中心，+z 为正面，首层楼板底面 y=0、顶面 0.2（车库和四合院基础厚 0.3）",
+      "层高 3.0（楼板 0.2 + 净高 2.8），楼梯踏步 0.1667×0.28、梯段宽 1.2",
+      "本地原创",
+      "白模",
+      "预演",
+      "建筑白模",
+      "整栋",
+      "车库",
+      "停车场",
+      "地下"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "steam-clock-tower",
+    "name": {
+      "en": "Steam clock tower",
+      "zh": "蒸汽钟楼"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.8083
+  },
+  {
+    "id": "cyber-capsule-hotel",
+    "name": {
+      "en": "Capsule hotel tower",
+      "zh": "胶囊旅馆塔"
+    },
+    "category": "architecture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 6
+  },
+  {
+    "id": "master-architecture-2667",
+    "name": {
+      "en": "Streetfront tea house with open veranda and rear stove",
+      "zh": "敞檐坐廊后炉临街茶肆"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古装剧古城街道酒楼茶馆与商铺",
+      "中式古代古城街道古装剧茶馆：敞开前檐供短坐饮茶，后侧独立炉水间直接备茶，无高层说书回廊，可与相邻铺面连街",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 6.0561
+  },
+  {
+    "id": "master-architecture-2677",
+    "name": {
+      "en": "Tofu carrying-pole stall with two buckets and a tray board",
+      "zh": "双桶屉板挑担豆腐摊"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古装剧古城街道集市摊位",
+      "中式古代古城街道集市古装剧：双桶挑担带沥水屉、切豆腐案和低位接水盆，可直接落地摆摊；不是单根扁担换货物",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.6
+  },
+  {
+    "id": "master-architecture-2678",
+    "name": {
+      "en": "Flatbread carrying-pole stall with side-mounted cylindrical stove",
+      "zh": "侧火筒炉烧饼担摊"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古装剧古城街道集市摊位",
+      "中式古代古城街道集市古装剧：落地担架承立式火筒炉、炉口、揉面案和出饼屉，完整移动食摊而非通用顶棚",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.5722
+  },
+  {
+    "id": "master-architecture-2679",
+    "name": {
+      "en": "Two-wheeled noodle cart with stove and soup pot",
+      "zh": "双轮架灶汤锅面食摊车"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古装剧古城街道集市摊位",
+      "中式古代古城街道集市古装剧：贯通轮轴、前撑脚和车辕承托带灶汤锅、切面案及碗架，开敞操作面朝街",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.7894
+  },
+  {
+    "id": "master-architecture-2760",
+    "name": {
+      "en": "Two-storey streetfront shop with hip-and-gable roof, layered eaves and railed projecting gallery",
+      "zh": "歇山叠檐挑廊栏杆二层临街铺楼"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古街样板建筑",
+      "古街样板：底层三开间格门配柱枋与匾额，腰檐挑出翘角并围一圈栏杆回廊，二层退进小室顶覆歇山上檐，檐角挂宫灯；沿街成排排布的主力铺楼",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 6.6139
+  },
+  {
+    "id": "master-architecture-2762",
+    "name": {
+      "en": "Wide five-bay two-storey streetfront shop with hip-and-gable roof",
+      "zh": "五开间歇山宽面二层临街大铺楼"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古街样板建筑",
+      "古街样板：五开间宽面底层格门铺面，通长腰檐与栏杆回廊，二层退进长条楼阁顶覆歇山长脊上檐；街口转角或集市主立面",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 9.9472
+  },
+  {
+    "id": "master-architecture-2763",
+    "name": {
+      "en": "Three-bay streetfront hall shop with overhanging gable roof, post-and-beam frame and lattice doors",
+      "zh": "悬山三开间柱枋格门临街大厅铺"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古街样板建筑",
+      "古街样板：三开间落地格门配柱枋，大出檐悬山屋面带瓦垄与压脊鸱吻，山墙粉白；沿街一层大铺、会馆或仓厅",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 7.9611
+  },
+  {
+    "id": "master-architecture-2765",
+    "name": {
+      "en": "Three-bay four-pillar stone archway with projecting columns and layered eaves",
+      "zh": "三间四柱冲天叠檐石牌坊"
+    },
+    "category": "architecture",
+    "keywords": [
+      "中式古代古街样板建筑",
+      "古街样板：三间四柱石牌坊，大小额枋夹花板，中间匾额，三座庑殿式小屋面带翘角鸱吻；街口入口或坊门标志",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 7.6139
+  },
+  {
+    "id": "master-architecture-0141",
+    "name": {
+      "en": "Outdoor marionette theater",
+      "zh": "户外提线木偶戏台"
+    },
+    "category": "architecture",
+    "keywords": [
+      "公共生活",
+      "两层操偶桥、前侧小景框和下方遮挡台形成专用木偶剧场",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.8333
+  },
+  {
+    "id": "master-architecture-2841",
+    "name": {
+      "en": "Three-wall interior of a historical inn guest room",
+      "zh": "古装客栈客房三壁内景"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·古装与民国",
+      "影视置景·古装：客栈客房，木板墙三面围合、正面朝镜头敞开，架子床挂帐，方桌绣墩、脸盆架、箱柜齐备，格窗透光，梁架外露，油灯和灯笼亮着",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.3889
+  },
+  {
+    "id": "master-architecture-2842",
+    "name": {
+      "en": "Three-wall historical study interior with display shelves and writing desk",
+      "zh": "古装书房三壁内景博古架书案"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·古装与民国",
+      "影视置景·古装：文人书房，三面粉墙围合，博古架占满背墙，书案笔墨纸砚俱全，太师椅、挂轴字画、炭盆盆景，格窗透光，梁架外露",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.9444
+  },
+  {
+    "id": "master-architecture-2849",
+    "name": {
+      "en": "Three-wall interior of an old Shanghai apartment living room from the Republican era",
+      "zh": "民国老上海公寓客厅三壁内景"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·古装与民国",
+      "影视置景·民国：老上海弄堂公寓客厅，竖条墙纸配深色墙裙，皮沙发、圆茶几、留声机、落地灯，相框挂墙，窗前垂厚帘，木地板铺地毯",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.8333
+  },
+  {
+    "id": "master-architecture-2854",
+    "name": {
+      "en": "Three-wall modern interrogation room interior with one-way glass",
+      "zh": "现代审讯室三壁内景单向玻璃"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代与惊悚末日",
+      "影视置景·现代：警局审讯室，灰墙三面围合，后墙整面单向玻璃，金属桌两侧各一把椅子，桌上手铐环、卷宗和水杯，顶上冷光管灯，墙角摄像头，左侧铁门",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "审讯室",
+      "警局",
+      "犯罪"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.1667
+  },
+  {
+    "id": "master-architecture-2856",
+    "name": {
+      "en": "Three-wall modern operating room interior with surgical light",
+      "zh": "现代手术室三壁内景无影灯"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代与惊悚末日",
+      "影视置景·现代：医院手术室，瓷砖墙三面围合，手术台上方两盏圆形无影灯亮着，旁边输液架、监护仪、器械台，后墙器械柜和洗手池，右侧双开门上方“手术中”红灯亮起",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "手术室",
+      "医院",
+      "医疗"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 4.2778
+  },
+  {
+    "id": "master-architecture-2876",
+    "name": {
+      "en": "Three-wall historical academy classroom with lectern and desks",
+      "zh": "古装书院学堂三壁内景讲台课桌"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·古装宫廷与江湖",
+      "影视置景·古装：私塾书院，讲台上先生案、后墙圣像和对联，三排九张矮课桌配蒲团，右侧书架，窗口两扇，宫灯一盏，木地板",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "私塾",
+      "学堂",
+      "书院",
+      "课堂"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.1667
+  },
+  {
+    "id": "master-architecture-2877",
+    "name": {
+      "en": "Three-wall historical tea house with storyteller’s platform and counter",
+      "zh": "古装茶馆三壁内景说书台柜台"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·古装宫廷与江湖",
+      "影视置景·古装：茶馆，北面高台设说书案、醒木折扇，六张八仙桌配长凳，右侧长柜台和茶具货架，窗口两扇，大门透进天光，灯笼成排",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "茶楼",
+      "说书",
+      "茶肆"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 6.2778
+  },
+  {
+    "id": "master-architecture-2888",
+    "name": {
+      "en": "1980s family living room film set with three walls, sofa, TV and sewing machine",
+      "zh": "八十年代家庭客厅三壁内景沙发电视缝纫机"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·民国与年代",
+      "影视置景·八十年代：普通人家客厅，绿墙裙白灰墙，水泥地铺小块地毯，布沙发搭钩花沙发巾，电视柜上一台黑白电视机，方桌上的红暖水瓶和搪瓷缸，墙角缝纫机，墙上挂历和全家福，窗挂碎花帘",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "老旧",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "客厅",
+      "八十年代",
+      "年代剧",
+      "家庭"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.3889
+  },
+  {
+    "id": "master-architecture-2891",
+    "name": {
+      "en": "Three-wall modern executive office with floor-to-ceiling windows and night view",
+      "zh": "现代总裁办公室三壁内景落地窗夜景"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：高层总裁办公室，整面落地玻璃窗外是夜晚的城市灯火，实木大班台配皮椅，左侧沙发茶几会客区，右墙书架和抽象画，射灯成排，右门半掩",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "办公室",
+      "总裁",
+      "写字楼",
+      "夜景"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 4.9444
+  },
+  {
+    "id": "master-architecture-2892",
+    "name": {
+      "en": "Three-wall modern conference room with long table and projection screen",
+      "zh": "现代会议室三壁内景长桌投影幕"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：公司会议室，深色地毯和白墙，中间一张长会议桌配十二把办公椅、桌上笔记本和水杯，后墙投影幕和白板，左墙落地窗透进日光，顶上吊着投影仪，右侧门",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "会议室",
+      "办公室",
+      "公司"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.3889
+  },
+  {
+    "id": "master-architecture-2893",
+    "name": {
+      "en": "Three-wall modern hotel room with large bed and curtains",
+      "zh": "现代酒店客房三壁内景大床窗帘"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：星级酒店标准间，米色墙纸和深色地毯，大床靠后墙、两侧床头柜台灯，对面电视柜上放着电视，窗边沙发椅和小圆桌、窗帘半拉，右门半掩，迷你吧在墙角",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "酒店",
+      "客房",
+      "宾馆"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.8333
+  },
+  {
+    "id": "master-architecture-2894",
+    "name": {
+      "en": "Three-wall modern hotel corridor with rows of guest-room doors",
+      "zh": "现代酒店走廊三壁内景客房门成排"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：酒店客房走廊，深红花纹地毯、米色墙纸，两侧各四扇客房门、金色门牌，壁灯成对，尽头一扇窗拉着窗帘，墙边放着客房服务餐车和灭火器，天花射灯成排，恐怖片和追逐戏常用",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "酒店",
+      "走廊",
+      "客房走廊",
+      "追逐"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 8.1167
+  },
+  {
+    "id": "master-architecture-2895",
+    "name": {
+      "en": "Three-wall modern hospital ward with two beds and patient monitor",
+      "zh": "现代医院病房三壁内景双人病床监护仪"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：医院双人病房，浅绿墙裙白墙，两张病床床头靠后墙、中间拉着浅蓝隔帘，床头输液架和监护仪亮着屏幕，陪护椅和床头柜，墙角洗手池，左窗透进日光，右门半掩",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "医院",
+      "病房",
+      "病床",
+      "医疗"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 4.2778
+  },
+  {
+    "id": "master-architecture-2896",
+    "name": {
+      "en": "Three-wall modern hospital corridor with waiting bench and gurney",
+      "zh": "现代医院走廊三壁内景候诊长椅推床"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：医院长走廊，浅绿墙裙白墙、白色地砖，左侧诊室门成排，右墙候诊长椅和窗，一张推床停在墙边，尽头白色双开门上亮着绿色安全出口，冷白灯管成排，手术室外和追逐戏常用",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "医院",
+      "走廊",
+      "候诊",
+      "手术室外"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 8.1722
+  },
+  {
+    "id": "master-architecture-2897",
+    "name": {
+      "en": "Three-wall modern classroom with interactive whiteboard, desks and chairs",
+      "zh": "现代教室三壁内景电子白板课桌椅"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：学校教室，白墙浅色地砖，后墙电子白板和板书，四排十六套单人课桌椅、桌上摆着课本书包，左墙三扇大窗透进日光，右门半掩，墙上地图和作品展示，冷光灯管成排",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "教室",
+      "学校",
+      "课堂",
+      "校园"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.3889
+  },
+  {
+    "id": "master-architecture-2899",
+    "name": {
+      "en": "Three-wall modern bar with counter, backlit bottle wall and neon",
+      "zh": "现代酒吧三壁内景吧台背光酒墙霓虹"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（一）",
+      "影视置景·现代：夜间酒吧，深色墙面，后墙整面背光酒瓶墙，长吧台配皮面高脚凳，墙上粉蓝霓虹招牌，左侧台球桌和吊灯，右墙两组卡座，灯光昏暗，适合谈判、追逐前的酒吧戏",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "酒吧",
+      "夜店",
+      "台球",
+      "霓虹"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.5
+  },
+  {
+    "id": "master-architecture-2902",
+    "name": {
+      "en": "Three-wall modern courtroom with judges’ bench and public seating",
+      "zh": "现代法庭三壁内景审判席旁听席"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（二）",
+      "影视置景·现代：法庭，深色木护墙，后墙高台上审判席和国徽，两侧旗帜、书记员席和证人席，原被告席各一张对着审判席，木栏杆隔开后面三排旁听长椅，高窗透光，吊灯，庄重肃穆",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "法庭",
+      "审判",
+      "法院",
+      "律师"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 6.8333
+  },
+  {
+    "id": "master-architecture-2905",
+    "name": {
+      "en": "Three-wall modern command center with video wall and operator stations",
+      "zh": "现代指挥中心三壁内景视频墙操作席"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（二）",
+      "影视置景·现代：安全或应急指挥中心，深蓝灯光下后墙整面视频墙、三排操作席配双屏显示器，右侧机柜一排亮着指示灯，顶上冷光灯带，左门通向走廊，科幻悬疑、警匪戏常用",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "指挥中心",
+      "监控室",
+      "机房",
+      "科幻"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.5
+  },
+  {
+    "id": "master-architecture-2906",
+    "name": {
+      "en": "Three-wall modern bedroom with large bed, wardrobe and vanity",
+      "zh": "现代卧室三壁内景大床衣柜梳妆台"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（二）",
+      "影视置景·现代：公寓主卧，浅灰墙面，大床铺着灰蓝被子、两侧床头柜台灯，左边落地衣柜，对面梳妆台，窗挂纱帘半拉，地毯上一把椅子搭着衣服，适合日常戏和悬疑戏",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "卧室",
+      "公寓",
+      "日常",
+      "悬疑"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.3889
+  },
+  {
+    "id": "master-architecture-2907",
+    "name": {
+      "en": "Three-wall modern kitchen with cabinets, stove and refrigerator",
+      "zh": "现代厨房三壁内景橱柜灶台冰箱"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（二）",
+      "影视置景·现代：家庭厨房，白色橱柜呈 L 形转角、石英台面，灶台上方抽油烟机、水槽在窗下，右侧大冰箱，中间小餐桌两把椅子，吊灯，台面上锅碗瓢盆，适合家庭戏和凶杀戏",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "厨房",
+      "家庭",
+      "凶杀"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.0556
+  },
+  {
+    "id": "master-architecture-2909",
+    "name": {
+      "en": "Three-wall modern convenience store with shelves, freezer and checkout",
+      "zh": "现代便利店三壁内景货架冰柜收银台"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（二）",
+      "影视置景·现代：夜间便利店，白色墙面，三排货架摆满零食饮料，后墙一整排亮着冷光的饮料冰柜，右前收银台和关东煮保温柜，左墙大窗外是夜色街道，冷白灯管成排，抢劫戏和深夜戏常用",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "便利店",
+      "超市",
+      "夜班",
+      "抢劫"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.7222
+  },
+  {
+    "id": "master-architecture-2911",
+    "name": {
+      "en": "Three-wall Chinese dining room with large round table, lazy Susan and screen",
+      "zh": "中餐包间三壁内景大圆桌转盘屏风"
+    },
+    "category": "architecture",
+    "keywords": [
+      "影视内景三壁置景·现代生活（二）",
+      "影视置景·现代中式：餐厅包间，深木护墙，中间一张大圆桌配转盘和十把椅子，桌上碗碟茶壶，后墙一面山水屏风和字画，红灯笼，窗挂格栅，适合宴请、谈判戏",
+      "本地原创",
+      "影视置景",
+      "置景",
+      "布景",
+      "原始",
+      "三壁内景",
+      "内景",
+      "房间",
+      "屋子",
+      "室内场景",
+      "影棚内景",
+      "饭店",
+      "包间",
+      "宴请",
+      "餐厅"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 4.2778
+  },
+  {
+    "id": "master-architecture-3032",
+    "name": {
+      "en": "Blockout · Large space · Island subway platform · 36 m × 18 m · Barrel-vault tunnel",
+      "zh": "白模·大空间·地铁站台·岛式·36m×18m·筒拱隧道"
+    },
+    "category": "architecture",
+    "keywords": [
+      "白模·大空间",
+      "白模预演大空间：岛式地铁站台：36m 长、18m 宽，中间两股轨道（轨距 1.435m、轨枕每 1.2m）、两侧各一条 6m 宽站台（高出轨面 1.1m）、站台边立柱每 6m 一根，两侧隧道墙和筒拱顶（拱脚高 5.8m、矢高 3.4m），两端开敞；原点在平面中心，+z 为正面（入口一侧），地面顶面标高 0.3，带屋面",
+      "本地原创",
+      "白模",
+      "预演",
+      "建筑白模",
+      "大空间",
+      "地铁",
+      "站台",
+      "轨道",
+      "隧道"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "master-architecture-3152",
+    "name": {
+      "en": "Blockout · Historic architecture · Water town · Two riverside rows · Stone arch bridge · Covered riverside landing · Length 84 m",
+      "zh": "白模·古建·水乡古镇·临河两排·石拱桥·廊棚河埠·长84m"
+    },
+    "category": "architecture",
+    "keywords": [
+      "白模·古建群落",
+      "白模预演古建筑群：江南水乡：一条沿 z 的河（宽 10m 的水面带、长 84m）上一座单孔石拱桥（净跨 8m、桥面高 3.8m、两端各 7m 的引坡），两岸各一排七间两层的临河民居（每间 5.4m 宽 8m 深、一层净高 2.8 二层 2.8、正面朝河、硬山屋面脊线沿 z、白墙小窗）",
+      "房前 2.4m 深的廊棚（柱距 2.7m、披檐）和三处通向水面的 2.4m 宽石阶河埠，周庄、乌镇、古装水乡和江南诗意戏；原点在院落中心，+z 为正面（入口一侧），地面标高 0，殿宇尺度同单体（开间 4.5m、进深间 3.0m）",
+      "本地原创",
+      "白模",
+      "预演",
+      "建筑白模",
+      "古建",
+      "建筑群",
+      "水乡",
+      "古镇",
+      "石桥",
+      "江南"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "master-architecture-3154",
+    "name": {
+      "en": "Blockout · Complex · Hospital campus · Outpatient, emergency, inpatient and medical services · 110 m × 66 m",
+      "zh": "白模·院区·医院院区·门诊急诊住院医技·110m×66m"
+    },
+    "category": "architecture",
+    "keywords": [
+      "白模·现代院区",
+      "白模预演现代院区：综合医院院区：围墙 110m×66m 厚 0.4 高 2.4（正面 12m 宽的大门）",
+      "门诊楼（四层 54m×16m、门口 12m×6m 的雨棚）、住院楼（八层 42m×14m、与门诊楼用 6m 宽的二层连廊相连）、急诊楼（单层 20m×14m、救护车雨棚 12m×6m）、医技楼（三层 20m×20m）、太平间（单层 10m×10m），门诊楼和住院楼各带楼梯间，医疗、悬疑、末日和现代都市戏",
+      "原点在院区中心，+z 为正面（院门一侧），地面标高 0",
+      "本地原创",
+      "白模",
+      "预演",
+      "建筑白模",
+      "院区",
+      "建筑群",
+      "医院",
+      "院区",
+      "门诊",
+      "急诊"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 20
+  },
+  {
+    "id": "object-design-0000",
+    "name": {
+      "en": "Dining chair",
+      "zh": "餐椅"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.625
+  },
+  {
+    "id": "object-design-0040",
+    "name": {
+      "en": "Round stool",
+      "zh": "圆凳"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.3444
+  },
+  {
+    "id": "object-design-0080",
+    "name": {
+      "en": "Garden bench",
+      "zh": "园林长凳"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8847
+  },
+  {
+    "id": "object-design-0120",
+    "name": {
+      "en": "Armchair",
+      "zh": "扶手椅"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.625
+  },
+  {
+    "id": "object-design-0160",
+    "name": {
+      "en": "Rocking chair",
+      "zh": "摇椅"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2222
+  },
+  {
+    "id": "object-design-0240",
+    "name": {
+      "en": "Writing desk",
+      "zh": "书写桌"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8056
+  },
+  {
+    "id": "object-design-0280",
+    "name": {
+      "en": "Dining table",
+      "zh": "餐台"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0556
+  },
+  {
+    "id": "object-design-0320",
+    "name": {
+      "en": "Craft workbench",
+      "zh": "工艺工作台"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.9167
+  },
+  {
+    "id": "object-design-0360",
+    "name": {
+      "en": "Coffee table",
+      "zh": "茶几"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.6389
+  },
+  {
+    "id": "object-design-0400",
+    "name": {
+      "en": "Single bed",
+      "zh": "单人床"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0778
+  },
+  {
+    "id": "object-design-0440",
+    "name": {
+      "en": "Bunk bed",
+      "zh": "双层床"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2444
+  },
+  {
+    "id": "object-design-0480",
+    "name": {
+      "en": "Sectional sofa",
+      "zh": "组合沙发"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0689
+  },
+  {
+    "id": "object-design-0520",
+    "name": {
+      "en": "Open bookshelf",
+      "zh": "开放书架"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1528
+  },
+  {
+    "id": "object-design-0560",
+    "name": {
+      "en": "Wardrobe",
+      "zh": "衣柜"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1528
+  },
+  {
+    "id": "object-design-0680",
+    "name": {
+      "en": "Display cabinet",
+      "zh": "展柜"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1528
+  },
+  {
+    "id": "object-design-0720",
+    "name": {
+      "en": "Slatted screen",
+      "zh": "格栅屏风"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2083
+  },
+  {
+    "id": "themed-modern-bench",
+    "name": {
+      "en": "City bench",
+      "zh": "城市长椅"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0556
+  },
+  {
+    "id": "eastern-cn-square-table",
+    "name": {
+      "en": "Square Chinese dining table",
+      "zh": "八仙桌"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.6389
+  },
+  {
+    "id": "eastern-cn-official-chair",
+    "name": {
+      "en": "Chinese grand armchair",
+      "zh": "太师椅"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7931
+  },
+  {
+    "id": "eastern-jp-low-table",
+    "name": {
+      "en": "Low tea table",
+      "zh": "矮茶几"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.5833
+  },
+  {
+    "id": "civic-bookcase",
+    "name": {
+      "en": "Classical open bookcase",
+      "zh": "古典开放书柜"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2444
+  },
+  {
+    "id": "civic-armchair",
+    "name": {
+      "en": "Classical upholstered armchair",
+      "zh": "古典软包扶手椅"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.766
+  },
+  {
+    "id": "civic-modular-sofa",
+    "name": {
+      "en": "Three-seat modular sofa",
+      "zh": "三座模块沙发"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.3778
+  },
+  {
+    "id": "civic-swivel-chair",
+    "name": {
+      "en": "Five-star-base swivel office chair",
+      "zh": "五星脚办公转椅"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.678
+  },
+  {
+    "id": "civic-workstation",
+    "name": {
+      "en": "Modern office workstation",
+      "zh": "现代办公工位"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8333
+  },
+  {
+    "id": "civic-kitchen-island",
+    "name": {
+      "en": "Kitchen island with sink",
+      "zh": "厨房水槽岛台"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1389
+  },
+  {
+    "id": "master-object-2462",
+    "name": {
+      "en": "Accessible reception counter with two heights",
+      "zh": "分高无障碍前台接待柜"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.4667
+  },
+  {
+    "id": "master-object-1056",
+    "name": {
+      "en": "Lectern with book rest",
+      "zh": "带书托演讲台"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8262
+  },
+  {
+    "id": "master-object-2452",
+    "name": {
+      "en": "Three-section electric nursing bed",
+      "zh": "三段电动护理病床"
+    },
+    "category": "furniture",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2417
+  },
+  {
+    "id": "master-object-0000",
+    "name": {
+      "en": "Frying pan",
+      "zh": "平底煎锅"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.3211
+  },
+  {
+    "id": "master-object-0050",
+    "name": {
+      "en": "Abacus",
+      "zh": "算盘"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.1778
+  },
+  {
+    "id": "master-object-0144",
+    "name": {
+      "en": "Electric guitar",
+      "zh": "电吉他"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.5111
+  },
+  {
+    "id": "master-object-0150",
+    "name": {
+      "en": "Smartphone",
+      "zh": "智能手机"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.0833
+  },
+  {
+    "id": "master-object-0152",
+    "name": {
+      "en": "Laptop computer",
+      "zh": "笔记本电脑"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.1778
+  },
+  {
+    "id": "master-object-0164",
+    "name": {
+      "en": "Wireless keyboard",
+      "zh": "无线键盘"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.2389
+  },
+  {
+    "id": "master-object-0650",
+    "name": {
+      "en": "Dynamic recording microphone",
+      "zh": "动圈录音麦克风"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.1386
+  },
+  {
+    "id": "master-object-0651",
+    "name": {
+      "en": "Microphone boom arm",
+      "zh": "麦克风悬臂支架"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.3443
+  },
+  {
+    "id": "master-object-2475",
+    "name": {
+      "en": "Studio camera on pneumatic pedestal",
+      "zh": "气动升降底座演播室摄像机"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0778
+  },
+  {
+    "id": "master-object-3625",
+    "name": {
+      "en": "Candlestick telephone",
+      "zh": "烛台立杆电话"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.2239
+  },
+  {
+    "id": "object-design-3280",
+    "name": {
+      "en": "Desktop computer",
+      "zh": "桌面计算机"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.6389
+  },
+  {
+    "id": "object-design-5080",
+    "name": {
+      "en": "Street trash bin",
+      "zh": "街道垃圾箱"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8433
+  },
+  {
+    "id": "object-design-5600",
+    "name": {
+      "en": "Teacup",
+      "zh": "茶杯"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.3792
+  },
+  {
+    "id": "object-design-5800",
+    "name": {
+      "en": "Travel water bottle",
+      "zh": "旅行水瓶"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.3806
+  },
+  {
+    "id": "object-design-6320",
+    "name": {
+      "en": "Suitcase",
+      "zh": "旅行箱"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.4458
+  },
+  {
+    "id": "themed-stone-lantern",
+    "name": {
+      "en": "Chinese stone lantern",
+      "zh": "中式石灯"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.4111
+  },
+  {
+    "id": "themed-modern-streetlight",
+    "name": {
+      "en": "Modern streetlight",
+      "zh": "现代路灯"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.4439
+  },
+  {
+    "id": "themed-phone-booth",
+    "name": {
+      "en": "Public telephone booth",
+      "zh": "公共电话亭"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2833
+  },
+  {
+    "id": "eastern-cn-lantern",
+    "name": {
+      "en": "Red lantern",
+      "zh": "红灯笼"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7472
+  },
+  {
+    "id": "eastern-cn-wood-bucket",
+    "name": {
+      "en": "Wooden bucket with arched handle",
+      "zh": "提梁木桶"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.4544
+  },
+  {
+    "id": "eastern-jp-shoji-door",
+    "name": {
+      "en": "Sliding shoji door",
+      "zh": "障子移门"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1333
+  },
+  {
+    "id": "eastern-jp-sake-set",
+    "name": {
+      "en": "Ceramic sake flask and cups",
+      "zh": "德利陶酒具"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.2722
+  },
+  {
+    "id": "civic-traffic-light",
+    "name": {
+      "en": "Traffic signal",
+      "zh": "道路交通信号灯"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.7778
+  },
+  {
+    "id": "civic-candelabrum",
+    "name": {
+      "en": "Three-arm copper candelabrum",
+      "zh": "三臂铜烛台"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.5778
+  },
+  {
+    "id": "civic-chandelier",
+    "name": {
+      "en": "Six-arm candle chandelier",
+      "zh": "六臂烛台吊灯"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8833
+  },
+  {
+    "id": "civic-floor-lamp",
+    "name": {
+      "en": "Floor reading lamp",
+      "zh": "落地阅读灯"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.043
+  },
+  {
+    "id": "civic-piano",
+    "name": {
+      "en": "Classical upright piano",
+      "zh": "古典立式钢琴"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.9139
+  },
+  {
+    "id": "civic-barrel",
+    "name": {
+      "en": "Oak barrel",
+      "zh": "橡木酒桶"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.5792
+  },
+  {
+    "id": "civic-security-camera",
+    "name": {
+      "en": "Roadside surveillance camera pole",
+      "zh": "道路监控立杆"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.8889
+  },
+  {
+    "id": "civic-fridge",
+    "name": {
+      "en": "Two-door household refrigerator",
+      "zh": "双门家用冰箱"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0444
+  },
+  {
+    "id": "future-cargo-crate",
+    "name": {
+      "en": "Reinforced cargo crate",
+      "zh": "加固货运箱"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.08
+  },
+  {
+    "id": "backdrop",
+    "name": {
+      "en": "Movable wall",
+      "zh": "活动墙"
+    },
+    "category": "props",
+    "keywords": [
+      "活动墙",
+      "背景板",
+      "布景片",
+      "第四面墙",
+      "反打",
+      "三壁内景"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.3333
+  },
+  {
+    "id": "master-architecture-2766",
+    "name": {
+      "en": "Streetlamp on stone base with projecting arm and hanging lantern",
+      "zh": "石座挑灯悬笼街灯杆"
+    },
+    "category": "props",
+    "keywords": [
+      "中式古代古街样板建筑",
+      "古街样板：石座木杆顶挑宫灯，灯笼下挂小灯，夜景沿街等距排布；配合古街样板铺楼使用",
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.0583
+  },
+  {
+    "id": "master-object-0084",
+    "name": {
+      "en": "IV pole",
+      "zh": "输液架"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0309
+  },
+  {
+    "id": "master-object-2597",
+    "name": {
+      "en": "Mobile writing board with horizontal flip axis",
+      "zh": "横轴翻面移动书写板"
+    },
+    "category": "props",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.0389
+  },
+  {
+    "id": "nature-0",
+    "name": {
+      "en": "Straight-trunk tree",
+      "zh": "直干树"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创结构设计",
+      "树木"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.1162
+  },
+  {
+    "id": "nature-900",
+    "name": {
+      "en": "Five-petaled flower",
+      "zh": "五瓣花"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创结构设计",
+      "花草"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.4702
+  },
+  {
+    "id": "nature-4500",
+    "name": {
+      "en": "Cascading rock-wall waterfall",
+      "zh": "岩壁叠瀑"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创结构设计",
+      "特别地景"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.9184
+  },
+  {
+    "id": "master-nature-bamboo",
+    "name": {
+      "en": "Bamboo",
+      "zh": "竹子"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "植物形态"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.6667
+  },
+  {
+    "id": "master-nature-pine",
+    "name": {
+      "en": "Pine tree",
+      "zh": "松树"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "乔木"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.2274
+  },
+  {
+    "id": "master-nature-birch",
+    "name": {
+      "en": "Birch tree",
+      "zh": "白桦树"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "乔木"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.2289
+  },
+  {
+    "id": "master-nature-willow",
+    "name": {
+      "en": "Weeping willow",
+      "zh": "垂柳"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "乔木"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.1111
+  },
+  {
+    "id": "master-nature-maple-tree",
+    "name": {
+      "en": "Maple tree",
+      "zh": "枫树"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "具名乔木叶果形态"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.2436
+  },
+  {
+    "id": "master-nature-coconut-palm",
+    "name": {
+      "en": "Coconut palm",
+      "zh": "椰子树"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "乔木"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.2284
+  },
+  {
+    "id": "master-nature-saguaro",
+    "name": {
+      "en": "Saguaro cactus",
+      "zh": "巨人柱仙人掌"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "植物形态"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.3889
+  },
+  {
+    "id": "master-nature-prickly-pear",
+    "name": {
+      "en": "Prickly pear cactus",
+      "zh": "掌状仙人掌"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "植物形态"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7002
+  },
+  {
+    "id": "eastern-cn-bonsai",
+    "name": {
+      "en": "Cloud-pruned bonsai",
+      "zh": "云片盆景"
+    },
+    "category": "nature",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.55
+  },
+  {
+    "id": "eastern-jp-cherry-tree",
+    "name": {
+      "en": "Courtyard cherry blossom tree",
+      "zh": "庭院樱花树"
+    },
+    "category": "nature",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.1357
+  },
+  {
+    "id": "eastern-jp-rock-garden",
+    "name": {
+      "en": "Japanese dry garden rock arrangement",
+      "zh": "枯山水石组"
+    },
+    "category": "nature",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2222
+  },
+  {
+    "id": "master-nature-granite",
+    "name": {
+      "en": "Granite boulder",
+      "zh": "花岗岩巨石"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7325
+  },
+  {
+    "id": "master-nature-shale",
+    "name": {
+      "en": "Layered shale",
+      "zh": "层理页岩"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.717
+  },
+  {
+    "id": "master-nature-stalactite",
+    "name": {
+      "en": "Stalactite",
+      "zh": "洞顶钟乳石"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8056
+  },
+  {
+    "id": "master-nature-basalt-columns",
+    "name": {
+      "en": "Hexagonal basalt columns",
+      "zh": "六棱玄武岩柱"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7778
+  },
+  {
+    "id": "fantasy-crystal-cluster",
+    "name": {
+      "en": "Natural crystal cluster",
+      "zh": "原生晶簇"
+    },
+    "category": "nature",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1667
+  },
+  {
+    "id": "world-desert-rocks",
+    "name": {
+      "en": "Desert wind-eroded rock formation",
+      "zh": "沙漠风蚀石组"
+    },
+    "category": "nature",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.6816
+  },
+  {
+    "id": "master-nature-horse",
+    "name": {
+      "en": "Horse",
+      "zh": "马"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "哺乳动物"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.3483
+  },
+  {
+    "id": "master-nature-dog",
+    "name": {
+      "en": "Dog",
+      "zh": "狗"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "哺乳动物"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7138
+  },
+  {
+    "id": "master-nature-rabbit",
+    "name": {
+      "en": "Rabbit",
+      "zh": "兔"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "哺乳动物"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.3969
+  },
+  {
+    "id": "master-nature-fox",
+    "name": {
+      "en": "Fox",
+      "zh": "狐狸"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "具名哺乳类专化形态"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.8797
+  },
+  {
+    "id": "master-nature-duck",
+    "name": {
+      "en": "Duck",
+      "zh": "鸭"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "鸟类"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.3965
+  },
+  {
+    "id": "master-nature-hummingbird",
+    "name": {
+      "en": "Hummingbird",
+      "zh": "蜂鸟"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "鸟类"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.1153
+  },
+  {
+    "id": "master-nature-elephant",
+    "name": {
+      "en": "Elephant",
+      "zh": "象"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "哺乳动物"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.0502
+  },
+  {
+    "id": "master-nature-goat",
+    "name": {
+      "en": "Goat",
+      "zh": "山羊"
+    },
+    "category": "nature",
+    "keywords": [
+      "原创自然原型",
+      "哺乳形态"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7299
+  },
+  {
+    "id": "civic-sedan",
+    "name": {
+      "en": "Four-door city sedan",
+      "zh": "城市四门轿车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.3847
+  },
+  {
+    "id": "civic-city-bus",
+    "name": {
+      "en": "City bus",
+      "zh": "城市公交车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.0194
+  },
+  {
+    "id": "object-design-0800",
+    "name": {
+      "en": "Box delivery van",
+      "zh": "厢式配送车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2
+  },
+  {
+    "id": "object-design-0920",
+    "name": {
+      "en": "Flatbed truck",
+      "zh": "平台货车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.8889
+  },
+  {
+    "id": "object-design-1040",
+    "name": {
+      "en": "Excavator",
+      "zh": "挖掘作业车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 3.5694
+  },
+  {
+    "id": "object-design-1120",
+    "name": {
+      "en": "Rowboat",
+      "zh": "桨划艇"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.2978
+  },
+  {
+    "id": "object-design-1160",
+    "name": {
+      "en": "Sailboat",
+      "zh": "帆船"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.2978
+  },
+  {
+    "id": "object-design-1200",
+    "name": {
+      "en": "Catamaran ferry",
+      "zh": "双体渡船"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.2978
+  },
+  {
+    "id": "master-transport-0001",
+    "name": {
+      "en": "Penny-farthing bicycle",
+      "zh": "高轮古典自行车"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2111
+  },
+  {
+    "id": "master-transport-0005",
+    "name": {
+      "en": "Manual wheelchair",
+      "zh": "手动轮椅"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.7
+  },
+  {
+    "id": "master-transport-0180",
+    "name": {
+      "en": "Tandem-rotor transport helicopter",
+      "zh": "串列双旋翼运输直升机"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创",
+      "串列旋翼"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 6.565
+  },
+  {
+    "id": "master-transport-0256",
+    "name": {
+      "en": "Road motorcycle",
+      "zh": "道路跨骑摩托车"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创",
+      "两轮机动车",
+      "外露发动机",
+      "跨骑油箱"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.2889
+  },
+  {
+    "id": "master-transport-0290",
+    "name": {
+      "en": "Low-floor articulated tram",
+      "zh": "低地板铰接有轨电车"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创",
+      "铁路",
+      "有轨电车",
+      "铰接车厢",
+      "低地板",
+      "连续过道",
+      "屋顶集电"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 9.4
+  },
+  {
+    "id": "master-transport-0492",
+    "name": {
+      "en": "Articulated city bus with through bellows",
+      "zh": "贯通风琴护罩式城市铰接客车"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创",
+      "铰接公交车",
+      "中段通行铰接盘",
+      "独立前后客舱"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 8.375
+  },
+  {
+    "id": "master-transport-0663",
+    "name": {
+      "en": "Double-decker city bus with internal staircase",
+      "zh": "内置登楼梯双层城市巴士"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创",
+      "汽车",
+      "影视",
+      "生活常见",
+      "双层公交车",
+      "上下独立可通行客舱",
+      "真实楼梯孔与台阶",
+      "完整城市双层客车"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 5.9653
+  },
+  {
+    "id": "master-transport-0702",
+    "name": {
+      "en": "Ambulance with separate cab and wide medical box body",
+      "zh": "独立驾驶舱宽体医疗方舱救护汽车"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创",
+      "汽车",
+      "影视",
+      "生活常见",
+      "方舱救护车",
+      "独立医疗舱体",
+      "完整急救车辆",
+      "非普通厢货换灯"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 4.6944
+  },
+  {
+    "id": "master-transport-0746",
+    "name": {
+      "en": "Purpose-built city taxi with tall cabin, partition and facing seats",
+      "zh": "高舱隔室对坐布局专用城市出租汽车"
+    },
+    "category": "transport",
+    "keywords": [
+      "本地原创",
+      "汽车",
+      "影视",
+      "生活常见",
+      "专用高舱城市出租汽车",
+      "独立司机隔室与对坐五人客舱",
+      "后铰长侧门与低位上下车踏步"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.6444
+  },
+  {
+    "id": "themed-wooden-cart",
+    "name": {
+      "en": "Medieval wooden cart",
+      "zh": "中世纪木车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.125
+  },
+  {
+    "id": "eastern-jp-utility-bicycle",
+    "name": {
+      "en": "Cargo bicycle",
+      "zh": "载货自行车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1111
+  },
+  {
+    "id": "eastern-cn-black-awning-boat",
+    "name": {
+      "en": "Black-awning boat",
+      "zh": "乌篷船"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.8047
+  },
+  {
+    "id": "future-cargo-drone",
+    "name": {
+      "en": "Cargo drone",
+      "zh": "货运无人机"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.4722
+  },
+  {
+    "id": "cyber-hover-taxi",
+    "name": {
+      "en": "Hover taxi",
+      "zh": "悬浮出租车"
+    },
+    "category": "transport",
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 2.3333
+  },
+  {
+    "id": "person",
+    "name": {
+      "en": "Capsule person",
+      "zh": "胶囊人"
+    },
+    "category": "people",
+    "keywords": [
+      "人",
+      "人类",
+      "角色",
+      "胶囊人",
+      "胶囊",
+      "三段关节"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.9667
+  },
+  {
+    "id": "seated-person",
+    "name": {
+      "en": "Seated capsule person",
+      "zh": "坐着的胶囊人"
+    },
+    "category": "people",
+    "keywords": [
+      "人",
+      "坐",
+      "坐着",
+      "坐姿",
+      "观众",
+      "学生",
+      "乘客",
+      "食客",
+      "宾客",
+      "胶囊人",
+      "无骨骼"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.725
+  },
+  {
+    "id": "kneeling-person",
+    "name": {
+      "en": "Kneeling capsule person",
+      "zh": "跪坐的胶囊人"
+    },
+    "category": "people",
+    "keywords": [
+      "人",
+      "跪",
+      "跪坐",
+      "跪拜",
+      "席地",
+      "蒲团",
+      "盘坐",
+      "打坐",
+      "和室",
+      "学堂",
+      "胶囊人",
+      "无骨骼"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 0.65
+  },
+  {
+    "id": "rigged-person",
+    "name": {
+      "en": "Rigged character",
+      "zh": "骨骼人物"
+    },
+    "category": "people",
+    "keywords": [
+      "人",
+      "人类",
+      "角色",
+      "圆柱人",
+      "胶囊人",
+      "骨骼",
+      "蒙皮",
+      "演绎",
+      "待机",
+      "行走",
+      "跑步",
+      "互动",
+      "工作",
+      "休息",
+      "观察"
+    ],
+    "creator": "HBAI-Ltd (Toonflow)",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/HBAI-Ltd/Toonflow-app/tree/4c38a988cf15864603b322baa1cf23be2e4f1bad/packages/nodes/trumanMap",
+    "stageScale": 1.1111
+  }
+]

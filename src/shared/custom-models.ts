@@ -1,30 +1,38 @@
 import { protocolOperations } from "./model3d-operations.js";
 import {
   IMAGE_ASPECT_RATIOS, IMAGE_MAX_REFERENCE_IMAGES, IMAGE_OUTPUT_COUNTS, IMAGE_OUTPUT_FORMATS, IMAGE_RESOLUTIONS, VIDEO_ASPECT_RATIOS, VIDEO_RESOLUTIONS,
-  type CustomImageModelSettings, type CustomModel3DSettings, type CustomModelUsages, type CustomProviderModel,
+  VIDEO_MAX_DURATION_SECONDS, VIDEO_MAX_REFERENCE_IMAGES,
+  type CustomAudioModelSettings, type CustomImageModelSettings, type CustomModel3DSettings, type CustomModelUsages, type CustomProviderModel,
   type CustomProviderSettings, type CustomVideoModelSettings, type ImageModel, type ImageProtocol,
   type Model3DDefinition, type Model3DModel, type ProviderCapability, type VideoModel, type VideoProtocol,
 } from "./contracts.js";
 import { hyper3DCredits } from "./cloud-models.js";
 import { knownImageReferenceLimit } from "./image-reference-limits.js";
+import { isHappyWanVideoModel } from "./dashscope-video.js";
 
 export const IMAGE_PROTOCOL_LABELS: Record<ImageProtocol, string> = {
   "openai-images": "OpenAI Images", "gemini-generate-content": "Gemini Generate Content",
   "openrouter-images": "OpenRouter Images", "volcengine-images": "Seedream",
 };
-export const VIDEO_PROTOCOL_LABELS: Record<VideoProtocol, string> = { "openrouter-videos": "OpenRouter Videos", seedance: "Seedance" };
+export const VIDEO_PROTOCOL_LABELS: Record<VideoProtocol, string> = { "openrouter-videos": "OpenRouter Videos", seedance: "Seedance", "dashscope-video": "Alibaba DashScope (Wan)" };
 
 export function modelUsages(model: CustomProviderModel): CustomModelUsages {
   return model.usages ?? { language: true };
 }
 export function modelUsageList(model: CustomProviderModel): ProviderCapability[] {
   const usages = modelUsages(model);
-  return (["language", "image", "video", "3d"] as const).filter((usage) => Boolean(usages[usage]));
+  return (["language", "image", "video", "3d", "audio"] as const).filter((usage) => Boolean(usages[usage]));
 }
 export function defaultImageSettings(protocol: ImageProtocol = "openai-images", modelId = ""): CustomImageModelSettings {
   return { protocol, resolutions: ["1K"], aspectRatios: ["1:1", "3:2", "2:3"], maxReferenceImages: knownImageReferenceLimit(modelId) ?? 1, maxOutputs: 1 };
 }
-export function defaultVideoSettings(protocol: VideoProtocol = "openrouter-videos"): CustomVideoModelSettings {
+export function defaultVideoSettings(protocol: VideoProtocol = "openrouter-videos", modelId = ""): CustomVideoModelSettings {
+  const happyWan = isHappyWanVideoModel(modelId);
+  if (protocol === "dashscope-video") return {
+    protocol, resolutions: ["720p", "480p", "1080p"], aspectRatios: ["16:9", "9:16", "21:9", "4:3", "1:1", "3:4", "adaptive"],
+    durations: Array.from({ length: happyWan ? VIDEO_MAX_DURATION_SECONDS - 1 : 29 }, (_, index) => index + 2),
+    maxReferenceImages: happyWan ? VIDEO_MAX_REFERENCE_IMAGES : 10, referenceModes: ["reference", "frame"],
+  };
   return { protocol, resolutions: ["720p"], aspectRatios: ["16:9", "9:16", "1:1"], durations: [6], maxReferenceImages: 1, referenceModes: ["reference"] };
 }
 export function defaultModel3DSettings(modelType: CustomModel3DSettings["modelType"] = "standard", protocol: CustomModel3DSettings["protocol"] = "meshy"): CustomModel3DSettings {
@@ -47,9 +55,13 @@ export function customImageModel(provider: CustomProviderSettings, model: Custom
 }
 export function customVideoModel(provider: CustomProviderSettings, model: CustomProviderModel): VideoModel | undefined {
   const config = model.usages?.video;
-  return config ? { provider: provider.id, providerName: provider.name, id: model.id, name: model.name,
-    resolutions: config.resolutions, aspectRatios: config.aspectRatios, durations: config.durations,
-    maxImageReferences: config.maxReferenceImages, imageReferenceMode: config.referenceModes[0]!, referenceModes: config.referenceModes } : undefined;
+  if (!config) return undefined;
+  const dashscope = config.protocol === "dashscope-video";
+  const durations = dashscope && config.durations.includes(5) ? [5, ...config.durations.filter((duration) => duration !== 5)] : config.durations;
+  return { provider: provider.id, providerName: provider.name, id: model.id, name: model.name,
+    resolutions: config.resolutions, aspectRatios: config.aspectRatios, durations,
+    maxImageReferences: config.maxReferenceImages, imageReferenceMode: config.referenceModes[0]!, referenceModes: config.referenceModes,
+    ...(dashscope ? { supportsGenerateAudio: true } : {}) };
 }
 export function customModel3D(provider: CustomProviderSettings, model: CustomProviderModel): Model3DModel | undefined {
   const config = model.usages?.["3d"];
@@ -65,9 +77,9 @@ export function model3DModel(provider: string, providerName: string, model: Mode
 }
 
 /** Shared validation keeps saved configuration and the editor's controls in agreement. */
-export function normalizeModelUsages(value: unknown): CustomModelUsages | undefined {
+export function normalizeModelUsages(value: unknown, modelId = ""): CustomModelUsages | undefined {
   if (value === undefined) return undefined;
-  if (!object(value) || Object.keys(value).some((key) => !["language", "image", "video", "3d"].includes(key))) throw new Error("Invalid model uses");
+  if (!object(value) || Object.keys(value).some((key) => !["language", "image", "video", "3d", "audio"].includes(key))) throw new Error("Invalid model uses");
   const usages: CustomModelUsages = {};
   if (value.language !== undefined) {
     if (typeof value.language !== "boolean") throw new Error("Invalid language capability");
@@ -88,15 +100,21 @@ export function normalizeModelUsages(value: unknown): CustomModelUsages | undefi
   if (value.video !== undefined) {
     const config = value.video;
     if (!object(config) || !Object.hasOwn(VIDEO_PROTOCOL_LABELS, String(config.protocol))) throw new Error("Choose a video protocol");
-    if (!Array.isArray(config.durations) || !config.durations.length || config.durations.length > 30) throw new Error("Choose video durations");
-    const maxReferenceImages = integer(config.maxReferenceImages, 0, 30, "reference image limit");
+    const dashscope = config.protocol === "dashscope-video" ? defaultVideoSettings("dashscope-video", modelId) : undefined;
+    if (!Array.isArray(config.durations) || !config.durations.length || config.durations.length > (dashscope?.durations.length ?? 30)) throw new Error("Choose video durations");
+    const maxReferenceImages = integer(config.maxReferenceImages, 0, dashscope?.maxReferenceImages ?? 30, "reference image limit");
     const referenceModes = choices(config.referenceModes, ["frame", "reference"] as const, "video reference modes");
     if (referenceModes.includes("frame") && maxReferenceImages > 2 && !referenceModes.includes("reference")) throw new Error("Frame mode accepts at most two reference images");
     usages.video = { protocol: config.protocol as VideoProtocol, ...endpoint(config),
-      resolutions: choices(config.resolutions, VIDEO_RESOLUTIONS, "video resolutions"),
-      aspectRatios: choices(config.aspectRatios, VIDEO_ASPECT_RATIOS, "video aspect ratios"),
-      durations: [...new Set(config.durations.map((duration) => integer(duration, 1, 30, "video duration")))].sort((a, b) => a - b),
+      resolutions: choices(config.resolutions, dashscope?.resolutions ?? VIDEO_RESOLUTIONS, "video resolutions"),
+      aspectRatios: choices(config.aspectRatios, dashscope?.aspectRatios ?? VIDEO_ASPECT_RATIOS, "video aspect ratios"),
+      durations: [...new Set(config.durations.map((duration) => integer(duration, dashscope ? 2 : 1, dashscope?.durations.at(-1) ?? 30, "video duration")))].sort((a, b) => a - b),
       maxReferenceImages, referenceModes };
+  }
+  if (value.audio !== undefined) {
+    const config = value.audio;
+    if (!object(config) || !["dashscope-tts", "dashscope-audio-generation"].includes(String(config.protocol))) throw new Error("Choose an audio protocol");
+    usages.audio = { protocol: config.protocol as CustomAudioModelSettings["protocol"], ...endpoint(config) };
   }
   if (value["3d"] !== undefined) {
     const config = value["3d"];

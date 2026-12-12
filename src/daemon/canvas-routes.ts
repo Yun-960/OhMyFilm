@@ -13,11 +13,11 @@ import { readMediaFile } from "./media-routes.js";
 import { MEDIA_CONTENT_TYPES } from "../shared/media-files.js";
 import type { LibraryUploadMediaType } from "../shared/contracts.js";
 import { ToolRunError, type ToolRunner } from "./tools.js";
-import { composeGif, composeImageLayers, composeVideo, cropImage, extractGifFrames, extractVideoStrip, splitImageGrid, MediaLimitError, withMediaTask, type ImageLayer } from "./media-tools.js";
+import { composeGif, composeImageLayers, composeVideo, cropImage, extractGifFrames, extractVideoStrip, gradeImage, previewImageGrade, splitImageGrid, MediaLimitError, withMediaTask, type ImageLayer } from "./media-tools.js";
 import { fixPixelArt, PixelArtFixerError } from "./pixel-art-fixer.js";
 import { checkPixelArtImages, PixelArtCheckError } from "./pixel-art-check.js";
 import type { PixelArtCheckBatch, PixelArtCheckExpectations } from "../shared/pixel-art-check.js";
-import { MAX_MEDIA_FRAMES, type CanvasMediaOperation } from "../shared/media-tools.js";
+import { DEFAULT_IMAGE_GRADE, IMAGE_GRADE_CONTROLS, MAX_MEDIA_FRAMES, type CanvasMediaOperation, type ImageGrade } from "../shared/media-tools.js";
 import { canvasAssetCatalog, readCanvasAssets } from "./canvas-assets.js";
 import type { CanvasAssetCatalogEntry } from "../shared/canvas-assets.js";
 import { getWorkspaceMedia } from "./workspace.js";
@@ -162,6 +162,28 @@ export function registerCanvasRoutes(app: FastifyInstance, options: {
     const run = () => runCanvasMedia({ ...options, store }, request.params.projectId, request.body);
     try { return reply.code(200).send(await (request.body?.operation === "transcribe-audio" ? run() : withMediaTask(run))); } catch (cause) { return failure(cause, reply); }
   });
+  app.post<{ Params: { projectId: string }; Body: { assetId: string; grade: Partial<ImageGrade> } }>(`${base}/media/grade-preview`, {
+    bodyLimit: 4096,
+    schema: { body: { type: "object", additionalProperties: false, required: ["assetId", "grade"], properties: {
+      assetId: { type: "string", minLength: 1, maxLength: 120 }, grade: { type: "object" },
+    } } },
+  }, async (request, reply) => {
+    try {
+      const project = options.projects.get(request.params.projectId);
+      if (!project) throw new CanvasError("Project not found", 404);
+      const grade = readImageGrade(request.body.grade);
+      return await withMediaTask(async () => {
+        if (reply.raw.destroyed) return;
+        const { assets } = await readCanvasAssets(project.workspacePath);
+        const id = request.body.assetId;
+        if (!Object.hasOwn(assets, id)) throw new CanvasError(`Canvas asset not found: ${id}`, 404);
+        const source = await getWorkspaceMedia(project.workspacePath, assets[id]!.path);
+        requireMedia(source.contentType, "image");
+        const preview = await previewImageGrade(source.absolutePath, grade);
+        return { imageBase64: preview.toString("base64") };
+      });
+    } catch (cause) { return failure(cause, reply); }
+  });
   app.get<{ Params: { projectId: string } }>(`${base}/jobs`, async (request, reply) => {
     try { return await store.jobs(request.params.projectId); } catch (cause) { return failure(cause, reply); }
   });
@@ -175,7 +197,7 @@ interface CanvasMediaRequest {
   boardId?: string;
   operation: CanvasMediaOperation;
   assetIds: string[];
-  options?: {
+  options?: Partial<ImageGrade> & {
     width?: number;
     height?: number;
     columns?: number;
@@ -263,6 +285,10 @@ async function runCanvasMedia(
     requireMedia(first.contentType, "image");
     const fixed = await fixPixelArt(await readFile(first.absolutePath));
     output = { name: "pixel-art-fixed.png", bytes: fixed.bytes, mediaType: fixed.mediaType };
+  } else if (request.operation === "grade-image") {
+    requireMedia(first.contentType, "image");
+    if (sources.length !== 1) throw new CanvasError("Choose one image to grade", 400);
+    output = await gradeImage(first.absolutePath, readImageGrade(input));
   } else if (request.operation === "crop-image" || request.operation === "extract-gif-frames") {
     requireMedia(first.contentType, "image");
     const imageInput = { inputPath: first.absolutePath, format: input.format === "jpg" ? "jpeg" as const : input.format as "png" | "jpeg" | "webp" | undefined };
@@ -291,6 +317,17 @@ async function runCanvasMedia(
   if (project.type === "asset-canvas" && await availableNodes() < 1) throw new CanvasError("Canvas is full", 409);
   const { id } = await options.store.addAsset(projectId, output.name, { bytes: output.bytes }, { origin: "generated" });
   return { kind: "asset", asset: (await canvasAssetCatalog(project.workspacePath, await readCanvasAssets(project.workspacePath), [id]))[0]! };
+}
+
+function readImageGrade(input: Partial<ImageGrade>): ImageGrade {
+  const result = { ...DEFAULT_IMAGE_GRADE };
+  for (const { key, min, max } of IMAGE_GRADE_CONTROLS) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (!validRange(value, min, max) || (key === "denoise" && !Number.isInteger(value))) throw new CanvasError("Invalid color grading settings", 400);
+    result[key] = value;
+  }
+  return result;
 }
 
 /** What a pixel-art check compares against: only valid settings the request names. */

@@ -82,6 +82,21 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const viewer = () => container.querySelector<ModelViewer>("model-viewer")!;
+
+it("offers still capture on a loaded static model", async () => {
+  const capture = vi.fn();
+  await act(async () => root.render(<ModelPreview source="stage.glb" label="Stage" capture={{ label: "Capture still", onCapture: capture }} />));
+  await vi.waitFor(() => expect(viewer()).not.toBeNull());
+  expect(container.querySelector("button")).toBeNull();
+  await act(async () => {
+    viewer().availableAnimations = [];
+    viewer().load();
+  });
+  await act(async () => container.querySelector("button")?.click());
+  expect(capture).toHaveBeenCalledExactlyOnceWith(viewer());
+  expect(viewer().paused).toBe(true);
+});
+
 it("shares the first visible frame, releases the live viewer and reopens from the saved image", async () => {
   vi.stubGlobal("Image", class { decode = async () => {}; });
   const getImageData = vi.fn()

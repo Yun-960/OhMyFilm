@@ -17,13 +17,14 @@ export function CustomModelUsageFields({ usages, preset, modelId, onChange }: {
     if (!enabled) delete next[usage];
     else if (usage === "language") next.language = true;
     else if (usage === "image") next.image = defaultImageSettings(preset === "google" ? "gemini-generate-content" : preset === "openrouter" ? "openrouter-images" : preset === "seedance" ? "volcengine-images" : "openai-images", modelId);
-    else if (usage === "video") next.video = defaultVideoSettings(preset === "seedance" ? "seedance" : "openrouter-videos");
+    else if (usage === "video") next.video = defaultVideoSettings(preset === "dashscope" ? "dashscope-video" : preset === "seedance" ? "seedance" : "openrouter-videos", modelId);
     else next["3d"] = defaultModel3DSettings("standard", preset === "tripo" ? "tripo" : preset === "hyper3d" ? "hyper3d" : "meshy");
     onChange(next);
   }
   const image = usages.image;
   const referenceDefault = knownImageReferenceLimit(modelId);
   const video = usages.video;
+  const dashscopeVideo = video?.protocol === "dashscope-video" ? defaultVideoSettings("dashscope-video", modelId) : undefined;
   const model3d = usages["3d"];
   return <>
     <fieldset className="custom-model-uses"><legend>{t("modelUsage.useFor")}</legend>
@@ -58,15 +59,18 @@ export function CustomModelUsageFields({ usages, preset, modelId, onChange }: {
       </Disclosure>
     </div> : null}
     {video ? <div className="custom-model-use-settings">
-      <label><span>{t("modelUsage.videoProtocol")}</span><select value={video.protocol} onChange={(event) => onChange({ ...usages, video: { ...video, protocol: event.target.value as VideoProtocol } })}>
+      <label><span>{t("modelUsage.videoProtocol")}</span><select value={video.protocol} onChange={(event) => {
+        const protocol = event.target.value as VideoProtocol;
+        onChange({ ...usages, video: protocol === "dashscope-video" ? defaultVideoSettings(protocol, modelId) : { ...video, protocol } });
+      }}>
         {Object.entries(VIDEO_PROTOCOL_LABELS).map(([protocol, label]) => <option key={protocol} value={protocol}>{label}</option>)}
       </select></label>
       <Disclosure className="custom-provider-advanced" summary={t("modelUsage.videoSettings")}>
         <EndpointField value={video.baseUrl} onChange={(baseUrl) => onChange({ ...usages, video: { ...video, baseUrl } })} />
-        <ChoiceFields label={t("modelUsage.videoResolutions")} options={VIDEO_RESOLUTIONS} value={video.resolutions} onChange={(resolutions) => onChange({ ...usages, video: { ...video, resolutions } })} />
-        <ChoiceFields label={t("modelUsage.videoAspectRatios")} options={VIDEO_ASPECT_RATIOS} value={video.aspectRatios} onChange={(aspectRatios) => onChange({ ...usages, video: { ...video, aspectRatios } })} />
+        <ChoiceFields label={t("modelUsage.videoResolutions")} options={dashscopeVideo?.resolutions ?? VIDEO_RESOLUTIONS} value={video.resolutions} onChange={(resolutions) => onChange({ ...usages, video: { ...video, resolutions } })} />
+        <ChoiceFields label={t("modelUsage.videoAspectRatios")} options={dashscopeVideo?.aspectRatios ?? VIDEO_ASPECT_RATIOS} value={video.aspectRatios} onChange={(aspectRatios) => onChange({ ...usages, video: { ...video, aspectRatios } })} />
         <NumberListField label={t("modelUsage.durations")} value={video.durations} onChange={(durations) => onChange({ ...usages, video: { ...video, durations } })} />
-        <NumberField label={t("modelUsage.maxVideoReferences")} value={video.maxReferenceImages} min={0} max={30} onChange={(maxReferenceImages) => onChange({ ...usages, video: { ...video, maxReferenceImages } })} />
+        <NumberField label={t("modelUsage.maxVideoReferences")} value={video.maxReferenceImages} min={0} max={dashscopeVideo?.maxReferenceImages ?? 30} onChange={(maxReferenceImages) => onChange({ ...usages, video: { ...video, maxReferenceImages } })} />
         <ChoiceFields label={t("modelUsage.videoReferenceModes")} options={["frame", "reference"] as const} labels={{ frame: t("modelUsage.referenceMode.frame"), reference: t("modelUsage.referenceMode.reference") }} value={video.referenceModes} onChange={(referenceModes) => onChange({ ...usages, video: { ...video, referenceModes } })} />
       </Disclosure>
     </div> : null}

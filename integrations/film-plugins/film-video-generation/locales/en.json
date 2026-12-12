@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Video Generation",
+  "plugin.description": "Generate one shot with ordered references, a matching provider mode, and retained take history.",
+  "plugin.example": "Generate the selected shot from these opening and closing frames and keep its approved take for comparison."
+}

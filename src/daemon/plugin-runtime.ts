@@ -4,8 +4,10 @@ import { PLUGIN_SKILL_CONTENT_MAX_BYTES } from "../shared/plugins.js";
 
 export interface PluginSkillRegistration {
   path: string;
+  pluginId?: string;
   pluginDisplayName: string;
   marketplaceDisplayName: string;
+  chinese?: { description?: string; pluginDisplayName: string };
 }
 
 export class PluginSkillContentError extends Error {
@@ -19,9 +21,18 @@ export async function readPluginSkillContent(
   plugin: PluginWithSkills,
   skillId: string,
   root: string,
+  locale?: "en" | "zh-CN",
 ): Promise<string | undefined> {
   const target = await resolvePluginSkillFile(plugin, skillId, root);
   if (!target) return undefined;
+  if (locale === "zh-CN") {
+    const localized = await readSkillText(path.join(path.dirname(target), "SKILL.zh-CN.md"));
+    if (localized !== undefined) return localized;
+  }
+  return readSkillText(target);
+}
+
+async function readSkillText(target: string): Promise<string | undefined> {
   const details = await lstat(target).catch((cause) => {
     if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw cause;

@@ -1,15 +1,20 @@
 ---
 name: film-storyboard
-description: Break a screenplay or treatment into storyboard panels and a shot list with coverage, continuity, time estimates, and editable Film panel handoff.
+description: Draft and review a written storyboard for a Film project. Use for screenplay coverage, shot lists, director briefs, runtime estimates, and continuity checks before media generation.
 ---
 
-# Plan the storyboard
+# Draft and review a storyboard
 
-Read the source script and any existing Film plan. Preserve the story's scene divisions and the user's locked decisions. Name the reveal, decision, or visual information each shot must deliver before choosing framing.
+Read `get_film` to locate the saved script, existing work, and current revision. Carry forward the user's locked decisions. Ask about any unresolved choice that materially changes the requested sequence.
 
-- Make a short shot table in edit order. Include the scene and shot ID, beat, framing or point of view, screen action, estimated seconds, required audio, and a cut or continuity note. Mark optional coverage separately so it does not count toward the planned runtime.
-- Establish the geography when it matters, then use closer coverage or a reaction when it changes what the viewer learns. Match eyelines, screen direction, wardrobe and prop states across cuts. Flag any crossing of the action axis that needs a neutral shot or a visible reorientation.
-- Record where a reference can be reused. Specify the role of each reference, such as cast identity, lighting, composition, or location. Split a beat when action, blocking or time makes a single shot impractical. Add the required shot durations and flag any mismatch with the target runtime.
-- If the user asks for a visual prompt, describe an observable frame, with foreground/background placement and the matching pose or prop state. Present panel prompts before generating images unless generation is already requested.
+## Draft new scenes and shots
 
-To apply the plan, use `get_film` and pass the complete scene and shot lists to `save_film_storyboard`. Carry through unaffected scenes and shots when saving part of the plan. Keep the IDs of shots already in the project so their takes and trims stay linked. Give new scenes and shots unique, stable IDs. Store description and blocking in the scene summary or shot prompt. Set playable shots to 1–30 seconds each, with a separate estimate if required coverage exceeds that limit. Re-read and reconcile if someone edited the project in the meantime.
+- For a saved script in Film, call `draft_film_storyboard` with the revision and any requested focus or target seconds. Three configured text calls produce the director brief, the writer's ordered scenes and shots, and the reviewer's evidence-based findings. Present the plan and open questions. Mention any reviewer finding that affects the requested result.
+- If a Film project or its storyboard tool is unavailable, plan directly from the supplied story using the same roles as editorial passes. First define the scope and locks. Then give each shot a purpose, framing, visible action, camera behavior, sound and duration. Finally compare coverage, total duration and continuity against the source. Explain what you could verify.
+- For existing shots, work from their saved prompts and IDs. Use the [continuity reference](references/continuity.md) when assessing screen direction, action, props or sound. For a targeted review, give specific findings by shot and the smallest correction.
+
+## Apply an approved plan
+
+Use `save_film_storyboard` when the user requests saving. Pass the complete scene and shot lists and preserve unaffected scenes, their IDs, and the IDs of existing shots. Use the draft's generated IDs for new scenes and shots. Re-read and reconcile if the project changed while planning. Keep clip durations between 1 and 30 seconds and record continuity decisions in the scene summary or shot prompt.
+
+Review written coverage and production feasibility. Describe visual or audio quality only after seeing or hearing material. A request for a storyboard draft ends with the written plan.

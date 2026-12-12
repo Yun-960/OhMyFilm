@@ -1,0 +1,44 @@
+import { Type } from "typebox";
+import {
+  FILM_STAGE_COORDINATE_LIMIT, FILM_STAGE_FOCAL_LENGTHS, FILM_STAGE_MAX_CAMERA_KEYS, FILM_STAGE_MAX_OBJECTS,
+  FILM_STAGE_PRIMITIVES, FILM_STAGE_SCALE,
+} from "../shared/film-stage.js";
+import { FILM_MAX_SHOTS } from "../shared/film.js";
+
+const exact = { additionalProperties: false } as const;
+const id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,100}$" });
+const coordinate = Type.Number({ minimum: -FILM_STAGE_COORDINATE_LIMIT, maximum: FILM_STAGE_COORDINATE_LIMIT });
+const point = Type.Object({ x: coordinate, y: coordinate, z: coordinate }, exact);
+const edge = Type.Number({ minimum: 0.01, maximum: 200 });
+const stageObject = Type.Object({
+  id, name: Type.String({ maxLength: 160 }),
+  kind: Type.Union([...FILM_STAGE_PRIMITIVES, "model" as const].map((kind) => Type.Literal(kind))),
+  path: Type.Optional(Type.String({ maxLength: 1000, description: "Path to an existing project GLB when kind is model. Omit for primitives." })),
+  position: point,
+  yaw: Type.Number({ minimum: -360, maximum: 360, description: "Rotation around the vertical axis, in degrees." }),
+  scale: Type.Number({ minimum: FILM_STAGE_SCALE.min, maximum: FILM_STAGE_SCALE.max }),
+  color: Type.String({ pattern: "^#[0-9a-fA-F]{6}$" }),
+  scaleMode: Type.Optional(Type.Literal("native", { description: "Use the GLB origin and original units in meters." })),
+  size: Type.Optional(Type.Object({ x: edge, y: edge, z: edge }, { ...exact, description: "Block dimensions in stage meters." })),
+}, exact);
+const focalLength = Type.Number({ minimum: FILM_STAGE_FOCAL_LENGTHS.min, maximum: FILM_STAGE_FOCAL_LENGTHS.max, description: "Focal length in millimeters." });
+const cameraKey = Type.Object({
+  at: Type.Number({ minimum: 0, maximum: 1, description: "Fraction of the shot's duration. Keys must be in ascending order without duplicates." }),
+  position: point, target: point,
+  focalLength,
+}, exact);
+
+export const filmPrevisInput = Type.Object({
+  revision: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1, description: "Current revision returned by get_film." }),
+  sceneId: id,
+  stage: Type.Optional(Type.Union([
+    Type.Object({ version: Type.Literal(1), objects: Type.Array(stageObject, { maxItems: FILM_STAGE_MAX_OBJECTS }),
+      overview: Type.Optional(Type.Object({ position: point, target: point, focalLength }, exact)) }, exact),
+    Type.Null(),
+  ], { description: "Replace the selected scene's arrangement. Omit to keep it, or pass null to clear it." })),
+  shotTracks: Type.Optional(Type.Array(Type.Object({
+    shotId: id,
+    cameraTrack: Type.Union([Type.Array(cameraKey, { maxItems: FILM_STAGE_MAX_CAMERA_KEYS }), Type.Null()],
+      { description: "Replace this shot's camera track, or pass null to clear it." }),
+  }, exact), { maxItems: FILM_MAX_SHOTS, description: "Apply tracks only to the named shots in this scene. Omitted shots keep their tracks." })),
+}, exact);

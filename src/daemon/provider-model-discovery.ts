@@ -1,5 +1,7 @@
 import { AGENT_REASONING_LEVELS, IMAGE_MAX_REFERENCE_IMAGES, type DiscoveredLanguageField, type DiscoveredProviderModel, type CustomThinkingLevelMap, type DiscoveredProviderModels, type CustomProviderPreset, type CustomModelUsages } from "../shared/contracts.js";
 import { defaultImageSettings, defaultModel3DSettings, defaultVideoSettings } from "../shared/custom-models.js";
+import { dashscopeVideoModels } from "../shared/dashscope-video.js";
+import { DASHSCOPE_AUDIO_MODELS } from "../shared/dashscope-audio.js";
 import { listOpenRouterImageModels, listOpenRouterVideoModels } from "./openrouter-media.js";
 import { normalizeCustomProvider } from "./provider-model-settings.js";
 import { automaticCustomReasoning, knownCustomModel, normalizeThinkingLevelMap, type CustomModelCatalog } from "./custom-model-capabilities.js";
@@ -14,6 +16,18 @@ export async function discoverProviderModels(value: unknown, request: typeof fet
   if (!isObject(value)) throw new Error("Invalid provider connection");
   const settings = normalizeCustomProvider({ ...value, name: "Model discovery", models: undefined, hiddenModelIds: undefined });
   if (settings.authentication === "api_key" && !settings.apiKey) throw new Error("API key is required");
+  if (settings.preset === "dashscope-audio") return {
+    source: "presets", models: DASHSCOPE_AUDIO_MODELS.map(({ id, name, protocol }) => ({
+      id, name, api: settings.api, contextWindow: 128_000, maxTokens: 16_384,
+      reasoning: false, supportsImages: false, usages: { audio: { protocol } },
+    })), warnings: ["Loaded Alibaba Model Studio audio presets. Access is checked when a generation is submitted."],
+  };
+  if (settings.preset === "dashscope") return {
+    source: "presets", models: dashscopeVideoModels(settings.baseUrl).map((model) => ({
+      ...model, api: settings.api, contextWindow: 128_000, maxTokens: 16_384,
+      reasoning: false, supportsImages: false, usages: { video: defaultVideoSettings("dashscope-video", model.id) },
+    })), warnings: ["Loaded Alibaba Model Studio presets. Access is checked when a generation is submitted."],
+  };
   if (usesModel3DPresets(settings.baseUrl, settings.preset)) return {
     source: "presets", models: MODEL_3D_PRESETS[settings.preset as Native3DProviderId].map((model) => ({
       id: model.id, name: model.name, api: settings.api, contextWindow: 128_000, maxTokens: 16_384,

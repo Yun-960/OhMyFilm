@@ -10,7 +10,7 @@ import type { CanvasBoardStorage } from "../src/renderer/canvas-board-storage.js
 import type { CanvasDocuments } from "../src/renderer/canvas-document-node.js";
 import type { ImageModel, ProjectState, ToolJob } from "../src/shared/contracts.js";
 import { createAssetCanvasDocument } from "../src/shared/asset-canvas.js";
-import type { ImageNodeRuntime } from "../src/renderer/asset-canvas-flow.js";
+import type { AssetCanvasFlowNode, ImageNodeRuntime } from "../src/renderer/asset-canvas-flow.js";
 
 const captured = {
   props: undefined as Parameters<typeof EditorCanvas<Node>>[0] | undefined,
@@ -20,7 +20,9 @@ let composerHeight = 260;
 let renderForms = true;
 const resizeCallbacks = new Map<Element, () => void>();
 const setCenter = vi.fn();
+const fitBounds = vi.fn();
 const runMedia = vi.fn();
+const previewGrade = vi.fn();
 const upload = vi.fn(async (_projectId: string, file: File) => ({ id: "materialized", name: file.name, path: file.name, size: file.size, mediaType: "image" as const, contentType: file.type, createdAt: "2026-01-01T00:00:00.000Z" }));
 const save = vi.fn(async (value) => value);
 const imageModels: ImageModel[] = [];
@@ -64,6 +66,7 @@ vi.doMock("@xyflow/react", async (original) => ({
 vi.doMock(path.resolve("src/renderer/canvas-api.ts"), async (original) => ({
   ...(await original<typeof import("../src/renderer/canvas-api.js")>()),
   runCanvasMedia: runMedia,
+  previewCanvasImageGrade: previewGrade,
 }));
 vi.doMock(
   path.resolve("src/renderer/model-selector.tsx"),
@@ -87,6 +90,8 @@ const { setTemplateExampleStore } = await import("../src/renderer/template-examp
 const { CanvasAssetProvider, canvasAssetSources } = await import("../src/renderer/use-workspace-asset-url.js");
 // A video the canvas has, for the tools that preview it.
 const VIDEO = { id: "video", name: "clip.mp4", path: "clip.mp4", size: 1, mediaType: "video" as const, contentType: "video/mp4", createdAt: "2026-01-01T00:00:00.000Z" };
+const IMAGE = { id: "first", name: "photo.png", path: "photo.png", size: 1, mediaType: "image" as const, contentType: "image/png", createdAt: "2026-01-01T00:00:00.000Z" };
+const GENERATED_VIEWS = ["second", "second-replacement"].map((id) => ({ ...IMAGE, id, name: `${id}.png`, path: `${id}.png` }));
 const { CanvasBoardEditor } =
   await import("../src/renderer/asset-canvas-workspace.js");
 const { CanvasTableStorage } =
@@ -145,7 +150,7 @@ beforeEach(async () => {
   root = createRoot(container);
   await act(async () =>
     root.render(
-      <CanvasAssetProvider assets={canvasAssetSources("p", [VIDEO])}><CanvasBoardEditor
+      <CanvasAssetProvider assets={canvasAssetSources("p", [VIDEO, IMAGE, ...GENERATED_VIEWS])}><CanvasBoardEditor
         project={project}
         storage={storage}
         documents={{ documents: [] } as unknown as CanvasDocuments}
@@ -154,13 +159,14 @@ beforeEach(async () => {
           open: vi.fn(),
           add: vi.fn(),
         }}
-        assets={[VIDEO]}
+        assets={[VIDEO, IMAGE, ...GENERATED_VIEWS]}
       /></CanvasAssetProvider>,
     ),
   );
   await act(async () =>
     captured.props!.onInit!({
       setCenter,
+      fitBounds,
       getViewport: () => viewport,
     } as never),
   );
@@ -301,12 +307,86 @@ it("shows only categories until opened, including GIF and frame actions on gener
     "Extract GIF frames", "Compose GIF", "Compose video",
   ]);
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Image tools"]')!.click());
-  expect([...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Remove background", "AI image cutout", "Crop image", "Fix pixel art", "Check pixel art"]);
+  expect([...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Remove background", "AI image cutout", "Crop image", "Color grade", "Multi-angle reference", "Fix pixel art", "Check pixel art"]);
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(container.querySelector('[role="menuitem"]')).toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Frame Animation"]')!.click());
   await select("first");
   expect(container.querySelector('[role="menuitem"]')).toBeNull();
+});
+
+it("previews a color preset, compares the original and saves a separate image", async () => {
+  runMedia.mockResolvedValue({ kind: "asset", asset: { ...IMAGE, id: "graded", name: "color-graded.png", path: "color-graded.png" } });
+  previewGrade.mockResolvedValue({ imageBase64: "GRADINGPREVIEW" });
+  await select("first");
+  await chooseTool("Image tools", "Color grade");
+  const dialog = container.querySelector<HTMLFormElement>('[aria-label="Color grade"]')!;
+  const saveImage = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(saveImage.disabled).toBe(true);
+  const preview = dialog.querySelector<HTMLImageElement>('[alt="Color grading preview"]')!;
+  const sourceUrl = preview.getAttribute("src");
+  const preset = dialog.querySelector("select")!;
+  await act(async () => {
+    preset.value = "warm";
+    preset.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const settings = { brightness: 100, contrast: 100, saturation: 100, temperature: 55, sharpness: 0, denoise: 0 };
+  expect(dialog.textContent).toContain("Rendering preview");
+  await act(async () => vi.advanceTimersByTimeAsync(220));
+  expect(previewGrade).toHaveBeenCalledWith("p", "first", settings, expect.anything());
+  expect(preview.getAttribute("src")).toBe("data:image/png;base64,GRADINGPREVIEW");
+  const original = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Show original")!;
+  await act(async () => original.click());
+  expect(preview.getAttribute("src")).toBe(sourceUrl);
+  expect(runMedia).not.toHaveBeenCalled();
+  await act(async () => saveImage.click());
+  expect(runMedia).toHaveBeenCalledWith("p", {
+    boardId: "b", operation: "grade-image", assetIds: ["first"], options: settings,
+  });
+  expect(captured.props!.nodes.map((node) => node.data.assetId)).toEqual(expect.arrayContaining(["first", "graded"]));
+});
+
+it("generates one reference view with camera controls and the exact original asset", async () => {
+  await select("first");
+  await chooseTool("Image tools", "Multi-angle reference");
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const change = async (label: string, value: string) => {
+    const field = [...dialog.querySelectorAll<HTMLLabelElement>("label")].find((item) => item.textContent === label)!;
+    const select = document.getElementById(field.htmlFor) as HTMLSelectElement;
+    await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  };
+  await change("Viewpoint preset", "reverse");
+  await change("Lens", "24");
+  await change("Resolution and aspect ratio", "1K/4:3");
+  expect(generate).not.toHaveBeenCalled();
+  const submit = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Generate view")!;
+  await act(async () => submit.click());
+  const view = captured.props!.nodes.find((node) => node.id !== "first" && node.id !== "second")!;
+  expect(view).toMatchObject({ type: "image", title: "Reverse reference", data: {
+    model: { provider: "google", id: "image-ref" }, images: [{ type: "library", assetId: "first" }],
+    aspectRatio: "4:3", resolution: "1K", prompt: expect.stringContaining("180 degrees from the source camera"),
+  } });
+  expect(view.data.prompt).toContain("24 mm equivalent wide-angle lens");
+  expect(captured.props!.nodes.find((node) => node.id === "first")?.data.assetId).toBe("first");
+  expect(generate).toHaveBeenCalledExactlyOnceWith(view.id);
+  expect(runMedia).not.toHaveBeenCalled();
+});
+
+it("pins the visible generated version for all three drafts without submitting paid generation", async () => {
+  await select("second");
+  await chooseTool("Image tools", "Multi-angle reference");
+  // A running operation replaces the generated source after the dialog starts.
+  const source = captured.props!.nodes.find((node) => node.id === "second")!;
+  await act(async () => captured.props!.onNodesChange!([{ type: "replace", id: source.id, item: { ...source, data: { ...source.data, assetId: "second-replacement" } } }]));
+  const create = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === "Create 3 view drafts")!;
+  await act(async () => create.click());
+  const views = captured.props!.nodes.filter((node) => node.id !== "first" && node.id !== "second") as AssetCanvasFlowNode[];
+  expect(views.map((node) => node.title)).toEqual(["Original axis reference", "Right profile reference", "Reverse reference"]);
+  for (const view of views) expect(view.data.images).toEqual([{ type: "library", assetId: "second" }]);
+  expect(captured.props!.nodes.find((node) => node.id === "second")?.data.assetId).toBe("second-replacement");
+  expect(views[1]!.data.prompt).toContain("90 degrees toward the right edge");
+  expect(fitBounds).toHaveBeenCalledOnce();
+  expect(generate).not.toHaveBeenCalled();
 });
 
 it("runs pixel-art fixing immediately and creates a derived asset", async () => {

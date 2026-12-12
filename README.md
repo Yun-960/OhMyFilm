@@ -20,6 +20,8 @@ bun install --frozen-lockfile
 bun run dev:desktop
 ```
 
+On Windows, open [OhMyFilm.cmd](OhMyFilm.cmd) after installing the project dependencies to build and launch the desktop workspace.
+
 Run `bun run package:win` to build a Windows x64 installer. Run `bun run package:win:dir` to build an unpacked Windows app. See the [film workspace guide](docs/film-workspace.md) for provider setup, project files, and migration.
 
 ## License and attribution

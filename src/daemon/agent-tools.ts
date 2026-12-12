@@ -9,7 +9,7 @@ import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { defineTool, type ToolDefinition as PiToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { IMAGE_ASPECT_RATIOS, IMAGE_RESOLUTIONS, VIDEO_ASPECT_RATIOS, VIDEO_RESOLUTIONS, MODEL_3D_MIN_POLYCOUNT, type Model3DAnimationAction, type PlanState, type ProjectState, type PromptMode, type QuestionnaireResult, type QuestionnaireInput, type RunVideoToolRequest, type ToolId, type ToolJob, type ToolRun } from "../shared/contracts.js";
+import { IMAGE_ASPECT_RATIOS, IMAGE_RESOLUTIONS, VIDEO_ASPECT_RATIOS, VIDEO_MAX_DURATION_SECONDS, VIDEO_RESOLUTIONS, MODEL_3D_MIN_POLYCOUNT, type Model3DAnimationAction, type PlanState, type ProjectState, type PromptMode, type QuestionnaireResult, type QuestionnaireInput, type RunVideoToolRequest, type ToolId, type ToolJob, type ToolRun } from "../shared/contracts.js";
 import { DEFAULT_ANIMATION_ACTION_IDS, DEFAULT_CHARACTER_HEIGHT_METERS, MAX_ANIMATION_ACTIONS } from "../shared/generation-config.js";
 import { isAppWidePlugin } from "../shared/plugin-manifest.js";
 import type { ProjectManager } from "./projects.js";
@@ -26,6 +26,10 @@ import { composeGif, composeVideo, cropImage, extractGifFrames, extractVideoStri
 import { MAX_MEDIA_FRAMES } from "../shared/media-tools.js";
 import { localizePluginString, pluginAdds, type PluginIndexEntry } from "./plugin-index.js";
 import type { AssetSearchInput, AssetUseInput } from "./asset-search.js";
+import { createFilmCostTools } from "./film-cost-tools.js";
+import { createFilmEditTools } from "./film-edit-tools.js";
+import { createFilmReviewTools } from "./film-review-tools.js";
+import { createFilmScriptTools } from "./film-script-tools.js";
 
 const PI_TOOL_NAMES: Record<ToolId, string> = {
   "generate-image": "generate_image",
@@ -177,7 +181,8 @@ export function createAgentTools(
       return { content: [{ type: "text" as const, text: artifacts.map((artifact) => `Saved ${artifact.path}`).join("\n") }], details: { artifact: artifacts[0], artifacts } };
     });
   };
-  return reportUnrecognizedArguments([createWebFetchTool(), defineTool({
+  return reportUnrecognizedArguments([createWebFetchTool(), ...createFilmCostTools(), ...createFilmEditTools(project, projects),
+    ...createFilmReviewTools(project, projects), ...createFilmScriptTools(project, projects), defineTool({
     name: "project_guide",
     label: "Read project guide",
     description: "Read the current Studio authoring contract before adding a panel or other tool for this project, or changing a plugin for it (plugins). Read-only; does not create or change files.",
@@ -550,7 +555,7 @@ export function createAgentTools(
       prompt: Type.String({ description: "Describe the motion and camera movement" }),
       model: Type.Optional(mediaModelParameter()),
       imagePath: Type.Optional(Type.String({ description: "Optional path to a PNG, JPEG, or WebP image in the current project workspace" })),
-      duration: Type.Optional(Type.Integer({ minimum: 1, maximum: 30, description: "Video duration in seconds" })),
+      duration: Type.Optional(Type.Integer({ minimum: 1, maximum: VIDEO_MAX_DURATION_SECONDS, description: "Video duration in seconds" })),
       aspectRatio: Type.Optional(Type.Union(VIDEO_ASPECT_RATIOS.map((value) => Type.Literal(value)), { description: "Video aspect ratio. References may have a narrower set of supported ratios." })),
       resolution: Type.Optional(Type.Union(VIDEO_RESOLUTIONS.map((value) => Type.Literal(value)), { description: "Video resolution" })),
     }),

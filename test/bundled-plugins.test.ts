@@ -251,10 +251,11 @@ describe("packaging a repository's Skills", () => {
     const outside = path.join(directory, "outside", "private");
     await mkdir(outside, { recursive: true });
     await writeFile(path.join(outside, "SKILL.md"), "---\nname: private\ndescription: Private\n---\n");
-    await symlink(path.dirname(outside), path.join(root, "alias"));
+    const directoryLink = process.platform === "win32" ? "junction" : "dir";
+    await symlink(path.dirname(outside), path.join(root, "alias"), directoryLink);
     await expect(packageSkills({ root, manifest: { ...source, skills: "./alias/private/SKILL.md" } as never }, path.join(directory, "three"), { id: "personal/tiles" }))
       .rejects.toThrow("is a link");
-    await symlink(path.join(root, "skills", "a"), path.join(root, "skills", "b"));
+    await symlink(path.join(root, "skills", "a"), path.join(root, "skills", "b"), directoryLink);
     await expect(packageSkills({ root, manifest: source as never }, path.join(directory, "two"), { id: "personal/tiles" }))
       .rejects.toThrow("is a link");
   });

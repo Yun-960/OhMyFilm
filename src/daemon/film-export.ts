@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ALL_FORMATS, FilePathSource, Input } from "mediabunny";
 import type { FilmCandidate, FilmShot } from "../shared/film.js";
+import { FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmVideoInfo } from "./film-video.js";
 import { ffmpegExecutable } from "./media-tools.js";
 import { getWorkspaceMedia } from "./workspace.js";
 
@@ -13,8 +13,6 @@ export class FilmExportError extends Error {
 
 const FRAME_RATE = 30;
 const MAX_FILM_FRAMES = 300 * FRAME_RATE;
-const MAX_SOURCE_BYTES = 1024 * 1024 * 1024;
-const ALLOWED_CONTAINERS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,aac,flac,avi,mpegts";
 
 interface Clip {
   video: string;
@@ -33,17 +31,7 @@ export async function exportFilm<T>(
   signal: AbortSignal,
   save: (file: string) => Promise<T>,
 ): Promise<T> {
-  if (!shots.length) throw new FilmExportError("Add a shot before exporting.");
-  const clips: Clip[] = [];
-  let totalFrames = 0;
-  for (const shot of shots) {
-    signal.throwIfAborted();
-    const clip = await resolveClip(workspace, shot);
-    totalFrames += clip.frames;
-    if (totalFrames > MAX_FILM_FRAMES) throw new FilmExportError("Film export supports up to five minutes.", 413);
-    clips.push(clip);
-  }
-  signal.throwIfAborted();
+  const { clips, totalFrames } = await resolveFilmClips(workspace, shots, signal);
   const temporary = await mkdtemp(path.join(tmpdir(), "ohmygame-film-"));
   try {
     const concat = ["ffconcat version 1.0"];
@@ -72,12 +60,35 @@ export async function exportFilm<T>(
   }
 }
 
+export async function exportFilmSubtitles(workspace: string, shots: FilmShot[], signal: AbortSignal): Promise<string> {
+  if (!shots.some((shot) => shot.subtitle?.trim())) throw new FilmExportError("Add subtitle text before exporting subtitles.");
+  const { clips } = await resolveFilmClips(workspace, shots, signal);
+  return subtitles(clips);
+}
+
+async function resolveFilmClips(workspace: string, shots: FilmShot[], signal: AbortSignal) {
+  if (!shots.length) throw new FilmExportError("Add a shot before exporting.");
+  const clips: Clip[] = [];
+  let totalFrames = 0;
+  for (const shot of shots) {
+    signal.throwIfAborted();
+    const clip = await resolveClip(workspace, shot);
+    totalFrames += clip.frames;
+    if (totalFrames > MAX_FILM_FRAMES) throw new FilmExportError("Film export supports up to five minutes.", 413);
+    clips.push(clip);
+  }
+  signal.throwIfAborted();
+  return { clips, totalFrames };
+}
+
 async function resolveClip(workspace: string, shot: FilmShot): Promise<Clip> {
   const label = shot.title || shot.id;
   const selectedVideo = shot.candidates.find((candidate) => candidate.id === shot.selectedVideoId);
   if (!selectedVideo) throw new FilmExportError(`Choose a video for “${label}”.`);
   const video = await sourceFile(workspace, selectedVideo, "video");
-  const { duration, hasAudio } = await videoInfo(video, label);
+  const { duration, hasAudio } = await readFilmVideoInfo(video).catch(() => {
+    throw new FilmExportError(`The video selected for “${label}” could not be read.`);
+  });
   const start = shot.trimStartSeconds ?? 0;
   const end = Math.min(shot.trimEndSeconds ?? start + shot.durationSeconds, duration);
   const frames = Math.floor((end - start) * FRAME_RATE + 1e-6);
@@ -96,31 +107,12 @@ async function sourceFile(workspace: string, candidate: FilmCandidate, expected:
   try {
     const media = await getWorkspaceMedia(workspace, candidate.path);
     if (media.mediaType !== expected) throw new FilmExportError(`“${candidate.name}” is not a ${expected} file.`);
-    if (media.size > MAX_SOURCE_BYTES) throw new FilmExportError(`“${candidate.name}” exceeds the 1 GiB render input limit.`, 413);
+    if (media.size > FILM_MAX_SOURCE_BYTES) throw new FilmExportError(`“${candidate.name}” exceeds the 1 GiB render input limit.`, 413);
     return media.absolutePath;
   } catch (cause) {
     if (cause instanceof FilmExportError) throw cause;
     throw new FilmExportError(`Could not open “${candidate.name}” in this project.`);
   }
-}
-
-async function videoInfo(file: string, label: string): Promise<{ duration: number; hasAudio: boolean }> {
-  const input = new Input({ source: new FilePathSource(file), formats: ALL_FORMATS });
-  try {
-    const video = await input.getPrimaryVideoTrack();
-    if (!video) throw new Error("Missing video track");
-    const duration = await video.computeDuration() - await video.getFirstTimestamp();
-    if (!Number.isFinite(duration) || duration <= 0) throw new Error("Missing video duration");
-    return { duration, hasAudio: Boolean(await input.getPrimaryAudioTrack()) };
-  } catch {
-    throw new FilmExportError(`The video selected for “${label}” could not be read.`);
-  } finally {
-    input.dispose();
-  }
-}
-
-function mediaInput(file: string): string[] {
-  return ["-protocol_whitelist", "file", "-format_whitelist", ALLOWED_CONTAINERS, "-i", file];
 }
 
 function normalizeClip(clip: Clip, name: string): string[] {
@@ -139,7 +131,7 @@ function normalizeClip(clip: Clip, name: string): string[] {
   else if (audioInputs.length === 1) filters.push(`${audioInputs[0]}anull[a]`);
   else filters.push("anullsrc=r=48000:cl=stereo[a]");
   return [
-    "-ss", clip.start.toFixed(6), ...mediaInput(clip.video), ...(overlay ? mediaInput(overlay) : []),
+    "-ss", clip.start.toFixed(6), ...filmMediaInput(clip.video), ...(overlay ? filmMediaInput(overlay) : []),
     "-filter_complex_threads", "2", "-filter_complex", filters.join(";"),
     "-map", "[v]", "-map", "[a]", "-map_metadata", "-1",
     "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-bf", "0",

@@ -1,0 +1,8 @@
+{
+  "plugin.name": "电影工作区工具",
+  "plugin.description": "整理电影参考素材画布，或通过外部 MCP 助手操作电影项目。",
+  "plugin.details": "管理画布素材和节点依赖，校验已保存画布，并在外部助手中准确定位电影项目。",
+  "plugin.example": "用现有角色图片和可编辑提示词，为第二场建立参考素材画布。",
+  "skill.film-workspace-tools.description": "通过已连接的 MCP 在正确的项目中读取和更新电影分镜，检查模型或跟踪媒体任务。",
+  "skill.film-canvas.description": "在电影素材画布中整理参考图、视频与声音，连接生成节点并检查保存的画布。"
+}

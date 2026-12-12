@@ -24,6 +24,7 @@ import { MinimaxProvider } from "./minimax-provider.js";
 import { isMinimaxProviderId, MINIMAX_PROVIDER_IDS, MINIMAX_PROVIDERS, minimaxModel, minimaxModels, type MinimaxProviderId } from "./minimax-models.js";
 import type { PluginMediaProviders } from "./plugin-media-providers.js";
 import type { MediaTaskJournal } from "./media-task-journal.js";
+import { DashScopeVideoProvider } from "./dashscope-video-provider.js";
 
 const MAX_WAIT_MS = 15 * 60_000;
 const POLL_INTERVAL_MS = 5_000;
@@ -116,17 +117,23 @@ export class ProviderVideos implements VideoGenerator {
     }
   }
 
-  async resume(input: VideoGenerationInput, signal: AbortSignal | undefined, journal: MediaTaskJournal): Promise<GeneratedVideo> {
-    if (!input.model?.provider.startsWith("plugin.")) throw new VideoGenerationError("This model cannot resume a recorded video task", 409);
-    return this.generate(input, signal, { journal });
+  async supportsResume(model: VideoModelRef): Promise<boolean> {
+    if (model.provider.startsWith("plugin.")) return true;
+    const providers = await this.options.customProviders?.() ?? [];
+    return providers.some((provider) => provider.id === model.provider && provider.models.some((candidate) =>
+      candidate.id === model.id && candidate.usages?.video?.protocol === "dashscope-video"));
   }
 
-  async generate(input: VideoGenerationInput, signal?: AbortSignal, options: VideoGenerationOptions = {}): Promise<GeneratedVideo> {
+  async resume(input: VideoGenerationInput, signal: AbortSignal | undefined, journal: MediaTaskJournal): Promise<GeneratedVideo> {
+    return this.generate(input, signal, { journal, resumeOnly: true });
+  }
+
+  async generate(input: VideoGenerationInput, signal?: AbortSignal, options: VideoGenerationOptions & { resumeOnly?: boolean } = {}): Promise<GeneratedVideo> {
     input = { ...input, model: input.model ?? this.options.defaultModel?.() };
     if (this.options.seedanceSettingsMigrated && input.model && isSeedanceProviderId(input.model.provider)) throw new VideoGenerationError(SEEDANCE_RETIRED_PROVIDER, 409);
     if (this.options.minimaxSettingsMigrated && input.model && isMinimaxProviderId(input.model.provider)) throw new VideoGenerationError(MINIMAX_RETIRED_PROVIDER, 409);
     if (!this.isEnabled(input.model?.provider ?? "openrouter")) throw new VideoGenerationError("The selected provider is disabled", 409);
-    if (input.model?.provider.startsWith("plugin.")) {
+    if (input.model?.provider.startsWith("plugin.") && input.generateAudio === undefined) {
       const model = (await this.#pluginProviders()).find((provider) => provider.id === input.model?.provider)?.models.find((candidate) => sameModel(candidate, input.model));
       if (!model || !this.options.pluginVideos) throw new VideoGenerationError("The selected video model is not available", 503);
       return this.options.pluginVideos.generateVideo(model, input, signal, options.journal);
@@ -137,13 +144,18 @@ export class ProviderVideos implements VideoGenerator {
       const model = selected && customVideoModel(custom, selected);
       const config = selected?.usages?.video;
       if (!model || !config) throw new VideoGenerationError("The selected video model is not available", 503);
+      if (options.resumeOnly && config.protocol !== "dashscope-video") throw new VideoGenerationError("This model cannot resume a recorded video task", 409);
+      if (input.generateAudio !== undefined && !model.supportsGenerateAudio) throw new VideoGenerationError("The selected video model does not support an audio generation option", 400);
       const runtime = await this.runtime();
       if (!runtime.hasConfiguredAuth(custom.id)) throw new VideoGenerationError("Video generation is not configured", 503);
       const source = await customMediaSource(runtime, custom, config.baseUrl, signal);
+      if (config.protocol === "dashscope-video") return new DashScopeVideoProvider(this.request).generate(source, model, input, signal, options.journal);
       if (config.protocol === "seedance") return new SeedanceProvider("volcengine-ark", () => source.apiKey, this.request, undefined, undefined,
         { name: custom.name, baseUrl: source.baseUrl, headers: source.headers, authentication: source.authentication }).generate(model, input, signal);
       return this.#generateOpenRouter({ ...source, headers: source.headers ?? {} }, model, input, signal);
     }
+    if (options.resumeOnly) throw new VideoGenerationError("This model cannot resume a recorded video task", 409);
+    if (input.generateAudio !== undefined) throw new VideoGenerationError("The selected video model does not support an audio generation option", 400);
     if (input.model && isMinimaxProviderId(input.model.provider)) {
       const providerId = input.model.provider;
       const model = minimaxModel(providerId, input.model.id);

@@ -7,6 +7,7 @@ import { createApp } from "../src/daemon/app.js";
 import { PluginServices } from "../src/daemon/plugin-services.js";
 import { releaseMessage } from "../src/daemon/plugin-releases.js";
 import { createPluginArchive } from "../src/daemon/plugin-archive.js";
+import type { ConversationCapabilities } from "../src/shared/contracts.js";
 
 /** The Godot release the app ships, as pinned in the lock. */
 
@@ -26,6 +27,111 @@ async function addPlugin(app: ReturnType<typeof createApp>, source: string) {
 }
 
 describe("plugin catalog API", () => {
+  it("lists one copy of an equivalent workflow and preserves a project's existing choice", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-toonflow-alias-"));
+    const localToonflowPluginsDirectory = path.join(directory, "toonflow");
+    const primary = "workflow-batch-generate-node";
+    const legacy = "workflow-shanmao-batch-generate";
+    const ids = [primary, legacy].map((name) => `toonflow-local/${name}`);
+    const skillDescription = "在资产画布批量运行所选生成节点。";
+    for (const name of [primary, legacy]) {
+      const root = path.join(localToonflowPluginsDirectory, "workflows", name);
+      const manifest = path.join(root, ".ohmygame-plugin");
+      const skill = path.join(root, "skills", name);
+      const locales = path.join(root, "locales");
+      await Promise.all([manifest, skill, locales].map((folder) => mkdir(folder, { recursive: true })));
+      await writeFile(path.join(manifest, "plugin.json"), JSON.stringify({
+        id: `toonflow-local/${name}`, version: "1.0.0", engines: { "ohmygame-api": "^2.0.0" },
+        displayName: "批量生成", description: "Run a generation queue.", appliesTo: ["film"],
+        activation: "project", contributes: { skills: "./skills/" },
+      }));
+      await writeFile(path.join(skill, "SKILL.md"), `---\nname: ${name}\ndescription: Run a generation queue.\n---\nSelect configured nodes.\n`);
+      await writeFile(path.join(skill, "SKILL.zh-CN.md"), "# 批量生成\n\n打开生成队列。\n");
+      await writeFile(path.join(locales, "zh-CN.json"), JSON.stringify({ [`skill.${name}.description`]: skillDescription }));
+    }
+    const app = createApp({ dataDirectory: path.join(directory, "data"), localToonflowPluginsDirectory });
+    apps.push(app);
+    const store = await app.inject({ method: "GET", url: "/plugin-store/plugins?locale=zh-CN" });
+    expect(store.json<Array<{ id: string }>>().filter(({ id }) => ids.includes(id))).toEqual([
+      expect.objectContaining({ id: ids[0], skills: [expect.objectContaining({ description: skillDescription })] }),
+    ]);
+    const contentUrl = `/plugins/${encodeURIComponent(ids[1]!)}/skill-content?id=skills/${legacy}/SKILL.md`;
+    const content = await app.inject({ method: "GET", url: contentUrl + "&locale=zh-CN" });
+    expect(content.statusCode, content.body).toBe(200);
+    expect(content.json().content).toContain("打开生成队列");
+    expect((await app.inject({ method: "GET", url: contentUrl })).json().content).toContain("Select configured nodes");
+
+    const project = await app.inject({ method: "POST", url: "/projects", payload: { type: "film" } });
+    expect(project.statusCode, project.body).toBe(201);
+    const projectUrl = `/projects/${project.json().id}`;
+    const activate = async (id: string) => {
+      const result = await app.inject({ method: "PUT", url: `${projectUrl}/plugins/${id}`, payload: { on: true } });
+      expect(result.statusCode, result.body).toBe(204);
+    };
+    await activate(ids[1]!);
+    const conversation = await app.inject({ method: "POST", url: `${projectUrl}/conversations`, payload: {} });
+    expect(conversation.statusCode, conversation.body).toBe(201);
+    const capabilities = async () => (await app.inject({
+      method: "GET", url: `${projectUrl}/conversations/${conversation.json().id}/capabilities?locale=zh-CN`,
+    })).json<ConversationCapabilities>();
+    const original = await capabilities();
+    expect(original.plugins.filter(({ id }) => ids.includes(id))).toEqual([expect.objectContaining({ id: ids[1] })]);
+    expect(original.skills.filter(({ marketplaceDisplayName }) => marketplaceDisplayName === "toonflow-local")).toEqual([
+      expect.objectContaining({ name: legacy, description: skillDescription }),
+    ]);
+    await activate(ids[0]!);
+    const current = await capabilities();
+    expect(current.plugins.filter(({ id }) => ids.includes(id))).toEqual([expect.objectContaining({ id: ids[0] })]);
+    expect(current.skills.filter(({ marketplaceDisplayName }) => marketplaceDisplayName === "toonflow-local")).toEqual([
+      expect.objectContaining({ name: primary, description: skillDescription }),
+    ]);
+  });
+
+  it("lists local Toonflow Skills without loading runtime contributions or giving grants", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmygame-toonflow-library-"));
+    const localToonflowPluginsDirectory = path.join(directory, "toonflow");
+    for (const group of ["skills", "workflows"]) {
+      const root = path.join(localToonflowPluginsDirectory, group, group);
+      const manifest = path.join(root, ".ohmygame-plugin");
+      const skill = path.join(root, "skills", "shot-notes");
+      await mkdir(manifest, { recursive: true });
+      await mkdir(skill, { recursive: true });
+      await writeFile(path.join(skill, "SKILL.md"), "---\nname: shot-notes\ndescription: Review shot notes.\n---\nTrack lighting direction.\n");
+      if (group === "workflows") await writeFile(path.join(root, "native.mjs"), "throw new Error('Unexpected native load');");
+      await writeFile(path.join(manifest, "plugin.json"), JSON.stringify({
+        id: `toonflow-local/${group}`, version: "1.0.0", engines: { "ohmygame-api": "^2.0.0" },
+        displayName: group, description: "Local Toonflow adaptation", appliesTo: ["film"],
+        contributes: { skills: "./skills/" },
+        ...(group === "workflows" ? { entrypoints: { native: "./native.mjs" } } : {}),
+      }));
+    }
+    const app = createApp({ dataDirectory: path.join(directory, "data"), localToonflowPluginsDirectory });
+    apps.push(app);
+    const response = await app.inject({ method: "GET", url: "/plugin-store/plugins" });
+    expect(response.statusCode, response.body).toBe(200);
+    const plugins = response.json<Array<{ id: string }>>();
+    expect(plugins.filter((plugin) => plugin.id.startsWith("toonflow-local/"))).toEqual([
+      expect.objectContaining({ id: "toonflow-local/skills", bundled: true, capabilities: [], grants: null, adds: expect.objectContaining({ skills: 1 }) }),
+    ]);
+  });
+
+  it("reviews a portable Skill ZIP through the local file route before installing it", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmygame-skill-import-"));
+    const root = path.join(directory, "skill");
+    await mkdir(root);
+    await writeFile(path.join(root, "SKILL.md"), "---\nname: shot-notes\ndescription: Review shot notes.\n---\nTrack the lighting direction.\n");
+    const payload = await createPluginArchive(root);
+    const app = createApp({ dataDirectory: path.join(directory, "data") });
+    apps.push(app);
+    const headers = { "content-type": "application/zip" };
+    const reviewed = await app.inject({ method: "POST", url: "/plugin-sources/file/inspect", headers, payload });
+    expect(reviewed.statusCode, reviewed.body).toBe(200);
+    expect(reviewed.json()).toMatchObject({ id: "imported-skills/shot-notes", convertedSkillArchive: true, asks: [], adds: { skills: 1 } });
+    const added = await app.inject({ method: "POST", url: `/plugin-sources/file/install?digest=${reviewed.json().digest}`, headers, payload });
+    expect(added.statusCode, added.body).toBe(201);
+    expect(added.json()).toEqual({ id: "imported-skills/shot-notes", version: "0.0.0" });
+  });
+
   it("reviews and adds a package over its routes, then lists where it came from", async () => {
     const dataDirectory = await mkdtemp(path.join(tmpdir(), "ohmygame-plugin-add-api-"));
     const source = await mkdtemp(path.join(tmpdir(), "ohmygame-plugin-add-source-"));

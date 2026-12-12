@@ -1,0 +1,7 @@
+# Production boards
+
+- **Inputs.** Read Film scenes and shots with `get_film`. Capture the approved visual rules and look versions in a small board note. Add the exact scene and shot IDs when recording cross-references.
+- **References.** Reuse approved hero images, then branch variants for a changed outfit, viewpoint, illumination, or damage state. Preserve face, silhouette, palette, and identifying prop details unless that variation explicitly changes them. Multi-angle reference in the image tools can prepare editable angle drafts from one source image.
+- **Shot group.** Keep an intent note, reference nodes, first-frame or alternate angle drafts, and a video draft when the production calls for one. In a group with dependencies, attach each generator to the actual reference output and label the role it plays. Use supported model settings and describe the intended start, motion, and ending in the video prompt.
+- **Review.** Verify that the files returned by the generator are readable. Use `attach_film_asset` with the chosen workspace-relative path and current Film revision when bringing a useful canvas output back to a shot. Keep an existing selected take until the person asks to replace it.
+- **Recovery.** After a failure or conflict, read back the affected board and media jobs. Continue from the saved graph. A failed save or an interrupted connection alone does not establish that nothing was written or that no task was sent.

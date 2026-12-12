@@ -1,0 +1,15 @@
+{
+  "$schema": "https://www.ohmygame.ai/schema/plugin-2.json",
+  "id": "ohmygame/film-workspace-tools",
+  "version": "1.0.0",
+  "engines": { "ohmygame-api": "^2.5.0" },
+  "displayName": "%plugin.name%",
+  "description": "%plugin.description%",
+  "longDescription": "%plugin.details%",
+  "examples": ["%plugin.example%"],
+  "categories": ["workflow", "integration"],
+  "keywords": ["film", "canvas", "MCP", "assets", "画布", "外部助手", "素材"],
+  "appliesTo": ["film"],
+  "links": { "homepage": "https://github.com/HBAI-Ltd/Toonflow-app" },
+  "contributes": { "skills": "./skills/" }
+}

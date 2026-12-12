@@ -1,4 +1,5 @@
-import { studioPluginAvailable } from "./film-plugin-policy.js";
+import { preferredStudioSkillPluginIds, studioPluginAvailable } from "./film-plugin-policy.js";
+import { LOCAL_TOONFLOW_PUBLISHER } from "../shared/film.js";
 import type { SettingsWrites } from "./settings-writes.js";
 import type { PluginConfigurationValues } from "../shared/extension-host-protocol.js";
 import { isPluginSettingsCommand } from "../shared/plugin-settings.js";
@@ -38,6 +39,7 @@ import {
   type PluginIndexEntry,
   type PluginLocale,
   type PluginPackageResult,
+  type PluginSkillSummary,
 } from "./plugin-index.js";
 import { PluginValues } from "./plugin-values.js";
 import { PluginLogs, redactCredentials } from "./plugin-logs.js";
@@ -230,6 +232,8 @@ export interface PluginServicesOptions {
   hosts?: ExtensionHostOptions;
   /** The plugins that ship with the app, indexed by `ready()` before anything is served. */
   bundled?: string;
+  /** Local documentation-only Toonflow adaptations prepared from the person's downloads. */
+  localToonflow?: string;
   /** IDs moving to preinstalled packages retain state but no longer load from bundled folders. */
   bundledReplacements?: () => Promise<ReadonlySet<string>>;
   /** Told when the bundled plugins can't be indexed; everything else still loads. */
@@ -262,11 +266,17 @@ async function folderBytes(folder: string): Promise<number> {
   return bytes;
 }
 
-function skillRegistration(entry: PluginIndexEntry, file: string): PluginSkillRegistration {
+function skillRegistration(entry: PluginIndexEntry, skill: PluginSkillSummary): PluginSkillRegistration {
+  const description = entry.strings["zh-CN"]?.[`skill.${skill.name}.description`];
   return {
-    path: file,
+    path: path.join(entry.root, skill.path),
+    pluginId: entry.id,
     pluginDisplayName: localizePluginString(entry, entry.manifest.displayName, "en"),
     marketplaceDisplayName: entry.id.split("/")[0]!,
+    chinese: {
+      description,
+      pluginDisplayName: localizePluginString(entry, entry.manifest.displayName, "zh-CN"),
+    },
   };
 }
 
@@ -314,7 +324,7 @@ export class PluginServices {
   readonly #copies = new Map<string, CarriedCopies>();
   /** Holds each plugin's data folder, `<publisher>/<name>`. */
   readonly dataDirectory: string;
-  readonly #bundled: Pick<PluginServicesOptions, "bundled" | "onBundledError" | "bundledReplacements">;
+  readonly #bundled: Pick<PluginServicesOptions, "bundled" | "localToonflow" | "onBundledError" | "bundledReplacements">;
   #files: Promise<void> | undefined;
   #loaded: Promise<void> | undefined;
   readonly #listeners = new Set<(folder?: string) => void>();
@@ -365,9 +375,10 @@ export class PluginServices {
    * plugin on a fresh start.
    */
   ready(): Promise<void> {
-    const { bundled, onBundledError } = this.#bundled;
+    const { bundled, localToonflow, onBundledError } = this.#bundled;
     this.#loaded ??= this.#load().then(async () => {
       if (bundled) await this.addBundled(bundled).catch((error: unknown) => onBundledError?.(error));
+      if (localToonflow) await this.#indexLocalToonflow(localToonflow).catch((error: unknown) => onBundledError?.(error));
       await this.#consolidateManagedVersions();
     });
     this.#loaded.catch(() => (this.#loaded = undefined));
@@ -729,7 +740,9 @@ export class PluginServices {
 
   /** The Skills of `everyProject`, as a new project's agent would load them. */
   async everyProjectSkills(kind?: ProjectKind): Promise<PluginSkillRegistration[]> {
-    return (await this.everyProject(kind)).flatMap((entry) => entry.skills.map((skill) => skillRegistration(entry, path.join(entry.root, skill.path))));
+    const entries = await this.everyProject(kind);
+    const ids = preferredStudioSkillPluginIds(entries.map((entry) => entry.id));
+    return entries.flatMap((entry) => ids.has(entry.id) ? entry.skills.map((skill) => skillRegistration(entry, skill)) : []);
   }
 
   /**
@@ -751,7 +764,9 @@ export class PluginServices {
     const resolved = await this.resolve(folder).catch(() => undefined);
     if (!resolved?.ok) return [];
     const entries = new Map(resolved.plugins.flatMap((plugin) => plugin.entry ? [[plugin.id, plugin.entry] as const] : []));
-    return projectSkills(resolved).map((skill) => skillRegistration(entries.get(skill.plugin)!, path.join(skill.root, skill.path)));
+    const skills = projectSkills(resolved);
+    const ids = preferredStudioSkillPluginIds(skills.map((skill) => skill.plugin));
+    return skills.filter((skill) => ids.has(skill.plugin)).map((skill) => skillRegistration(entries.get(skill.plugin)!, skill));
   }
 
   /** A plugin's data folder; ids are `publisher/name`, so it stays under `dataDirectory`. */
@@ -1212,6 +1227,35 @@ export class PluginServices {
         await this.index.verify(entry.id, entry.version);
     await this.#notify();
     return results;
+  }
+
+  /** The local catalog contains Skills that call native studio tools, with no plugin runtime or grants. */
+  async #indexLocalToonflow(directory: string): Promise<void> {
+    const current = new Set<string>();
+    const previous = this.index.entries().filter((entry) => {
+      const relative = path.relative(directory, entry.root);
+      return relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..";
+    });
+    for (const group of ["skills", "workflows"]) {
+      const groupPath = path.join(directory, group);
+      const files = await readdir(groupPath, { withFileTypes: true }).catch((cause: NodeJS.ErrnoException) => {
+        if (cause.code === "ENOENT") return [];
+        throw cause;
+      });
+      for (const file of files) {
+        if (!file.isDirectory() || file.name.startsWith(".")) continue;
+        const root = path.join(groupPath, file.name);
+        const result = await this.index.add(root, {
+          accept: ({ manifest, skills }) => manifest.id.startsWith(`${LOCAL_TOONFLOW_PUBLISHER}/`)
+            && manifest.appliesTo?.includes("film") === true
+            && !manifest.entrypoints && !manifest.capabilities && !manifest.ui && !manifest.projectFiles
+            && Object.keys(manifest.contributes ?? {}).every((kind) => kind === "skills")
+            && skills.length > 0,
+        });
+        if (result.ok) current.add(`${result.entry.id}@${result.entry.version}`);
+      }
+    }
+    await this.index.removeVersions(previous.filter((entry) => !current.has(`${entry.id}@${entry.version}`)));
   }
 
   /**
