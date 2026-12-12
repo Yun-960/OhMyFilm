@@ -563,11 +563,15 @@ it("serves the public contract from the daemon without the app token", async () 
     "draft_film_storyboard",
     "save_film_storyboard",
     "save_film_previs",
+    "set_shot_object_overrides",
     "attach_film_asset",
     "generate_film_shot",
     "resume_film_shot",
     "select_film_take",
     "export_film",
+    "edit_stage_objects",
+    "inspect_stage_model",
+    "split_stage_model",
   ]);
   expect(
     (

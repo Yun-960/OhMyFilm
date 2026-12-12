@@ -6,7 +6,7 @@ export interface FilmStageView {
   setView(pose: StageCameraPose, orbit: boolean): void;
   getPose(): StageCameraPose;
   capture(): Promise<Blob>;
-  capturePreviews(views: readonly PrevisRenderView[], width: number, height: number, showGrid: boolean): string[];
+  capturePreviews(views: readonly PrevisRenderView[], width: number, height: number, showGrid: boolean, objectsByView?: readonly (readonly StageObject[])[]): string[];
   encodeClip(track: readonly StageCameraKey[], duration: number, signal: AbortSignal): Promise<Blob>;
   dispose(): void;
 }

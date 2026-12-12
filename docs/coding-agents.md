@@ -99,7 +99,10 @@ After an update adds or changes OhMyFilm tools, send a message in the existing
 Codex conversation. OhMyFilm starts a Codex thread with the updated tool
 catalog, hands over recent conversation context, and keeps the full chat in
 the same OhMyFilm conversation. This also applies to conversations created
-before OhMyFilm recorded the tool catalog.
+before OhMyFilm recorded the tool catalog. The handoff prioritizes the latest
+user request, the most recent completed reply, and unfinished steps in the
+last saved plan. If a long message exceeds the handoff budget, the new thread
+sees its beginning and end with the missing middle marked explicitly.
 
 ![Agent brand icons in the model picker and composer (sample data)](assets/model-selector-agent-icons.png)
 

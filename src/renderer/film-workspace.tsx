@@ -443,7 +443,9 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
           assets={{ files: assetFiles, loading: assetsLoading, error: assetsError, refresh: refreshAssets }}
           modelReset={previs.modelReset} modelVersions={previs.modelVersions} onContextChange={previs.onContextChange}
           onScene={selectScene} onShot={selectShot} onAddScene={addScene} onAddShot={addShot} onUpload={uploadStageModel}
-          onStageChange={(stage) => editScene({ stage })} onTrackChange={(cameraTrack) => editShot({ cameraTrack })} onPlaceModel={placeStageModel} onApplyTemplate={applyStageTemplate} onCapture={capturePrevis}
+          onStageChange={(stage) => editScene({ stage })}
+          onShotOverridesChange={(objectOverrides) => editShot({ objectOverrides: objectOverrides.length ? objectOverrides : undefined })}
+          onTrackChange={(cameraTrack) => editShot({ cameraTrack })} onPlaceModel={placeStageModel} onApplyTemplate={applyStageTemplate} onCapture={capturePrevis}
           onExportClip={exportPrevisClip} />
       </fieldset>
     </> : loadStatus}

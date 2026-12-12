@@ -2,8 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { WorkspaceFile } from "../shared/contracts.js";
 import {
   FILM_STAGE_AXES, FILM_STAGE_COORDINATE_LIMIT, FILM_STAGE_FOCAL_LENGTHS, FILM_STAGE_MAX_CAMERA_KEYS, FILM_STAGE_MAX_OBJECTS,
-  FILM_STAGE_PRIMITIVES, FILM_STAGE_SCALE, isStageCameraTrack, sampleStageCamera,
-  type FilmStage, type StageCameraKey, type StageObject, type StagePoint, type StagePrimitive,
+  FILM_STAGE_PRIMITIVES, FILM_STAGE_SCALE, composeShotStage, isStageCameraTrack, sampleStageCamera,
+  type FilmStage, type StageCameraKey, type StageObject, type StageObjectOverride, type StagePoint, type StagePrimitive,
 } from "../shared/film-stage.js";
 import type { FilmStageView } from "./film-stage-webgl.js";
 import { FilmStageLibrary, type StageLibraryChoice } from "./film-stage-library.js";
@@ -14,6 +14,7 @@ import "./film-stage.css";
 
 const NO_OBJECTS: StageObject[] = [];
 const NO_KEYS: StageCameraKey[] = [];
+const NO_OVERRIDES: StageObjectOverride[] = [];
 const PRIMITIVE_COLORS: Record<StagePrimitive | "model", string> = { person: "#84a8d3", block: "#ba9275", sphere: "#9998b5", model: "#b9c3d1" };
 type AssetState = { url?: string; error?: string };
 export interface FilmStageSelection {
@@ -28,11 +29,13 @@ interface FilmStageEditorProps {
   modelReset?: number;
   modelVersions?: ReadonlyMap<string, number>;
   stage?: FilmStage;
+  shotOverrides?: StageObjectOverride[];
   cameraTrack?: StageCameraKey[];
   duration: number;
   active: boolean;
   atCapacity: boolean;
   onStageChange: (stage: FilmStage) => void;
+  onShotOverridesChange: (overrides: StageObjectOverride[]) => void;
   onTrackChange: (track: StageCameraKey[]) => void;
   onPlaceModel: (choice: StageLibraryChoice, prop: StageObject, onPlaced: (id: string) => void) => void;
   onCapture: (capture: () => Promise<Blob>) => void;
@@ -40,7 +43,7 @@ interface FilmStageEditorProps {
   onSelectionChange?: (selection: FilmStageSelection) => void;
 }
 
-export function FilmStageEditor({ projectId, models, assetsLoading, modelReset = 0, modelVersions, stage, cameraTrack, duration, active, atCapacity, onStageChange, onTrackChange, onPlaceModel, onCapture, onExportClip, onSelectionChange }: FilmStageEditorProps) {
+export function FilmStageEditor({ projectId, models, assetsLoading, modelReset = 0, modelVersions, stage, shotOverrides = NO_OVERRIDES, cameraTrack, duration, active, atCapacity, onStageChange, onShotOverridesChange, onTrackChange, onPlaceModel, onCapture, onExportClip, onSelectionChange }: FilmStageEditorProps) {
   const objects = stage?.objects ?? NO_OBJECTS;
   const track = cameraTrack ?? NO_KEYS;
   const host = useRef<HTMLDivElement>(null);
@@ -48,6 +51,10 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   const [view, setView] = useState<FilmStageView>();
   const [unavailable, setUnavailable] = useState(false);
   const [selected, setSelected] = useState("");
+  const [scope, setScope] = useState<"scene" | "shot">();
+  const shotScope = scope === undefined ? shotOverrides.length > 0 : scope === "shot";
+  const displayedOverrides = shotScope ? shotOverrides : undefined;
+  const visibleObjects = useMemo(() => stage ? composeShotStage(stage, displayedOverrides).objects : NO_OBJECTS, [stage, displayedOverrides]);
   const [newSource, setNewSource] = useState<StagePrimitive>("person");
   const libraryId = useId();
   const [frame, setFrame] = useState(0);
@@ -60,13 +67,14 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   const [invalidCamera, setInvalidCamera] = useState(false);
   const restoredOverview = useRef<string | undefined>(undefined);
 
-  const modelPaths = [...new Set(objects.flatMap((prop) => prop.kind === "model" && prop.path ? [prop.path] : []))];
+  const modelPaths = [...new Set(visibleObjects.flatMap((prop) => prop.kind === "model" && prop.path ? [prop.path] : []))];
   const sources = useMemo(() => new Map(Object.entries(assets).flatMap(([path, asset]) => asset.url ? [[path, asset.url] as const] : [])), [assets]);
   const chosen = objects.find((prop) => prop.id === selected) ?? objects[0];
+  const chosenOverride = shotScope ? shotOverrides.find(({ objectId }) => objectId === chosen?.id) : undefined;
   const activeKey = track.find((key) => key.at === frame);
-  const hasModel = objects.some((prop) => prop.kind === "model");
-  const failedModel = objects.find((prop) => prop.path && (assets[prop.path]?.error || assets[prop.path]?.url && modelStates[prop.id] === "failed"));
-  const modelsReady = !hasModel || objects.every((prop) => prop.kind !== "model" || prop.path && sources.has(prop.path) && modelStates[prop.id] === "ready");
+  const hasModel = visibleObjects.some((prop) => prop.kind === "model");
+  const failedModel = visibleObjects.find((prop) => prop.path && (assets[prop.path]?.error || assets[prop.path]?.url && modelStates[prop.id] === "failed"));
+  const modelsReady = !hasModel || visibleObjects.every((prop) => prop.kind !== "model" || prop.path && sources.has(prop.path) && modelStates[prop.id] === "ready");
 
   useEffect(() => { if (active) setOpened(true); }, [active]);
   const selectedObjectId = chosen?.id;
@@ -91,7 +99,7 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
     };
   }, [opened]);
 
-  useEffect(() => { view?.setObjects(objects, sources); }, [view, objects, sources]);
+  useEffect(() => { view?.setObjects(visibleObjects, sources); }, [view, visibleObjects, sources]);
   useEffect(() => {
     const overview = stage?.overview;
     if (!view || !overview) return;
@@ -132,7 +140,7 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   }
 
   function placeModel(choice: StageLibraryChoice) {
-    if (objects.length >= FILM_STAGE_MAX_OBJECTS) return;
+    if (shotScope || objects.length >= FILM_STAGE_MAX_OBJECTS) return;
     const prop = stageObject("model", choice.name, nextPosition(objects.length));
     onPlaceModel(choice, prop, setSelected);
   }
@@ -150,6 +158,13 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
 
   function editObject(edited: StageObject) {
     updateObjects(objects.map((prop) => prop.id === edited.id ? edited : prop));
+  }
+
+  function editTransform(patch: Omit<StageObjectOverride, "objectId">) {
+    if (!chosen) return;
+    if (!shotScope) { editObject({ ...chosen, ...patch }); return; }
+    const remaining = shotOverrides.filter(({ objectId }) => objectId !== chosen.id);
+    onShotOverridesChange([...remaining, { ...chosenOverride, ...patch, objectId: chosen.id }]);
   }
 
   function updateObjects(objects: StageObject[]) {
@@ -236,32 +251,42 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
       </div>
     </div>
     <div className="film-stage-controls">
-      <FilmStageLibrary id={libraryId} projectId={projectId} models={models} loading={assetsLoading} atLimit={atObjectLimit} onPlace={placeModel} />
+      <FilmStageLibrary id={libraryId} projectId={projectId} models={models} loading={assetsLoading} atLimit={atObjectLimit || shotScope} onPlace={placeModel} />
       <fieldset className="film-stage-fields">
         <legend>{t("filmWorkspace.stage.objects")}</legend>
-        <div className="film-stage-actions">
+        <Field label={t("filmWorkspace.stage.objectScope")}>{(props) => <select {...props} value={shotScope ? "shot" : "scene"} onChange={(event) => setScope(event.target.value === "shot" ? "shot" : "scene")}>
+          <option value="scene">{t("filmWorkspace.stage.sharedObjects")}</option>
+          <option value="shot">{t("filmWorkspace.stage.shotObjects")}</option>
+        </select>}</Field>
+        {!shotScope ? <div className="film-stage-actions">
           <Field label={t("filmWorkspace.stage.source")}>{(props) => <select {...props} value={newSource} disabled={atObjectLimit} onChange={(event) => setNewSource(event.target.value as typeof newSource)}>
             {FILM_STAGE_PRIMITIVES.map((value) => <option key={value} value={value}>{t(`filmWorkspace.stage.${value}`)}</option>)}
           </select>}</Field>
           <Button size="sm" disabled={atObjectLimit} onClick={addObject}>{t("filmWorkspace.stage.addObject")}</Button>
           {!objects.length ? <Button size="sm" onClick={addTemplate}>{t("filmWorkspace.stage.dialogueTemplate")}</Button> : null}
-        </div>
-        {atObjectLimit ? <p>{t("filmWorkspace.stage.objectLimit", { count: FILM_STAGE_MAX_OBJECTS })}</p> : null}
+        </div> : null}
+        {!shotScope && atObjectLimit ? <p>{t("filmWorkspace.stage.objectLimit", { count: FILM_STAGE_MAX_OBJECTS })}</p> : null}
         {chosen ? <>
           <Field label={t("filmWorkspace.stage.selectedObject")}>{(props) => <select {...props} value={chosen.id} onChange={(event) => setSelected(event.target.value)}>
             {objects.map((prop, index) => <option key={prop.id} value={prop.id}>{index + 1}. {prop.name || t(`filmWorkspace.stage.${prop.kind}`)}</option>)}
           </select>}</Field>
-          <div className="film-form-row">
+          {!shotScope ? <div className="film-form-row">
             <Field label={t("filmWorkspace.stage.objectName")}>{(props) => <Input {...props} size="sm" value={chosen.name} maxLength={160} onChange={(event) => editObject({ ...chosen, name: event.target.value })} />}</Field>
             {chosen.kind !== "model" ? <Field label={t("filmWorkspace.stage.color")}>{(props) => <Input {...props} size="sm" type="color" value={chosen.color} onChange={(event) => editObject({ ...chosen, color: event.target.value })} />}</Field> : null}
-          </div>
-          <StageCoordinateFields label={t("filmWorkspace.stage.position")} key={chosen.id} value={chosen.position} onChange={(position) => editObject({ ...chosen, position })} />
-          {chosen.size ? <StageCoordinateFields label={t("filmWorkspace.stage.templates.dimensions")} key={`${chosen.id}:dimensions`} value={chosen.size}
+          </div> : null}
+          <Field label={t("filmWorkspace.stage.objectVisible")}>{(props) => <input {...props} type="checkbox"
+            checked={(chosenOverride?.visible ?? chosen.visible) !== false} onChange={(event) => editTransform({ visible: event.currentTarget.checked })} />}</Field>
+          <StageCoordinateFields label={t("filmWorkspace.stage.position")} key={chosen.id} value={chosenOverride?.position ?? chosen.position} onChange={(position) => editTransform({ position })} />
+          {!shotScope && chosen.size ? <StageCoordinateFields label={t("filmWorkspace.stage.templates.dimensions")} key={`${chosen.id}:dimensions`} value={chosen.size}
             min={0.01} max={200} onChange={(size) => editObject({ ...chosen, size })} /> : null}
           <div className="film-stage-actions" key={`${chosen.id}:transform`}>
-            <StageNumberField label={t("filmWorkspace.stage.yaw")} value={chosen.yaw} min={-360} max={360} onChange={(yaw) => editObject({ ...chosen, yaw })} />
-            <StageNumberField label={t("filmWorkspace.stage.scale")} value={chosen.scale} min={FILM_STAGE_SCALE.min} max={FILM_STAGE_SCALE.max} onChange={(scale) => editObject({ ...chosen, scale })} />
-            <Button size="sm" variant="ghost" onClick={() => updateObjects(objects.filter((prop) => prop.id !== chosen.id))}>{t("filmWorkspace.stage.removeObject")}</Button>
+            <StageNumberField label={t("filmWorkspace.stage.yaw")} value={chosenOverride?.yaw ?? chosen.yaw} min={-360} max={360} onChange={(yaw) => editTransform({ yaw })} />
+            <StageNumberField label={t("filmWorkspace.stage.pitch")} value={chosenOverride?.pitch ?? chosen.pitch ?? 0} min={-360} max={360} onChange={(pitch) => editTransform({ pitch })} />
+            <StageNumberField label={t("filmWorkspace.stage.roll")} value={chosenOverride?.roll ?? chosen.roll ?? 0} min={-360} max={360} onChange={(roll) => editTransform({ roll })} />
+            <StageNumberField label={t("filmWorkspace.stage.scale")} value={chosenOverride?.scale ?? chosen.scale} min={FILM_STAGE_SCALE.min} max={FILM_STAGE_SCALE.max} onChange={(scale) => editTransform({ scale })} />
+            {shotScope ? <Button size="sm" variant="ghost" disabled={!chosenOverride} onClick={() => onShotOverridesChange(shotOverrides.filter(({ objectId }) => objectId !== chosen.id))}>
+              {t("filmWorkspace.stage.resetShotObject")}
+            </Button> : <Button size="sm" variant="ghost" onClick={() => updateObjects(objects.filter((prop) => prop.id !== chosen.id))}>{t("filmWorkspace.stage.removeObject")}</Button>}
           </div>
         </> : null}
       </fieldset>

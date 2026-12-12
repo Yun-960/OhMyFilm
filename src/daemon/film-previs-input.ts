@@ -16,8 +16,11 @@ const stageObject = Type.Object({
   path: Type.Optional(Type.String({ maxLength: 1000, description: "Path to an existing project GLB when kind is model. Omit for primitives." })),
   position: point,
   yaw: Type.Number({ minimum: -360, maximum: 360, description: "Rotation around the vertical axis, in degrees." }),
+  pitch: Type.Optional(Type.Number({ minimum: -360, maximum: 360, description: "Tilt around the local X axis, in degrees." })),
+  roll: Type.Optional(Type.Number({ minimum: -360, maximum: 360, description: "Rotation around the local Z axis, in degrees." })),
   scale: Type.Number({ minimum: FILM_STAGE_SCALE.min, maximum: FILM_STAGE_SCALE.max }),
   color: Type.String({ pattern: "^#[0-9a-fA-F]{6}$" }),
+  visible: Type.Optional(Type.Boolean()),
   scaleMode: Type.Optional(Type.Literal("native", { description: "Use the GLB origin and original units in meters." })),
   size: Type.Optional(Type.Object({ x: edge, y: edge, z: edge }, { ...exact, description: "Block dimensions in stage meters." })),
 }, exact);
@@ -43,6 +46,24 @@ export const filmPrevisInput = Type.Object({
   }, exact), { maxItems: FILM_MAX_SHOTS, description: "Apply tracks only to the named shots in this scene. Omitted shots keep their tracks." })),
 }, exact);
 
+export const editStageObjectsInput = Type.Object({
+  revision: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }),
+  sceneId: id,
+  operations: Type.Array(Type.Union([
+    Type.Object({
+      action: Type.Union([Type.Literal("update"), Type.Literal("duplicate")]), objectId: id,
+      name: Type.Optional(stageObject.properties.name),
+      position: Type.Optional(point),
+      yaw: Type.Optional(stageObject.properties.yaw),
+      pitch: stageObject.properties.pitch,
+      roll: stageObject.properties.roll,
+      scale: Type.Optional(stageObject.properties.scale),
+      visible: Type.Optional(Type.Boolean()),
+    }, exact),
+    Type.Object({ action: Type.Literal("delete"), objectId: id }, exact),
+  ]), { minItems: 1, maxItems: FILM_STAGE_MAX_OBJECTS }),
+}, exact);
+
 export const filmStageTemplateInput = Type.Object({
   revision: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }),
   templateId: id,
@@ -64,4 +85,19 @@ export const placeLibraryModelInput = Type.Object({
   scale: Type.Optional(Type.Number({ minimum: FILM_STAGE_SCALE.min, maximum: FILM_STAGE_SCALE.max,
     description: "Multiplier of the catalog placement size. 1 keeps the catalog size." })),
   locale: Type.Optional(Type.Union([Type.Literal("en"), Type.Literal("zh")])),
+}, exact);
+
+export const shotObjectOverridesInput = Type.Object({
+  revision: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1, description: "Current revision returned by get_film." }),
+  shotId: id,
+  overrides: Type.Array(Type.Object({
+    objectId: id,
+    visible: Type.Optional(Type.Boolean()),
+    position: Type.Optional(Type.Object(point.properties, { ...exact, description: "Absolute position in stage meters." })),
+    yaw: Type.Optional(stageObject.properties.yaw),
+    pitch: stageObject.properties.pitch,
+    roll: stageObject.properties.roll,
+    scale: Type.Optional(stageObject.properties.scale),
+  }, exact), { maxItems: FILM_STAGE_MAX_OBJECTS, description: "Update these scene objects in the selected shot. An entry with only objectId restores that object to its shared scene state." }),
+  replace: Type.Optional(Type.Boolean({ description: "Replace the shot's complete override list. Pass an empty array with replace=true to restore the shared state of all objects." })),
 }, exact);

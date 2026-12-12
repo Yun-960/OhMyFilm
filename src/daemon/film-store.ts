@@ -10,7 +10,7 @@ import { FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTra
 import type { FilmStoryboardDraft } from "../shared/film-storyboard.js";
 import {
   emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, filmObject,
-  isFilmDocument, isFilmId, isFilmMediaKind, isFilmMediaPath, isFilmModel, isFilmRevision, isFilmVideoOptions, isFilmVideoRecoveryInput,
+  isFilmDocument, isFilmId, isFilmMediaKind, isFilmMediaPath, isFilmModel, isFilmRevision, isFilmVideoOptions, isFilmVideoRecoveryInput, pruneShotObjectOverrides,
   type FilmAttachRequest, type FilmCandidate, type FilmDocument, type FilmExportResult,
   type FilmGenerateRequest, type FilmGenerationJob, type FilmMediaKind, type FilmResumeRequest, type FilmShot,
   type FilmSubtitleExportResult,
@@ -18,8 +18,10 @@ import {
 import { PROJECT_DATA_DIRECTORY } from "../shared/project-layout.js";
 import { detectFilmShots } from "./film-analysis.js";
 import { exportFilm, exportFilmSubtitles } from "./film-export.js";
-import { filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput } from "./film-previs-input.js";
+import { editStageObjectsInput, filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput, shotObjectOverridesInput } from "./film-previs-input.js";
 import type { FilmStageLibrary } from "./film-stage-library.js";
+import { inspectStageModelInput, splitStageModelInput } from "./film-stage-model-input.js";
+import { inspectStageModel, planStageModelSplit, readStageModel, stagePartPosition, STAGE_GLB_MAX_BYTES, writeStageModelSplit } from "./film-stage-model.js";
 import { draftFilmStoryboard, filmStoryboardRequest, type StoryboardTextModels } from "./film-storyboard.js";
 import { FILM_MAX_SOURCE_BYTES } from "./film-video.js";
 import { GenerationShutdown } from "./media-task-journal.js";
@@ -129,6 +131,30 @@ export class FilmStore {
     });
   }
 
+  async setShotObjectOverrides(projectId: string, body: unknown, signal?: AbortSignal): Promise<FilmDocument> {
+    if (!Check(shotObjectOverridesInput, body)) throw new FilmError("Invalid shot object overrides.");
+    if (new Set(body.overrides.map(({ objectId }) => objectId)).size !== body.overrides.length)
+      throw new FilmError("Specify each shot object only once.");
+    if (this.#project(projectId).type !== "film") throw new FilmError("Choose a film project.");
+    return this.#mutate(projectId, async () => {
+      const current = await this.#atRevision(projectId, body.revision);
+      signal?.throwIfAborted();
+      const shot = filmShot(current, body.shotId);
+      const scene = current.scenes.find(({ id }) => id === shot.sceneId);
+      const objectIds = new Set(scene?.stage?.objects.map(({ id }) => id));
+      const stored = body.replace ? [] : shot.objectOverrides?.filter(({ objectId }) => objectIds.has(objectId)) ?? [];
+      const next = new Map(stored.map((override) => [override.objectId, override]));
+      for (const { objectId, ...state } of body.overrides) {
+        if (!objectIds.has(objectId)) throw new FilmError(`Stage object ${objectId} does not belong to the shot's scene.`, 404);
+        if (Object.values(state).every((value) => value === undefined)) next.delete(objectId);
+        else next.set(objectId, { ...next.get(objectId), objectId, ...state });
+      }
+      const { objectOverrides: _previous, ...original } = shot;
+      const updated = next.size ? { ...original, objectOverrides: [...next.values()] } : original;
+      return this.#write(projectId, replaceShot(current, updated));
+    });
+  }
+
   async applyStageTemplate(projectId: string, body: unknown, signal?: AbortSignal): Promise<FilmStageTemplateResult> {
     if (!Check(filmStageTemplateInput, body) || body.mode === "preview") throw new FilmError("Choose a valid stage template and apply mode.");
     const library = this.options.stageLibrary;
@@ -230,6 +256,103 @@ export class FilmStore {
         return { document, sceneId: scene.id, object, reusedAsset: asset.reused };
       } catch (cause) {
         if (!asset.reused) await this.#discardImportedAssets(projectId, [asset.path]);
+        throw cause;
+      }
+    });
+  }
+
+  async editStageObjects(projectId: string, body: unknown, signal?: AbortSignal): Promise<{ document: FilmDocument; createdObjectIds: string[] }> {
+    if (!Check(editStageObjectsInput, body)) throw new FilmError("Choose valid stage object edits.");
+    return this.#mutate(projectId, async () => {
+      const current = await this.#atRevision(projectId, body.revision);
+      signal?.throwIfAborted();
+      const scene = current.scenes.find(({ id }) => id === body.sceneId);
+      if (!scene?.stage) throw new FilmError("Choose a scene with a saved 3D stage.", 404);
+      const objects = new Map(scene.stage.objects.map((object) => [object.id, object]));
+      const createdObjectIds: string[] = [];
+      for (const { objectId, action, ...patch } of body.operations) {
+        const object = objects.get(objectId);
+        if (!object) throw new FilmError(`Stage object ${objectId} was not found in this scene.`, 404);
+        if (action === "delete") {
+          objects.delete(objectId);
+        } else if (action === "duplicate") {
+          const id = randomUUID();
+          objects.set(id, { ...object, ...patch, id });
+          createdObjectIds.push(id);
+        } else {
+          if (!Object.keys(patch).length) throw new FilmError("Include at least one field to update.");
+          objects.set(objectId, { ...object, ...patch });
+        }
+      }
+      if (objects.size > FILM_STAGE_MAX_OBJECTS) throw new FilmError(`A stage can contain at most ${FILM_STAGE_MAX_OBJECTS} objects.`, 409);
+      signal?.throwIfAborted();
+      const stage: FilmStage = { ...scene.stage, objects: [...objects.values()] };
+      const document = await this.#write(projectId, {
+        ...current, scenes: current.scenes.map((item) => item === scene ? { ...item, stage } : item),
+      });
+      return { document, createdObjectIds };
+    });
+  }
+
+  async inspectStageModel(projectId: string, body: unknown, signal?: AbortSignal) {
+    if (!Check(inspectStageModelInput, body)) throw new FilmError("Choose a stage model to inspect.");
+    const current = await this.read(projectId);
+    const { object, model } = await this.#loadStageModel(projectId, current, body.sceneId, body.objectId, signal);
+    return { revision: current.revision, sceneId: body.sceneId, objectId: object.id, path: object.path,
+      ...inspectStageModel(model, object, body.offset, body.limit) };
+  }
+
+  async splitStageModel(projectId: string, body: unknown, signal?: AbortSignal) {
+    if (!Check(splitStageModelInput, body)) throw new FilmError("Choose the inspected source and distinct GLB node IDs to split.");
+    return this.#mutate(projectId, async () => {
+      const current = await this.#atRevision(projectId, body.revision);
+      const { stage, object, model, workspace } = await this.#loadStageModel(projectId, current, body.sceneId, body.objectId, signal);
+      if (model.sourceHash !== body.sourceHash) throw new FilmError("The model file changed. Inspect it again before splitting.", 409);
+      const split = planStageModelSplit(model, object, body.nodeIds);
+      if (stage.objects.length - 1 + split.parts.length > FILM_STAGE_MAX_OBJECTS)
+        throw new FilmError(`A stage can contain at most ${FILM_STAGE_MAX_OBJECTS} objects.`, 409);
+      const replacements = split.parts.map(({ name, offset }, index): StageObject => ({
+        ...object, id: index === 0 ? object.id : randomUUID(), name, scaleMode: "native",
+        position: stagePartPosition(object.position, object.yaw, object.scale, offset, object.pitch, object.roll),
+      }));
+      const nextStage: FilmStage = { ...stage, objects: stage.objects.flatMap((item) => item.id === object.id ? replacements : [item]) };
+      const next: FilmDocument = {
+        ...current,
+        scenes: current.scenes.map((scene) => scene.id === body.sceneId ? { ...scene, stage: nextStage } : scene),
+        shots: current.shots.map((shot) => {
+          if (shot.sceneId !== body.sceneId || !shot.objectOverrides) return shot;
+          const objectOverrides = shot.objectOverrides.flatMap((override) => {
+            if (override.objectId !== object.id) return [override];
+            return replacements.map((part, index) => ({
+              ...override, objectId: part.id,
+              ...(override.position || override.yaw !== undefined || override.pitch !== undefined || override.roll !== undefined || override.scale !== undefined
+                ? { position: stagePartPosition(override.position ?? object.position, override.yaw ?? object.yaw, override.scale ?? object.scale,
+                  split.parts[index]!.offset, override.pitch ?? object.pitch, override.roll ?? object.roll) }
+                : {}),
+            }));
+          });
+          return { ...shot, objectOverrides };
+        }),
+      };
+      if (!isFilmDocument(next)) throw new FilmError("The split would put a stage object outside the supported range.");
+      const files = await writeStageModelSplit(model, split, signal);
+      const available = await listWorkspaceFiles(workspace);
+      const imported: string[] = [];
+      try {
+        for (const [index, part] of replacements.entries()) {
+          const assetId = `split-${model.sourceHash.slice(0, 12)}-${split.parts[index]!.nodeId ?? "rest"}`;
+          const asset = await this.#importStageModelBytes(projectId, workspace, assetId, Buffer.from(files[index]!), available, signal);
+          part.path = asset.path;
+          if (!asset.reused) imported.push(asset.path);
+        }
+        signal?.throwIfAborted();
+        const document = await this.#write(projectId, next);
+        return { document, sceneId: body.sceneId, sourceObjectId: object.id, remainder: split.hasRemainder ? replacements[0] : undefined,
+          objects: replacements.slice(split.hasRemainder ? 1 : 0).map((part, index) => ({
+            nodeId: body.nodeIds[index]!, object: part,
+          })) };
+      } catch (cause) {
+        await this.#discardImportedAssets(projectId, imported);
         throw cause;
       }
     });
@@ -491,7 +614,7 @@ export class FilmStore {
   }
 
   async #write(projectId: string, document: FilmDocument): Promise<FilmDocument> {
-    const next = { ...document, revision: document.revision + 1 };
+    const next = { ...pruneShotObjectOverrides(document), revision: document.revision + 1 };
     await writeFilm(this.#project(projectId).workspacePath, next);
     this.#notifyChanged(projectId, [FILM_FILE]);
     return next;
@@ -501,12 +624,35 @@ export class FilmStore {
     try { this.options.onChanged?.(projectId, paths); } catch { /* The files are already committed. */ }
   }
 
+  async #loadStageModel(projectId: string, document: FilmDocument, sceneId: string, objectId: string, signal?: AbortSignal) {
+    const project = this.#project(projectId);
+    if (project.type !== "film") throw new FilmError("Choose a film project.");
+    const stage = document.scenes.find((scene) => scene.id === sceneId)?.stage;
+    const object = stage?.objects.find((item) => item.id === objectId);
+    if (!stage || !object) throw new FilmError("Stage object not found.", 404);
+    if (object.kind !== "model" || !object.path) throw new FilmError("Choose a GLB model object on the stage.");
+    const workspace = project.workspacePath;
+    const media = await getWorkspaceMedia(workspace, object.path);
+    if (media.contentType !== "model/gltf-binary") throw new FilmError("Choose an existing project GLB.");
+    if (media.size > STAGE_GLB_MAX_BYTES) throw new FilmError("The stage GLB must be at most 64 MiB.", 413);
+    signal?.throwIfAborted();
+    const bytes = await readFile(media.absolutePath, { signal });
+    const model = await readStageModel(bytes);
+    signal?.throwIfAborted();
+    return { stage, object, model, workspace };
+  }
+
   async #importStageModel(projectId: string, workspace: string, model: { id: string; file: string }, available: readonly WorkspaceFile[],
     signal?: AbortSignal): Promise<{ path: string; reused: boolean }> {
     signal?.throwIfAborted();
     const bytes = await readFile(model.file, { signal });
+    return this.#importStageModelBytes(projectId, workspace, model.id, bytes, available, signal);
+  }
+
+  async #importStageModelBytes(projectId: string, workspace: string, modelId: string, bytes: Buffer, available: readonly WorkspaceFile[],
+    signal?: AbortSignal): Promise<{ path: string; reused: boolean }> {
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-    const stem = `stage-${model.id}-${hash}`;
+    const stem = `stage-${modelId}-${hash}`;
     const name = new RegExp(`^${stem}(?:-\\d+)?\\.glb$`);
     const candidates = available.filter((file) => file.mediaType === "model" && file.size === bytes.length &&
       name.test(path.posix.basename(file.path)));

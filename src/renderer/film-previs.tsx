@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PromptContext, WorkspaceFile } from "../shared/contracts.js";
-import type { FilmStage, StageCameraKey, StageObject } from "../shared/film-stage.js";
+import type { FilmStage, StageCameraKey, StageObject, StageObjectOverride } from "../shared/film-stage.js";
 import { FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, type FilmDocument, type FilmScene, type FilmShot } from "../shared/film.js";
 import { FilmStageEditor, type FilmStageSelection } from "./film-stage-editor.js";
 import { FilmStageTemplatePicker, type StageTemplateDestination } from "./film-stage-template-picker.js";
@@ -71,6 +71,7 @@ interface FilmPrevisBoardProps {
   onAddShot: () => void;
   onUpload: (file: File) => void;
   onStageChange: (stage: FilmStage) => void;
+  onShotOverridesChange: (overrides: StageObjectOverride[]) => void;
   onTrackChange: (track: StageCameraKey[]) => void;
   onPlaceModel: (choice: StageLibraryChoice, prop: StageObject, onPlaced: (id: string) => void) => void;
   onApplyTemplate: (template: StageTemplate, destination: StageTemplateDestination) => void;
@@ -79,7 +80,7 @@ interface FilmPrevisBoardProps {
 }
 
 export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, modelReset, modelVersions, onContextChange, onScene, onShot, onAddScene, onAddShot, onUpload,
-  onStageChange, onTrackChange, onPlaceModel, onApplyTemplate, onCapture, onExportClip }: FilmPrevisBoardProps) {
+  onStageChange, onShotOverridesChange, onTrackChange, onPlaceModel, onApplyTemplate, onCapture, onExportClip }: FilmPrevisBoardProps) {
   const modelInput = useRef<HTMLInputElement>(null);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const sceneShots = film.shots.filter((item) => item.sceneId === scene?.id);
@@ -104,7 +105,8 @@ export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, 
       selectedObjectIds: selectedObjectId ? [selectedObjectId] : [],
       stageObjectCount, viewportMode,
       availableLibraries: ["builtin-model-library", "stage-templates", "project-models"],
-      tools: ["get_film", "search_stage_templates", "search_3d_library", "place_library_model", "apply_stage_template", "save_film_previs"],
+      tools: ["get_film", "search_stage_templates", "search_3d_library", "place_library_model", "apply_stage_template", "save_film_previs",
+        "set_shot_object_overrides", "inspect_stage_model", "split_stage_model", "edit_stage_objects"],
     };
     onContextChange({ kind: "film-previs", label, text: `${JSON.stringify(context)}\nUse get_film to read the current revision before saving. Use render_previs_preview when listed in your available tools.` });
     return () => onContextChange(undefined);
@@ -146,8 +148,8 @@ export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, 
       {assets.error}
     </Alert> : null}
     {shot ? <FilmStageEditor key={shot.id} projectId={projectId} models={models} assetsLoading={assets.loading} modelReset={modelReset} modelVersions={modelVersions} stage={scene?.stage}
-      cameraTrack={shot.cameraTrack} duration={shot.durationSeconds} active={active} atCapacity={shot.candidates.length >= FILM_MAX_CANDIDATES}
-      onStageChange={onStageChange} onTrackChange={onTrackChange} onPlaceModel={onPlaceModel} onCapture={onCapture}
+      cameraTrack={shot.cameraTrack} shotOverrides={shot.objectOverrides} duration={shot.durationSeconds} active={active} atCapacity={shot.candidates.length >= FILM_MAX_CANDIDATES}
+      onStageChange={onStageChange} onShotOverridesChange={onShotOverridesChange} onTrackChange={onTrackChange} onPlaceModel={onPlaceModel} onCapture={onCapture}
       onExportClip={onExportClip} onSelectionChange={onContextChange ? reportSelection : undefined} /> : <p>{t("filmWorkspace.stage.empty")}</p>}
   </section>;
 }

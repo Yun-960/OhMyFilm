@@ -4,8 +4,9 @@ import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
 import { FILM_STAGE_MAX_OBJECTS, isStageCameraPose, sampleStageCamera, type FilmStage, type StageCameraPose } from "../shared/film-stage.js";
 import { PREVIS_RENDER_MAX_HEIGHT, PREVIS_RENDER_MAX_PIXELS, PREVIS_RENDER_MAX_VIEWS, PREVIS_RENDER_MAX_WIDTH,
   type PrevisRender, type PrevisRenderView } from "../shared/previs-render.js";
-import { filmStageTemplateInput, placeLibraryModelInput, stageCameraPoseInput } from "./film-previs-input.js";
+import { editStageObjectsInput, filmStageTemplateInput, placeLibraryModelInput, stageCameraPoseInput } from "./film-previs-input.js";
 import { STAGE_LIBRARY_SEARCH_LIMIT, type FilmStageLibrary } from "./film-stage-library.js";
+import { inspectStageModelInput, splitStageModelInput } from "./film-stage-model-input.js";
 import { FilmError, type FilmStore } from "./film-store.js";
 
 const exact = { additionalProperties: false };
@@ -42,6 +43,16 @@ function visibleStage(stage: FilmStage, hidePeople = false, hiddenObjectIds: rea
 
 export function createFilmStageTools(projectId: string, film: FilmStore, library: FilmStageLibrary | undefined, render?: PrevisRender): ToolDefinition[] {
   const tools: ToolDefinition[] = [];
+  tools.push(defineTool({
+    name: "edit_stage_objects",
+    label: "Edit shared scene objects",
+    description: "Apply an ordered batch of object updates, duplicates and deletions to one shared scene. Update visibility via visible. Copies share the same GLB. Pass the current revision from get_film. Use set_shot_object_overrides to change only one shot.",
+    parameters: editStageObjectsInput,
+    execute: async (_callId, input, signal) => {
+      const { document, createdObjectIds } = await film.editStageObjects(projectId, input, signal);
+      return { content: [text({ revision: document.revision, sceneId: input.sceneId, createdObjectIds })], details: {} };
+    },
+  }));
   if (library) tools.push(
     defineTool({
       name: "search_3d_library",
@@ -125,7 +136,7 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
   if (render) tools.push(defineTool({
     name: "render_previs_preview",
     label: "Render whitebox views and shot frames",
-    description: "Return rendered stills of a saved Film scene. Use shotIds and frame (0 to 1) to sample saved cameras, or camera for a temporary pose. Hide person stand-ins or specified stage object IDs for these images. Results are temporary by default. For saveToProject, pass the latest revision.",
+    description: "Return rendered stills of a saved Film scene. Use shotIds and frame (0 to 1) to sample saved cameras with each shot's object overrides, or camera for a temporary view of the shared scene. Hide person stand-ins or specified stage object IDs for these images. Results are temporary by default. For saveToProject, pass the latest revision.",
     parameters: Type.Object({
       sceneId: id,
       ...previewCameraInputs,
@@ -161,7 +172,8 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
         if (!shots.length) throw new FilmError("Save camera tracks before requesting shot views.");
         for (const shot of shots) {
           if (!shot.cameraTrack?.length) throw new FilmError(`Shot ${shot.id} has no saved camera track.`);
-          requested.push({ view: { kind, pose: sampleStageCamera(shot.cameraTrack, fraction) }, shotId: shot.id,
+          requested.push({ view: { kind, pose: sampleStageCamera(shot.cameraTrack, fraction),
+            ...(shot.objectOverrides?.length ? { objectOverrides: shot.objectOverrides } : {}) }, shotId: shot.id,
             seconds: Math.round(shot.durationSeconds * fraction * 1000) / 1000 });
         }
       }
@@ -178,5 +190,26 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
         ({ view: custom ? "custom" : view.kind, shotId, seconds, path: paths[index] })) }), ...images.map((data) => image(data))], details: {} };
     },
   }));
+  tools.push(
+    defineTool({
+      name: "inspect_stage_model",
+      label: "Inspect nodes inside a stage GLB",
+      description: "Read a stage model's GLB hierarchy and mesh bounds. Resolve nodes by ID even when names repeat. Use sourceHash and the current revision when splitting. Geometry already combined inside a mesh stays together.",
+      parameters: inspectStageModelInput,
+      execute: async (_callId, input, signal) => ({
+        content: [text(await film.inspectStageModel(projectId, input, signal))], details: {},
+      }),
+    }),
+    defineTool({
+      name: "split_stage_model",
+      label: "Split GLB nodes into editable stage objects",
+      description: "Extract non-overlapping static nodes from inspect_stage_model into independent objects. Use the current film revision and the inspected sourceHash. The other geometry remains on stage without duplicate copies, and the source GLB stays in the project.",
+      parameters: splitStageModelInput,
+      execute: async (_callId, input, signal) => {
+        const { document, ...result } = await film.splitStageModel(projectId, input, signal);
+        return { content: [text({ revision: document.revision, ...result })], details: {} };
+      },
+    }),
+  );
   return tools;
 }

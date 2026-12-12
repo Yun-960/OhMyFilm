@@ -1808,7 +1808,8 @@ describe("Codex adapter", () => {
   it.each(["legacy", "changed"] as const)("refreshes a %s Codex tool catalog inside the same saved conversation", async (catalog) => {
     const ctx = await context({}, "search_3d_library");
     const history = SessionManager.inMemory(ctx.workspacePath);
-    history.appendMessage({ role: "user", content: "Keep the old teahouse table", timestamp: 1 });
+    const report = `Keep the old teahouse table.\n${"验收确认，原模板、机位和选片已保留。\n".repeat(210)}\n后续要求：逐镜保存酒壶位置，并确认画面之间没有串状态。`;
+    history.appendMessage({ role: "user", content: report, timestamp: 1 });
     history.appendCustomEntry(NATIVE_SESSION_ENTRY, {
       version: 2, runtime: "codex-cli", state: "ready", profileId: "personal", sessionId: "old-thread", interrupted: true,
       ...(catalog === "changed" ? { toolCatalogHash: codexToolCatalogHash((await context()).bridge) } : {}),
@@ -1855,7 +1856,7 @@ describe("Codex adapter", () => {
     const submitted = () => requests.filter(({ method }) => method === "turn/start").at(-1)!.params;
     expect(native()).toMatchObject({ sessionId: "replacement", toolCatalogHash });
     expect(submitted().input).toEqual([expect.objectContaining({
-      type: "text", text: expect.stringContaining("Keep the old teahouse table"),
+      type: "text", text: expect.stringContaining(report),
     })]);
     expect(JSON.stringify(submitted().input)).toContain("stopped the previous turn on purpose");
     await first.dispose();

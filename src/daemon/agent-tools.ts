@@ -64,7 +64,7 @@ export function projectPiToolNames(
 ): string[] {
   return mode === "planning"
     ? [...planningPiToolNames(webSearchEnabled), ...["canvas_check", "project_guide", "panel_screenshot", MEDIA_MODEL_QUERY, "asset_search",
-      "search_3d_library", "search_stage_templates"].filter((name) => registeredToolNames.includes(name))]
+      "search_3d_library", "search_stage_templates", "inspect_stage_model"].filter((name) => registeredToolNames.includes(name))]
     : activePiToolNames(enabledTools, registeredToolNames, webSearchEnabled);
 }
 

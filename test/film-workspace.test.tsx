@@ -565,6 +565,29 @@ it("uses the Film selection and unsaved draft on the previs board, then saves bl
   expect(field<HTMLInputElement>(t("filmWorkspace.shotName")).value).toBe("First");
 });
 
+it("edits the selected shot's visibility independently and can restore the shared stage", async () => {
+  const bottle = { id: "bottle", name: "Wine bottle", kind: "block" as const, color: "#11aabb",
+    position: { x: 0, y: 0, z: 0 }, scale: 1, yaw: 0 };
+  saved.scenes[0]!.stage = { version: 1, objects: [bottle] };
+  await renderWithPrevis(true);
+  await act(async () => vi.waitFor(() => expect(stageView.setObjects.mock.lastCall?.[0]).toEqual([bottle])));
+  await choose(t("filmWorkspace.stage.objectScope"), "shot", previsHost);
+  await act(async () => field<HTMLInputElement>(t("filmWorkspace.stage.objectVisible"), previsHost).click());
+  expect(stageView.setObjects.mock.lastCall?.[0]).toEqual([]);
+  await click(t("filmWorkspace.save"), previsHost);
+  expect(saved.shots[0]?.objectOverrides).toEqual([{ objectId: bottle.id, visible: false }]);
+  expect(saved.scenes[0]?.stage?.objects).toEqual([bottle]);
+  await choose(t("filmWorkspace.stage.shot"), "Second", previsHost);
+  await act(async () => vi.waitFor(() => expect(stageView.setObjects.mock.lastCall?.[0]).toEqual([bottle])));
+  expect(saved.shots[1]?.objectOverrides).toBeUndefined();
+  await choose(t("filmWorkspace.stage.shot"), "First", previsHost);
+  await act(async () => vi.waitFor(() => expect(stageView.setObjects.mock.lastCall?.[0]).toEqual([])));
+  await click(t("filmWorkspace.stage.resetShotObject"), previsHost);
+  await click(t("filmWorkspace.save"), previsHost);
+  expect(saved.shots[0]?.objectOverrides).toBeUndefined();
+  expect(stageView.setObjects.mock.lastCall?.[0]).toEqual([bottle]);
+});
+
 it("creates the first scene and shot directly on the previsualization board", async () => {
   saved.scenes = [];
   saved.shots = [];

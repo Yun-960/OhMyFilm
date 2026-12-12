@@ -2,7 +2,7 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import { Type } from "typebox";
 import { VIDEO_ASPECT_RATIOS, VIDEO_MAX_DURATION_SECONDS, VIDEO_REFERENCE_MODES, VIDEO_RESOLUTIONS } from "../shared/contracts.js";
 import { FILM_ANALYSIS_MAX_SECONDS, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS } from "../shared/film.js";
-import { filmPrevisInput } from "./film-previs-input.js";
+import { filmPrevisInput, shotObjectOverridesInput } from "./film-previs-input.js";
 import { sampleFilmReferenceFrames } from "./film-reference-frames.js";
 import { filmStoryboardRequest } from "./film-storyboard.js";
 import type { FilmStore } from "./film-store.js";
@@ -24,7 +24,7 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
     defineTool({
       name: "get_film",
       label: "Read film",
-      description: "Read this Film project's script, scenes and 3D stages, ordered shots and camera tracks, takes, edits, and current revision.",
+      description: "Read this Film project's script, scenes and 3D stages, ordered shots with camera tracks and object overrides, takes, edits, and current revision.",
       parameters: Type.Object({}),
       execute: async () => result(await film.read(projectId)),
     }),
@@ -106,6 +106,17 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
       execute: async (_callId, input, signal) => {
         const document = await film.savePrevis(projectId, input, signal);
         return result({ revision: document.revision, sceneId: input.sceneId, changedShotIds: input.shotTracks?.map(({ shotId }) => shotId) ?? [] });
+      },
+    }),
+    defineTool({
+      name: "set_shot_object_overrides",
+      label: "Set shot object states",
+      description: "Save object visibility, position, yaw, pitch, roll, or scale for one shot. Use object IDs from its scene and the current revision from get_film. Entries merge with that shot's saved overrides. Use an object ID alone to reset it, or replace=true and an empty list to clear the shot. Saved shot previews use these states.",
+      parameters: shotObjectOverridesInput,
+      execute: async (_callId, input, signal) => {
+        const document = await film.setShotObjectOverrides(projectId, input, signal);
+        const shot = document.shots.find(({ id }) => id === input.shotId);
+        return result({ revision: document.revision, shotId: input.shotId, objectOverrides: shot?.objectOverrides ?? [] });
       },
     }),
     defineTool({

@@ -4,6 +4,7 @@ import { FILM_BODY_BYTES, filmObject } from "../shared/film.js";
 import { FilmAnalysisError } from "./film-analysis.js";
 import { FilmExportError } from "./film-export.js";
 import type { FilmStageLibrary } from "./film-stage-library.js";
+import { StageModelError } from "./film-stage-model.js";
 import { FilmStoryboardError } from "./film-storyboard.js";
 import { FilmError, type FilmStore } from "./film-store.js";
 import { ProjectAssetError } from "./projects.js";
@@ -21,10 +22,16 @@ export function registerFilmRoutes(app: FastifyInstance, store: FilmStore, stage
     replyTo(reply, () => store.save(request.params.projectId, request.body)));
   app.post<FilmRoute>(`${FILM_ROUTE}/attach`, (request, reply) =>
     replyTo(reply, () => store.attach(request.params.projectId, request.body)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/shot-object-overrides`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.setShotObjectOverrides(request.params.projectId, request.body, signal)));
   app.post<FilmRoute>(`${FILM_ROUTE}/stage-template`, (request, reply) =>
     replyToOperation(reply, (signal) => store.applyStageTemplate(request.params.projectId, request.body, signal)));
   app.post<FilmRoute>(`${FILM_ROUTE}/stage-model`, (request, reply) =>
     replyToOperation(reply, (signal) => store.placeLibraryModel(request.params.projectId, request.body, signal)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/stage-model/inspect`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.inspectStageModel(request.params.projectId, request.body, signal)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/stage-model/split`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.splitStageModel(request.params.projectId, request.body, signal)));
   if (stageLibrary) app.get<{ Params: { assetId: string } }>("/film-stage-library/assets/:assetId", async (request, reply) => {
     const asset = await stageLibrary.getAsset(request.params.assetId);
     if (!asset) return reply.code(404).send({ error: "Built-in model not found." });
@@ -62,7 +69,7 @@ async function replyTo<T>(reply: FastifyReply, operation: () => Promise<T>) {
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
     if (cause instanceof FilmStoryboardError) return reply.code(cause.statusCode).send({ error: message, ...(cause.code ? { code: cause.code } : {}) });
-    if (cause instanceof FilmError || cause instanceof FilmExportError || cause instanceof FilmAnalysisError ||
+  if (cause instanceof FilmError || cause instanceof FilmExportError || cause instanceof FilmAnalysisError || cause instanceof StageModelError ||
       cause instanceof ToolRunError || cause instanceof ProjectAssetError) {
       return reply.code(cause.statusCode).send({ error: message });
     }

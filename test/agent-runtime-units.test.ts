@@ -233,6 +233,52 @@ describe("conversation handoff", () => {
     const toolResult = (session: SessionManager, id: string, name: string, text: string, isError = false) =>
       session.appendMessage({ role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text }], isError, timestamp: 3 } as never);
 
+    it("preserves a long Chinese acceptance report, the last completed reply and unfinished plan steps", () => {
+      const session = SessionManager.inMemory("/tmp/p");
+      const request = `新版验收记录\n${"模型位置、旋转、缩放正确，摄影机和选片已保留。\n".repeat(300)}\n待办：整套布景拆分、逐镜保存酒壶的位置和可见性。`;
+      const reply = `验收问题已核对。\n${"先保留场次内布景，再将逐镜道具状态写入镜头。\n".repeat(110)}\n最终要求：用隔离项目验证镜头之间不会串状态。`;
+      user(session, request);
+      assistant(session, [{ type: "text", text: reply }]);
+      user(session, "继续处理尚未完成的部分。");
+      assistant(session, [toolCall("p", "update_plan", { plan: [
+        { step: "旧会话迁移已完成", status: "completed" },
+        { step: "保存逐镜道具状态", status: "in_progress" },
+        { step: "测试拆分后的对象选择", status: "pending" },
+      ] })], { stopReason: "toolUse" });
+      toolResult(session, "p", "update_plan", "Plan updated");
+      assistant(session, [], { stopReason: "aborted" });
+
+      const summary = handoffSummary(session.getBranch())!;
+      expect(request.length).toBeGreaterThan(6_000);
+      expect(request.length).toBeLessThan(10_000);
+      expect(summary).toContain(request);
+      expect(summary).toContain(reply);
+      expect(summary).toContain("继续处理尚未完成的部分。");
+      expect(summary).toContain("In progress: 保存逐镜道具状态");
+      expect(summary).toContain("Pending: 测试拆分后的对象选择");
+      expect(summary).not.toContain("旧会话迁移已完成");
+
+      assistant(session, [toolCall("done", "update_plan", { plan: [
+        { step: "保存逐镜道具状态", status: "completed" },
+      ] })], { stopReason: "toolUse" });
+      toolResult(session, "done", "update_plan", "Plan updated");
+      expect(handoffSummary(session.getBranch())).not.toContain("Unfinished steps in the last saved implementation plan");
+    });
+
+    it("bounds an oversized handoff and marks omissions while retaining both ends", () => {
+      const session = SessionManager.inMemory("/tmp/p");
+      user(session, `影片需求开头\n${"道具细则🍵".repeat(12_000)}\n影片需求结尾：保留原始选片`);
+      assistant(session, [{ type: "text", text: `完整回复开头\n${"镜头验证结果🍿".repeat(12_000)}\n完整回复结尾：补测酒壶位移` }]);
+      const summary = handoffSummary(session.getBranch())!;
+      expect(summary.length).toBeLessThanOrEqual(24_000);
+      expect(summary).toContain("User: 影片需求开头");
+      expect(summary).toContain("影片需求结尾：保留原始选片");
+      expect(summary).toContain("Assistant: 完整回复开头");
+      expect(summary).toContain("完整回复结尾：补测酒壶位移");
+      expect(summary.match(/middle omitted/g)).toHaveLength(2);
+      expect(Buffer.from(summary, "utf8").toString("utf8")).toBe(summary);
+    });
+
     it("says how the last turn ended", () => {
       const limited = SessionManager.inMemory("/tmp/p");
       user(limited, "build the boss");

@@ -1,3 +1,4 @@
+import { composeShotStage } from "../shared/film-stage.js";
 import { PREVIS_RENDER_MAX_IMAGE_CHARS, type PrevisWorkerReply, type PrevisWorkerRequest } from "../shared/previs-render.js";
 import { createFilmStageView } from "./film-stage-webgl.js";
 
@@ -21,7 +22,10 @@ async function render({ request, daemonUrl, token }: PrevisWorkerRequest): Promi
   const { projectId, stage, views, width, height, showGrid, builtinModelIds = [] } = request;
   const host = document.querySelector<HTMLDivElement>("#stage");
   if (!host) throw new Error("The whitebox renderer is missing its viewport.");
-  const models = stage.objects.filter(({ kind }) => kind === "model");
+  const objectsByView = views.map((view) => composeShotStage(stage, view.kind === "shot" ? view.objectOverrides : undefined).objects);
+  const shownIds = new Set(objectsByView.flatMap((objects) => objects.map(({ id }) => id)));
+  const objects = stage.objects.filter(({ id }) => shownIds.has(id));
+  const models = objects.filter(({ kind }) => kind === "model");
   const modelPaths = new Map<string, number>();
   for (const { path } of models) modelPaths.set(path!, (modelPaths.get(path!) ?? 0) + 1);
   const sources = new Map<string, string>();
@@ -61,11 +65,11 @@ async function render({ request, daemonUrl, token }: PrevisWorkerRequest): Promi
       }
     });
     try {
-      scene.setObjects(stage.objects, sources);
+      scene.setObjects(objects, sources);
       await ready;
       const images = scene.capturePreviews(views.map((view) => view.kind === "overview"
         ? { ...view, pose: view.pose ?? stage.overview }
-        : view), width, height, showGrid);
+        : view), width, height, showGrid, objectsByView);
       if (images.reduce((sum, image) => sum + image.length, 0) > PREVIS_RENDER_MAX_IMAGE_CHARS) {
         throw new Error("The whitebox preview is too large. Use fewer views or a lower resolution.");
       }

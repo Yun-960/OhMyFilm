@@ -32,6 +32,7 @@ export function createFilmStageView(host, onModelState) {
   scene.add(ground, grid, new AmbientLight(0xffffff, 1.2), key, fill);
 
   const entries = new Map();
+  let baseObjects = [];
   let encoding = false;
   let disposed = false;
   const sceneTarget = new Vector3();
@@ -72,6 +73,7 @@ export function createFilmStageView(host, onModelState) {
   }
 
   function setObjects(objects, sources) {
+    baseObjects = objects;
     const ids = new Set(objects.map(({ id }) => id));
     for (const [id, entry] of entries) if (!ids.has(id)) remove(id, entry);
     for (const prop of objects) {
@@ -99,11 +101,18 @@ export function createFilmStageView(host, onModelState) {
           group.add(primitive(prop.kind, prop.color, prop.size));
         }
       }
-      entry.group.position.set(prop.position.x, prop.position.y, prop.position.z);
-      entry.group.rotation.y = prop.yaw * Math.PI / 180;
-      entry.group.scale.setScalar(prop.scale);
+      placeStageObject(entry.group, prop);
     }
     render();
+  }
+
+  function setPreviewObjects(objects) {
+    const byId = new Map(objects.map((prop) => [prop.id, prop]));
+    for (const [id, { group }] of entries) {
+      const prop = byId.get(id);
+      if (prop) placeStageObject(group, prop);
+      else group.visible = false;
+    }
   }
 
   return {
@@ -132,17 +141,19 @@ export function createFilmStageView(host, onModelState) {
         resize();
       }
     },
-    capturePreviews(views, width, height, showGrid) {
+    capturePreviews(views, width, height, showGrid, objectsByView) {
       if (disposed || encoding) throw new Error("The scene is unavailable for whitebox previews.");
       const priorGrid = grid.visible;
       grid.visible = showGrid;
       renderer.setSize(width, height, false);
       try {
-        return views.map((view) => {
+        return views.map((view, index) => {
+          if (objectsByView) setPreviewObjects(objectsByView[index]);
+          const visible = [...entries.values()].filter(({ group }) => group.visible);
           const preview = view.kind === "top"
-            ? topCamera(entries.values(), width / height)
+            ? topCamera(visible, width / height)
             : view.kind === "shot" && view.avoidNearOcclusion
-              ? clearEyeLevelCamera(view.pose, width / height, [...entries.values()])
+              ? clearEyeLevelCamera(view.pose, width / height, visible)
               : previewCamera(view.pose ?? DEFAULT_STAGE_CAMERA, width / height);
           renderer.render(scene, preview);
           const uri = renderer.domElement.toDataURL("image/jpeg", 0.85);
@@ -151,6 +162,7 @@ export function createFilmStageView(host, onModelState) {
           return uri.slice(prefix.length);
         });
       } finally {
+        if (objectsByView) setPreviewObjects(baseObjects);
         grid.visible = priorGrid;
         resize();
       }
@@ -182,6 +194,14 @@ export function createFilmStageView(host, onModelState) {
       renderer.domElement.remove();
     },
   };
+}
+
+function placeStageObject(group, prop) {
+  group.visible = prop.visible !== false;
+  group.position.set(prop.position.x, prop.position.y, prop.position.z);
+  const radians = Math.PI / 180;
+  group.rotation.set((prop.pitch ?? 0) * radians, prop.yaw * radians, (prop.roll ?? 0) * radians, "YXZ");
+  group.scale.setScalar(prop.scale);
 }
 
 function previewCamera(pose, aspect) {

@@ -1,5 +1,5 @@
 import { AUDIO_KINDS, type AudioKind } from "./audio.js";
-import { isFilmStage, isStageCameraTrack, type FilmStage, type StageCameraKey } from "./film-stage.js";
+import { isFilmStage, isStageCameraTrack, isStageObjectOverrides, type FilmStage, type StageCameraKey, type StageObjectOverride } from "./film-stage.js";
 import {
   VIDEO_ASPECT_RATIOS, VIDEO_MAX_DURATION_SECONDS, VIDEO_REFERENCE_MODES, VIDEO_RESOLUTIONS, type ModelRef, type RunVideoToolRequest,
   type VideoAspectRatio, type VideoReferenceMode, type VideoResolution,
@@ -57,6 +57,7 @@ export interface FilmShot {
   videoVolume?: number;
   audioVolume?: number;
   cameraTrack?: StageCameraKey[];
+  objectOverrides?: StageObjectOverride[];
 }
 
 interface FilmVideoOptions {
@@ -227,7 +228,8 @@ function isShot(value: unknown): value is FilmShot {
     (value.subtitle === undefined || boundedString(value.subtitle, 2000)) &&
     (value.videoVolume === undefined || inRange(value.videoVolume, 0, 1)) &&
     (value.audioVolume === undefined || inRange(value.audioVolume, 0, 1)) &&
-    (value.cameraTrack === undefined || isStageCameraTrack(value.cameraTrack));
+    (value.cameraTrack === undefined || isStageCameraTrack(value.cameraTrack)) &&
+    (value.objectOverrides === undefined || isStageObjectOverrides(value.objectOverrides));
 }
 
 function isGenerationJob(value: unknown): value is FilmGenerationJob {
@@ -253,4 +255,17 @@ export function isFilmDocument(value: unknown): value is FilmDocument {
   return value.shots.every((shot) => sceneIds.has(shot.sceneId)) &&
     (value.jobs === undefined || Array.isArray(value.jobs) && value.jobs.length <= 20 &&
       value.jobs.every(isGenerationJob) && uniqueIds(value.jobs));
+}
+
+export function pruneShotObjectOverrides(document: FilmDocument): FilmDocument {
+  if (!document.shots.some(({ objectOverrides }) => objectOverrides?.length)) return document;
+  const objectIds = new Map(document.scenes.map(({ id, stage }) => [id, new Set(stage?.objects.map((prop) => prop.id))]));
+  const shots = document.shots.map((shot) => {
+    const { objectOverrides, ...original } = shot;
+    if (!objectOverrides?.length) return shot;
+    const remaining = objectOverrides.filter(({ objectId }) => objectIds.get(shot.sceneId)?.has(objectId));
+    if (remaining.length === objectOverrides.length) return shot;
+    return remaining.length ? { ...original, objectOverrides: remaining } : original;
+  });
+  return { ...document, shots };
 }

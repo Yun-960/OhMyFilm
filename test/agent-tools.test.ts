@@ -78,8 +78,8 @@ describe("agent tools", () => {
     expect(projectPiToolNames("planning", [], ["canvas_initialize"])).not.toContain("canvas_initialize");
     // Searching asset sources helps plan, as reading the web does.
     expect(projectPiToolNames("planning", [], ["asset_search"])).toContain("asset_search");
-    const planning = projectPiToolNames("planning", [], ["search_3d_library", "search_stage_templates", "apply_stage_template", "place_library_model", "render_previs_preview"]);
-    expect(planning).toEqual([...planningPiToolNames(), "search_3d_library", "search_stage_templates"]);
+    const planning = projectPiToolNames("planning", [], ["search_3d_library", "search_stage_templates", "apply_stage_template", "place_library_model", "render_previs_preview", "inspect_stage_model", "split_stage_model"]);
+    expect(planning).toEqual([...planningPiToolNames(), "search_3d_library", "search_stage_templates", "inspect_stage_model"]);
   });
 
   it("uses the shared Pi tools for every project type", () => {

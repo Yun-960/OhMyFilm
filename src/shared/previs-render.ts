@@ -1,4 +1,4 @@
-import type { FilmStage, StageCameraPose } from "./film-stage.js";
+import type { FilmStage, StageCameraPose, StageObjectOverride } from "./film-stage.js";
 
 export const PREVIS_RENDER_MAX_VIEWS = 12;
 export const PREVIS_RENDER_MAX_WIDTH = 1280;
@@ -10,7 +10,7 @@ export const PREVIS_RENDER_CHANNEL = "ohmygame:previs-render";
 export type PrevisRenderView =
   | { kind: "overview"; pose?: StageCameraPose }
   | { kind: "top" }
-  | { kind: "shot"; pose: StageCameraPose; avoidNearOcclusion?: boolean };
+  | { kind: "shot"; pose: StageCameraPose; avoidNearOcclusion?: boolean; objectOverrides?: StageObjectOverride[] };
 
 export interface PrevisRenderRequest {
   projectId: string;

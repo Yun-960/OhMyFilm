@@ -51,6 +51,8 @@ With the 3D Previsualization board active, Chat shows a context chip for the sel
 
 The stage and per-shot camera workflow adapts ideas from Toonflow's `packages/nodes/trumanMap`. Classroom, ward and market layouts adapt its `setTemplates.ts` recipes to static stand-ins. The scene and camera keys travel with the Film document and project assets. [Toonflow source repository](https://github.com/HBAI-Ltd/Toonflow-app)
 
+In **Object settings for** (`物件设置范围`), choose **Current shot** to save a selected object's visibility, position, rotation or scale for that shot. **Reset to shared stage** removes that object's override. The preview uses the chosen scope, and a shot with saved overrides opens in **Current shot** by default. Agent tools can inspect a grouped GLB and turn selected subtrees into stage objects. [3D tools for external agents](external-agents.md)
+
 ## Use the filmmaking Skills
 
 In a Film project, type `$` in Chat and choose the Skill for the job. `$ohmyfilm-production` coordinates the production from brief to export. **Plugins → Discover** shows the bundled workflows and local Toonflow adaptations, with one card per equivalent workflow. The project's plugin controls can turn each plugin on or off.
