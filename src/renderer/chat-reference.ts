@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import type { PromptContext } from "../shared/contracts.js";
-import { FileText, Layers3, MousePointer2, Plug, type IconComponent } from "./icons.js";
+import { Box, FileText, Layers3, MousePointer2, Plug, type IconComponent } from "./icons.js";
 
 export interface ChatReference {
   text: string;
@@ -24,6 +24,7 @@ const CONTEXT_ICONS: Record<PromptContext["kind"], IconComponent> = {
   "canvas-board": Layers3,
   "preview-element": MousePointer2,
   "plugin-panel": Plug,
+  "film-previs": Box,
 };
 
 export function PromptContextIcon({ kind }: { kind: PromptContext["kind"] }) {

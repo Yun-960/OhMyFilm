@@ -12,6 +12,8 @@ In a Film project, `draft_film_storyboard` runs the director, writer, and review
 
 `analyze_film_video` uses FFmpeg on an existing project video and appends editable shots with individual source trims when requested. It takes the current Film revision and the workspace-relative video path. It uses local processing. For a job ID, use `wait_job` to retrieve the new scene and shot IDs.
 
-`save_film_previs` uses the current Film revision to apply an editable 3D stage and camera tracks to one scene. Use `get_film` to find scene and shot IDs. A project GLB uses a workspace-relative path. Check the framing and capture stills in the 3D Previsualization board.
+`search_3d_library` and `search_stage_templates` find built-in models and furnished sets. Request thumbnails or previews to get a numbered contact sheet in the tool response. Use `apply_stage_template` with the returned template ID and current revision from `get_film`. Preview returns overview, top and eye-level stills in the desktop app without changing the project. Replace, merge or create a scene when ready. The existing camera tracks are preserved by default.
+
+`save_film_previs` uses the current Film revision to save an editable 3D stage and camera tracks. A project GLB uses a workspace-relative path. On the desktop app, `render_previs_preview` returns stills of the saved stage or the camera framing for selected shots. Pass `frame` from 0 to 1 to choose a time within each shot. The images are temporary unless `saveToProject` is true and you pass the current revision. Saved stills appear as project assets.
 
 The daemon implementation is in `src/daemon/external-mcp.ts`, with the public contract in `src/shared/external-mcp.ts`. Tests exercise the launcher and session contracts.

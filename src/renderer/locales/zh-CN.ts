@@ -4380,6 +4380,7 @@ const zhCN: typeof en = {
         apply: "应用到当前场景",
         create: "用模板新建场景",
         replace: "替换当前布景",
+        merge: "合并到当前场景",
         replaceConfirm: "替换本场景已有的布景物件，保留镜头和运镜轨迹。",
         projectLimit: "本项目的场景或镜头数量已达上限。",
         applying: "正在搭建模板布景",

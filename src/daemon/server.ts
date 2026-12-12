@@ -1,6 +1,7 @@
 import { migrateMediaSettingsAtStartup } from "./media-settings-startup.js";
 import { acquireProfileOwnership } from "./profile-ownership.js";
 import { ProcessBrowserDriver } from "./browser-driver.js";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { takeAccessToken } from "./access-token.js";
@@ -11,9 +12,11 @@ import { loadEnvironmentFiles } from "./environment.js";
 import { NetworkSettingsService } from "./network-settings.js";
 import { requestSystemProxy } from "./system-proxy-resolver.js";
 import { PLUGIN_INDEX_URL } from "./plugin-market.js";
+import { createProcessPrevisRenderer } from "./previs-render-driver.js";
 import type { ExternalMcpLauncher } from "../shared/external-mcp.js";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const sourceStageLibrary = path.join(repositoryRoot, "src", "renderer", "assets", "previs-library");
 const development = process.argv.includes("--dev");
 const mode = development ? "development" : "production";
 loadEnvironmentFiles(repositoryRoot, mode);
@@ -74,6 +77,8 @@ try {
   }
   app = createApp({
     dataDirectory,
+    stageLibraryDirectory: existsSync(sourceStageLibrary) ? sourceStageLibrary : path.join(repositoryRoot, "dist", "renderer", "previs-library"),
+    previsRender: createProcessPrevisRenderer(),
     minimaxSettingsMigrated: committed(migrations.minimax),
     seedanceSettingsMigrated: committed(migrations.seedance),
     elevenlabsSettingsMigrated: committed(migrations.elevenlabs),

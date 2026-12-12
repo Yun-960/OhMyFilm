@@ -73,7 +73,10 @@ import type { CanvasTableDetail, CanvasTableGenerationRequest } from "../shared/
 import { registerCanvasRoutes } from "./canvas-routes.js";
 import { createFilmAgentTools } from "./film-agent-tools.js";
 import { registerFilmRoutes } from "./film-routes.js";
+import { FilmStageLibrary } from "./film-stage-library.js";
+import { createFilmStageTools } from "./film-stage-tools.js";
 import { FilmStore } from "./film-store.js";
+import type { PrevisRender } from "../shared/previs-render.js";
 import { canvasPluginRunner } from "./canvas-plugin-runner.js";
 import { registerAgentRuntimeRoutes } from "./agent-runtime-routes.js";
 import { ASSET_NAME_BODY_SCHEMA, readMediaFile, registerMediaRoutes } from "./media-routes.js";
@@ -191,6 +194,8 @@ import { WebSearchSettingsStore } from "./web-search-settings.js";
 import { WebSearchService } from "./web-search.js";
 
 export interface AppOptions {
+  stageLibraryDirectory?: string;
+  previsRender?: PrevisRender;
   cloudApiUrl?: string;
   cloudFetch?: typeof fetch;
   dataDirectory?: string;
@@ -378,7 +383,7 @@ const promptSchema = {
           additionalProperties: false,
           required: ["kind", "label", "text"],
           properties: {
-            kind: { enum: ["design-document", "canvas-board", "preview-element", "plugin-panel"] },
+            kind: { enum: ["design-document", "canvas-board", "preview-element", "plugin-panel", "film-previs"] },
             label: { type: "string", minLength: 1, maxLength: 200 },
             text: { type: "string", minLength: 1, maxLength: 16_000 },
           },
@@ -837,8 +842,14 @@ export function createApp(options: AppOptions = {}) {
       return key;
     }, options.model3DFetch),
   );
-  const film = new FilmStore({ projects, tools, textModels });
-  const filmAgentTools = (project: ProjectState) => project.type === "film" ? createFilmAgentTools(project.id, film, project.workspacePath) : [];
+  const stageLibrary = options.stageLibraryDirectory ? new FilmStageLibrary(options.stageLibraryDirectory) : undefined;
+  const film = new FilmStore({ projects, tools, textModels, stageLibrary,
+    onChanged: (projectId, paths) => { events.publish(projectId, "project.files.changed", { paths }); },
+  });
+  const filmAgentTools = (project: ProjectState) => project.type === "film" ? [
+    ...createFilmAgentTools(project.id, film, project.workspacePath),
+    ...createFilmStageTools(project.id, film, stageLibrary, options.previsRender),
+  ] : [];
   /** Plugins: their index, the person's decisions, and the hosts that run native code. */
   // Desktop and standalone hosts supply the directory with the studio's built-in Skill plugins.
   const bundledPlugins = options.bundledPluginsDirectory;
@@ -1373,7 +1384,10 @@ export function createApp(options: AppOptions = {}) {
     const project = projects.get(projectId);
     return project ? pluginHooks.beforeImage(project.workspacePath, input) : input;
   });
-  projects.onAssetAdded = (project, asset) => void pluginHooks.notify(project.workspacePath, "asset.added", asset);
+  projects.onAssetAdded = (project, asset) => {
+    events.publish(project.id, "project.files.changed", { paths: [asset.path] });
+    void pluginHooks.notify(project.workspacePath, "asset.added", asset);
+  };
   const fileWatches = new ProjectFileWatches((folder, change) => {
     const project = projectAt(folder);
     if (!project) return;
@@ -1382,10 +1396,10 @@ export function createApp(options: AppOptions = {}) {
   });
   /** How many event streams each project has open: it is open in the app while it has one. */
   const openStreams = new Map<string, number>();
-  /** Watches an open project's files while one of its plugins wants to know when they change. */
+  /** Watches open Film projects and projects whose plugins subscribe to file changes. */
   const syncFileWatch = async (folder: string) => {
-    const wanted = await pluginHooks.wantsFiles(folder);
     const project = projectAt(folder);
+    const wanted = project?.type === "film" || await pluginHooks.wantsFiles(folder);
     if (project && openStreams.has(project.id)) fileWatches.set(folder, wanted);
     else fileWatches.close(folder);
   };
@@ -1411,7 +1425,7 @@ export function createApp(options: AppOptions = {}) {
   }
   projectWrites.install(app);
   const canvasStore = registerCanvasRoutes(app, { projects, tools, mediaMigrations, writes: projectWrites, audio: options.audioGenerator ?? providerAudio, plugins: canvasPluginRunner({ native: pluginServices.native, projects }) });
-  registerFilmRoutes(app, film);
+  registerFilmRoutes(app, film, stageLibrary);
   registerConnectionRoutes(app, { connections, invalidate: invalidatePluginSessions });
   const pluginSetup = new PluginSetupManager(dataDirectory, piAgentDirectory, pluginMcpHost, pluginServices, invalidatePluginSessions, {
     create: (name, workspacePath) => projects.create(name, "plugin", workspacePath),
@@ -1565,7 +1579,10 @@ export function createApp(options: AppOptions = {}) {
       seedanceSettings.load(), minimaxSettings.load(),
       ...(mediaMigrations.doubao ? [] : [doubaoVoiceSettings.load()]),
       ...(mediaMigrations.elevenlabs ? [] : [elevenLabsSettings.load()]),
-      providerModelSettings.load(), externalMcp.load(), agentRuntimes.load().catch((err) => app.log.warn({ err }, "Could not load coding agent settings"))]);
+      providerModelSettings.load({ persistLegacyDashScope: true }).catch(async (err) => {
+        await providerModelSettings.load();
+        app.log.warn({ err }, "Could not save the Alibaba Model Studio settings migration");
+      }), externalMcp.load(), agentRuntimes.load().catch((err) => app.log.warn({ err }, "Could not load coding agent settings"))]);
     await Promise.all(projects.list().map(async (project) => { projectWrites.initialize(project.id, await readWorkspaceVersion(project)); }));
     // Read before pages can reach a project, and landed once plugins are known, so a panel's access is checked first.
     await pendingWrites.load();
@@ -3930,7 +3947,9 @@ export function createApp(options: AppOptions = {}) {
     async (request, reply) => {
       if (!projects.get(request.params.projectId)) return reply.code(404).send({ error: "Project not found" });
       try {
-        return { path: await projects.renameAsset(request.params.projectId, request.query.path, request.body.name) };
+        const path = await projects.renameAsset(request.params.projectId, request.query.path, request.body.name);
+        events.publish(request.params.projectId, "project.files.changed", { paths: [request.query.path, path] });
+        return { path };
       } catch (cause) {
         if (cause instanceof ProjectAssetError) return reply.code(cause.statusCode).send({ error: cause.message });
         if (cause instanceof WorkspaceError) return reply.code(400).send({ error: cause.message });
@@ -3946,6 +3965,7 @@ export function createApp(options: AppOptions = {}) {
       if (!projects.get(request.params.projectId)) return reply.code(404).send({ error: "Project not found" });
       try {
         await projects.deleteAsset(request.params.projectId, request.query.path);
+        events.publish(request.params.projectId, "project.files.changed", { paths: [request.query.path] });
         return reply.code(204).send();
       } catch (cause) {
         if (cause instanceof WorkspaceError) return reply.code(400).send({ error: cause.message });

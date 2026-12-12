@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +8,8 @@ import { ALL_FORMATS, FilePathSource, Input } from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFilmAgentTools } from "../src/daemon/film-agent-tools.js";
 import { registerFilmRoutes } from "../src/daemon/film-routes.js";
+import { FilmStageLibrary } from "../src/daemon/film-stage-library.js";
+import { createFilmStageTools } from "../src/daemon/film-stage-tools.js";
 import { FilmStore } from "../src/daemon/film-store.js";
 import { inspectMediaTaskJournal, mediaTaskJournal } from "../src/daemon/media-task-journal.js";
 import { ffmpegExecutable } from "../src/daemon/media-tools.js";
@@ -17,6 +19,8 @@ import type { TextAnswer, TextModel, TextModels } from "../src/daemon/text-model
 import type { FilmStoryboardDraft } from "../src/shared/film-storyboard.js";
 import { emptyFilm, FILM_FILE, type FilmDocument } from "../src/shared/film.js";
 import { DEFAULT_STAGE_CAMERA, sampleStageCamera } from "../src/shared/film-stage.js";
+import type { FilmStageTemplateResult } from "../src/shared/film-stage-operation.js";
+import type { PrevisRender } from "../src/shared/previs-render.js";
 
 const exec = promisify(execFile);
 
@@ -24,6 +28,7 @@ describe("film projects", () => {
   let workspace: string;
   let app: ReturnType<typeof Fastify>;
   let store: FilmStore;
+  const stageLibrary = new FilmStageLibrary(path.resolve("src/renderer/assets/previs-library"));
   const prepare = vi.fn();
   const runPrepared = vi.fn();
   const file = vi.fn();
@@ -45,7 +50,7 @@ describe("film projects", () => {
       return `media/${name}`;
     };
     supportsVideoRecovery.mockImplementation(async ({ provider }) => provider.startsWith("plugin.") || provider === "custom.alicloud");
-    store = new FilmStore({ projects: { get, addMedia }, tools: { prepare, runPrepared, file, supportsVideoRecovery, hasVideoRecovery, clearVideoRecovery },
+    store = new FilmStore({ projects: { get, addMedia }, stageLibrary, tools: { prepare, runPrepared, file, supportsVideoRecovery, hasVideoRecovery, clearVideoRecovery },
       textModels: { choose: chooseStoryboardModel, answer: answerStoryboard } });
     registerFilmRoutes(app, store);
   });
@@ -207,6 +212,68 @@ describe("film projects", () => {
     const clearedTrack = await store.read("film");
     expect(clearedTrack.shots).toEqual(saved.shots);
     expect(runPrepared).not.toHaveBeenCalled();
+  });
+
+  it("tries a template without writing, shares template commits with the board, and captures six existing camera tracks", async () => {
+    const document = plan();
+    document.shots = Array.from({ length: 6 }, (_, index) => ({
+      ...document.shots[0]!,
+      id: `shot-${index}`,
+      durationSeconds: 2 + index,
+      cameraTrack: [{ ...DEFAULT_STAGE_CAMERA, at: 0 }, { ...DEFAULT_STAGE_CAMERA, at: 1, focalLength: 65 + index }],
+    }));
+    const saved = await store.save("film", document);
+    const jpeg = Buffer.from("fixture render result").toString("base64");
+    const render = vi.fn<PrevisRender>(async ({ views }) => ({ images: views.map(() => jpeg) }));
+    const stageTools = createFilmStageTools("film", store, stageLibrary, render);
+    const call = (name: string, input: unknown) => stageTools.find((tool) => tool.name === name)!
+      .execute("whitebox", input, undefined, undefined, {} as never);
+    const template = { revision: saved.revision, sceneId: "scene-one", templateId: "tea-house" };
+    const preview = await call("apply_stage_template", { ...template, mode: "preview", locale: "zh" });
+    expect(preview.content.slice(1)).toHaveLength(3);
+    expect(render.mock.calls[0]?.[0]).toMatchObject({
+      builtinModelIds: [expect.any(String)], views: [{ kind: "overview" }, { kind: "top" }, { kind: "shot", pose: { position: { y: 1.65 } } }],
+    });
+    expect(await store.read("film")).toEqual(saved);
+    await expect(readdir(path.join(workspace, "media"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    const apply = (payload: unknown) => app.inject({ method: "POST", url: "/projects/film/film/stage-template", payload: JSON.stringify(payload),
+      headers: { "Content-Type": "application/json" } });
+    const response = await apply({ ...template, mode: "replace", shotId: "shot-2" });
+    expect(response.statusCode).toBe(200);
+    const applied = response.json() as FilmStageTemplateResult;
+    expect(applied.shotId).toBe("shot-2");
+    expect(applied.document.shots).toEqual(saved.shots);
+    const assets = await readdir(path.join(workspace, "media"));
+    expect(assets).toEqual([expect.stringMatching(/\.glb$/)]);
+    expect((await apply({ ...template, mode: "replace" })).statusCode).toBe(409);
+
+    const merged = await call("apply_stage_template", { ...template, revision: applied.document.revision, mode: "merge" });
+    expect(merged.content[0]).toMatchObject({ type: "text" });
+    const current = await store.read("film");
+    const originalObjects = applied.document.scenes[0]!.stage!.objects;
+    const mergedObjects = current.scenes[0]!.stage!.objects;
+    expect(mergedObjects.slice(0, originalObjects.length)).toEqual(originalObjects);
+    expect(mergedObjects).toHaveLength(originalObjects.length * 2);
+    expect(new Set(mergedObjects.map(({ id }) => id)).size).toBe(mergedObjects.length);
+    expect(await readdir(path.join(workspace, "media"))).toEqual(assets);
+
+    const shotIds = current.shots.map(({ id }) => id);
+    const frame = { sceneId: "scene-one", shotIds, frame: 0.5 };
+    const result = await call("render_previs_preview", frame);
+    expect(result.content.slice(1)).toEqual(shotIds.map(() => ({ type: "image", mimeType: "image/jpeg", data: jpeg })));
+    expect(render.mock.calls[1]?.[0].views).toEqual(current.shots.map(({ cameraTrack }) => ({
+      kind: "shot", pose: sampleStageCamera(cameraTrack!, 0.5),
+    })));
+    expect(result.content[0]).toEqual({ type: "text", text: JSON.stringify({
+      sceneId: "scene-one", revision: current.revision, width: 960, height: 540,
+      frames: current.shots.map(({ id, durationSeconds }) => ({ view: "shot", shotId: id, seconds: durationSeconds / 2 })),
+    }) });
+    expect(await readdir(path.join(workspace, "media"))).toEqual(assets);
+    await expect(call("render_previs_preview", { ...frame, saveToProject: true, revision: saved.revision })).rejects.toThrow("current revision");
+    await call("render_previs_preview", { ...frame, shotIds: ["shot-0"], saveToProject: true, revision: current.revision });
+    expect(await readdir(path.join(workspace, "media"))).toContain("previs-shot-1.jpg");
+    expect(await store.read("film")).toEqual(current);
   });
 
   it("rejects a wrong-scene track, malformed camera keys, missing GLB or stale revision without partially applying the stage", async () => {

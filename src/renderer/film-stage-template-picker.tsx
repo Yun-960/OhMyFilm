@@ -1,14 +1,15 @@
 import { useState } from "react";
+import { FILM_STAGE_MAX_OBJECTS } from "../shared/film-stage.js";
 import { language, t } from "./i18n.js";
 import { Box } from "./icons.js";
 import { stageTemplateAssets, stageTemplates, type StageTemplate, type StageTemplateCategory } from "./film-stage-templates.js";
 import { Alert, Button, Dialog, Field, Input } from "./ui/index.js";
 
-export type StageTemplateDestination = "current" | "new";
+export type StageTemplateDestination = "current" | "merge" | "new";
 const CATEGORIES: StageTemplateCategory[] = ["modern", "period", "exterior"];
 
-export function FilmStageTemplatePicker({ hasStage, canApplyCurrent, canCreateScene, onClose, onApply }: {
-  hasStage: boolean;
+export function FilmStageTemplatePicker({ stageObjectCount, canApplyCurrent, canCreateScene, onClose, onApply }: {
+  stageObjectCount: number;
   canApplyCurrent: boolean;
   canCreateScene: boolean;
   onClose: () => void;
@@ -24,12 +25,15 @@ export function FilmStageTemplatePicker({ hasStage, canApplyCurrent, canCreateSc
   const filtered = stageTemplates.filter((item) => (category === "all" || item.category === category) &&
     [item.title.en, item.title.zh, item.description.en, item.description.zh].some((part) => part.toLocaleLowerCase().includes(needle)));
   const selected = filtered.find((item) => item.id === selectedId) ?? filtered[0];
+  const hasStage = stageObjectCount > 0;
+  const mergeFits = Boolean(selected && stageObjectCount + selected.objects.length <= FILM_STAGE_MAX_OBJECTS);
   const destination: StageTemplateDestination = canApplyCurrent && (!hasStage || replace) ? "current" : "new";
   const canApply = destination === "current" ? canApplyCurrent : canCreateScene;
   const action = destination === "current" ? hasStage ? "replace" : "apply" : "create";
 
   return <Dialog open size="lg" title={t(`${prefix}.title`)} onClose={onClose} footer={<>
     <Button onClick={onClose}>{t("common.cancel")}</Button>
+    {hasStage && canApplyCurrent ? <Button disabled={!mergeFits} onClick={() => { if (selected) onApply(selected, "merge"); }}>{t(`${prefix}.merge`)}</Button> : null}
     <Button variant={replace ? "danger" : "primary"} disabled={!selected || !canApply} onClick={() => { if (selected) onApply(selected, destination); }}>
       {t(`${prefix}.${action}`)}
     </Button>
@@ -56,6 +60,7 @@ export function FilmStageTemplatePicker({ hasStage, canApplyCurrent, canCreateSc
       <strong>{selected.title[locale]}</strong>
       <p>{selected.description[locale]}</p>
       <p>{t(`${prefix}.objectCount`, { count: selected.objects.length })}</p>
+      {hasStage && canApplyCurrent && !mergeFits ? <p>{t("filmWorkspace.stage.objectLimit", { count: FILM_STAGE_MAX_OBJECTS })}</p> : null}
     </div> : null}
     {hasStage && canApplyCurrent ? <label className="film-stage-template-replace">
       <input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} />

@@ -865,7 +865,7 @@ export interface PromptReference {
  * conversation shows only the label.
  */
 export interface PromptContext {
-  kind: "design-document" | "canvas-board" | "preview-element" | "plugin-panel";
+  kind: "design-document" | "canvas-board" | "preview-element" | "plugin-panel" | "film-previs";
   label: string;
   text: string;
 }

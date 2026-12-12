@@ -1,6 +1,6 @@
 import {
   AmbientLight, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, GridHelper,
-  Group, LoadingManager, Mesh, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Scene,
+  Group, LoadingManager, Mesh, MeshStandardMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene,
   SphereGeometry, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -51,11 +51,7 @@ export function createFilmStageView(host, onModelState) {
   host.replaceChildren(renderer.domElement);
 
   const setView = (pose, orbit) => {
-    camera.position.set(pose.position.x, pose.position.y, pose.position.z);
-    camera.setFocalLength(pose.focalLength);
-    sceneTarget.set(pose.target.x, pose.target.y, pose.target.z);
-    // A camera path can pass through its aim point while positions are interpolated.
-    if (camera.position.distanceToSquared(sceneTarget) < 1e-8) sceneTarget.z -= 0.01;
+    positionCamera(camera, pose, sceneTarget);
     controls.enabled = orbit;
     grid.visible = orbit;
     if (orbit) {
@@ -136,6 +132,27 @@ export function createFilmStageView(host, onModelState) {
         resize();
       }
     },
+    capturePreviews(views, width, height, showGrid) {
+      if (disposed || encoding) throw new Error("The scene is unavailable for whitebox previews.");
+      const priorGrid = grid.visible;
+      grid.visible = showGrid;
+      renderer.setSize(width, height, false);
+      try {
+        return views.map((view) => {
+          const preview = view.kind === "top"
+            ? topCamera(entries.values(), width / height)
+            : previewCamera(view.pose ?? DEFAULT_STAGE_CAMERA, width / height);
+          renderer.render(scene, preview);
+          const uri = renderer.domElement.toDataURL("image/jpeg", 0.85);
+          const prefix = "data:image/jpeg;base64,";
+          if (!uri.startsWith(prefix)) throw new Error("The whitebox preview could not capture a frame.");
+          return uri.slice(prefix.length);
+        });
+      } finally {
+        grid.visible = priorGrid;
+        resize();
+      }
+    },
     async encodeClip(track, duration, signal) {
       if (disposed || encoding) throw new Error("The scene is unavailable for video export.");
       encoding = true;
@@ -163,6 +180,39 @@ export function createFilmStageView(host, onModelState) {
       renderer.domElement.remove();
     },
   };
+}
+
+function previewCamera(pose, aspect) {
+  const camera = new PerspectiveCamera(42, aspect, 0.05, 400);
+  const aim = new Vector3();
+  positionCamera(camera, pose, aim);
+  camera.lookAt(aim);
+  return camera;
+}
+
+function positionCamera(camera, pose, aim) {
+  const { position, target, focalLength } = pose;
+  camera.position.set(position.x, position.y, position.z);
+  camera.setFocalLength(focalLength);
+  aim.set(target.x, target.y, target.z);
+  // A camera path can pass through its aim point while positions are interpolated.
+  if (camera.position.distanceToSquared(aim) < 1e-8) aim.z -= 0.01;
+}
+
+function topCamera(entries, aspect) {
+  const bounds = new Box3();
+  for (const { group } of entries) bounds.expandByObject(group);
+  if (bounds.isEmpty()) bounds.set(new Vector3(-5, 0, -5), new Vector3(5, 0, 5));
+  const center = bounds.getCenter(new Vector3());
+  const { x: length, z: depth } = bounds.getSize(new Vector3());
+  const height = Math.max(4, length / aspect, depth) * 1.2;
+  const width = height * aspect;
+  const elevation = Math.max(2, bounds.max.y + 2);
+  const camera = new OrthographicCamera(-width / 2, width / 2, height / 2, -height / 2, 0.05, elevation - Math.min(0, bounds.min.y) + 2);
+  camera.up.set(0, 0, -1);
+  camera.position.set(center.x, elevation, center.z);
+  camera.lookAt(center.x, bounds.min.y, center.z);
+  return camera;
 }
 
 function primitive(kind, color, size) {

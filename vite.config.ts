@@ -1,10 +1,11 @@
 /// <reference types="vitest/config" />
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { sentryVitePlugin } from "@sentry/vite-plugin";
 import react from "@vitejs/plugin-react";
-import { defaultClientConditions, defaultServerConditions, defineConfig } from "vite";
+import { defaultClientConditions, defaultServerConditions, defineConfig, type Plugin } from "vite";
 import { parseChangelog } from "./src/shared/changelog.js";
+import { STAGE_LIBRARY_NOTICES } from "./src/shared/film-stage-library.js";
 import { canvasValidatorPlugin } from "./scripts/canvas-validator-plugin.js";
 
 const packageJson = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
@@ -13,6 +14,22 @@ const packageJson = JSON.parse(readFileSync(new URL("./package.json", import.met
 };
 // Release builds upload hidden source maps to Sentry and delete them, so packages never ship them.
 const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN?.trim();
+
+function previsLibraryPlugin(): Plugin {
+  return {
+    name: "ohmyfilm-previs-library",
+    apply: "build",
+    buildStart() {
+      const source = new URL("./src/renderer/assets/previs-library/", import.meta.url);
+      const files = readdirSync(source, { withFileTypes: true }).filter((file) => file.isFile() &&
+        (/\.(?:glb|webp)$/.test(file.name) || file.name === "catalog.json" || STAGE_LIBRARY_NOTICES.some((name) => name === file.name)));
+      for (const { name } of files) {
+        // The renderer and daemon load the same immutable bytes from the app archive.
+        this.emitFile({ type: "asset", fileName: `previs-library/${name}`, source: readFileSync(new URL(name, source)) });
+      }
+    },
+  };
+}
 
 export default defineConfig({
   base: "./",
@@ -24,6 +41,7 @@ export default defineConfig({
   resolve: { conditions: ["ohmygame-source", ...defaultClientConditions] },
   ssr: { resolve: { conditions: ["ohmygame-source", ...defaultServerConditions] } },
   plugins: [
+    previsLibraryPlugin(),
     canvasValidatorPlugin(),
     react(),
     sentryAuthToken
@@ -43,7 +61,7 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: sentryAuthToken ? "hidden" : false,
     rolldownOptions: {
-      input: path.resolve(import.meta.dirname, "index.html"),
+      input: ["index.html", "film-stage-render.html"].map((file) => path.resolve(import.meta.dirname, file)),
     },
   },
   test: {

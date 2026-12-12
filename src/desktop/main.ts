@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { rmdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, session, shell, Tray } from "electron";
 import { clipboardFilePaths, loadClipboardFiles } from "./file-clipboard.js";
 import { installExternalMcpLauncher, markExternalMcpApp } from "./external-mcp-install.js";
@@ -40,6 +40,7 @@ import type { AgentNoticesResponse } from "../shared/agent-notices.js";
 import { parseAgentNotificationPreferences, parseAgentNotificationTarget, parseAgentResultRead, type AgentNotificationTarget } from "../shared/agent-notifications.js";
 import { PROJECT_FILE_EDITORS, PROJECT_FILE_OPEN_MODES, type ProjectFileEditor, type ProjectFileOpenMode } from "../shared/contracts.js";
 import { isAccountRuntimeId } from "../shared/agent-runtimes.js";
+import { createDesktopPrevisRenderer } from "./previs-render.js";
 
 ignoreBrokenStdio();
 
@@ -814,6 +815,16 @@ try {
     ...(app.isPackaged ? {} : { appPath: repositoryRoot }),
   }).catch((error) => { console.warn("Could not install the OhMyFilm MCP launcher", error); return undefined; });
   clearExternalMcpApp = await markExternalMcpApp(dataDirectory).catch(() => undefined);
+  const renderPrevis = createDesktopPrevisRenderer({
+    pageUrl: useBuiltRenderer
+      ? pathToFileURL(path.join(moduleDirectory, "../renderer/film-stage-render.html")).href
+      : new URL("film-stage-render.html", developmentRendererUrl).href,
+    preloadPath: path.join(moduleDirectory, "previs-render-preload.cjs"),
+    runtime: () => {
+      if (!daemon) throw new Error("The background service is unavailable.");
+      return daemon.runtime;
+    },
+  });
   daemon = new DaemonSupervisor({
     // `--safe-mode` starts with no plugins running, for a plugin that breaks the app.
     safeMode: process.argv.includes("--safe-mode"),
@@ -850,6 +861,7 @@ try {
     log: daemonLog,
     logDirectory,
     handleBrowserRequest: (request, signal) => agentBrowser.request(request, signal),
+    handlePrevisRequest: renderPrevis,
     onState: (state) => {
       mainLog.line(runtimeStateLine(state));
       for (const window of BrowserWindow.getAllWindows()) {

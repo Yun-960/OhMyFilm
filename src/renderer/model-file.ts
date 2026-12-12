@@ -12,7 +12,7 @@ const reads = new Map<string, FileRead>();
 export function acquireModelFile(
   project: string,
   path: string,
-  revision: number,
+  revision: string | number,
 ) {
   const key = JSON.stringify([project, path, revision]);
   let entry = reads.get(key);

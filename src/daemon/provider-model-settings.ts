@@ -51,11 +51,11 @@ export class ProviderModelSettingsStore {
     this.#modelsPath = path.join(piAgentDirectory, "models.json");
   }
 
-  load(): Promise<void> {
-    return this.writes.run(this, () => this.#load());
+  load(options: { persistLegacyDashScope?: boolean } = {}): Promise<void> {
+    return this.writes.run(this, () => this.#load(options.persistLegacyDashScope === true));
   }
 
-  async #load(): Promise<void> {
+  async #load(persistLegacyDashScope: boolean): Promise<void> {
     this.#unreadable = true;
     const text = await readOptional(this.#preferencesPath);
     const stored = (text === undefined ? { version: 1, hidden: {} } : JSON.parse(text)) as { version?: unknown; hidden?: unknown; disabled?: unknown; responsesTransports?: unknown; customProviders?: unknown; nativeModels3D?: unknown } & Partial<Record<(typeof DEFAULT_KEYS)[MediaModelUsage], unknown>>;
@@ -67,7 +67,8 @@ export class ProviderModelSettingsStore {
     // An invalid optional transport preference must not hide all provider settings.
     const responsesTransports = Object.fromEntries(Object.entries(isObject(stored.responsesTransports) ? stored.responsesTransports : {})
       .filter(([, mode]) => RESPONSES_TRANSPORT_MODES.includes(mode as ResponsesTransportMode))) as Record<string, ResponsesTransportMode>;
-    const customProviders = (stored.customProviders ?? {}) as CustomProviderRegistry;
+    const storedProviders = (stored.customProviders ?? {}) as JsonObject;
+    const customProviders = restoreLegacyDashScope(storedProviders) as CustomProviderRegistry;
     const nativeModels3D: Partial<Record<Native3DProviderId, Model3DDefinition[]>> = {};
     const defaults: MediaModelDefaults = {};
     if (stored.nativeModels3D !== undefined) {
@@ -90,6 +91,10 @@ export class ProviderModelSettingsStore {
       if (model === undefined) continue;
       if (!isObject(model) || typeof model.provider !== "string" || !model.provider || typeof model.id !== "string" || !model.id) throw new Error("Invalid default media model");
       defaults[usage] = { provider: model.provider, id: model.id };
+    }
+    if (persistLegacyDashScope && customProviders !== storedProviders) {
+      stored.customProviders = customProviders;
+      await writeAtomic(this.#preferencesPath, `${JSON.stringify(stored, null, 2)}\n`);
     }
     this.#hidden = hidden;
     this.#disabled = disabled;
@@ -593,6 +598,32 @@ export function normalizeCustomProviderModel(value: unknown, defaultApi: string,
     ...(api === "anthropic-messages" && mode ? { thinkingMode: mode } : {}),
     ...(api === "anthropic-messages" && value.reportedAdaptiveThinking !== undefined ? { reportedAdaptiveThinking: value.reportedAdaptiveThinking } : {}),
     ...(baseUrl ? { baseUrl } : {}), contextWindow, maxTokens, reasoning, ...(thinkingLevelMap ? { thinkingLevelMap } : {}), ...(reasoningCapabilities ? { reasoningCapabilities } : {}), supportsImages, ...(usages ? { usages } : {}) };
+}
+
+/** Restore the legacy Alibaba aliases while preserving IDs and all other settings. */
+function restoreLegacyDashScope(providers: JsonObject): JsonObject {
+  let restored = providers;
+  for (const [id, provider] of Object.entries(providers)) {
+    if (!isObject(provider)) continue;
+    const preset = provider.preset === "bailian" ? "dashscope" : provider.preset;
+    const savedModels = provider.models;
+    let models = savedModels;
+    if (Array.isArray(savedModels)) {
+      const mapped = savedModels.map(restoreLegacyDashScopeVideo);
+      if (mapped.some((model, index) => model !== savedModels[index])) models = mapped;
+    }
+    if (preset === provider.preset && models === savedModels) continue;
+    if (restored === providers) restored = { ...providers };
+    restored[id] = { ...provider, ...(preset !== provider.preset ? { preset } : {}), ...(models !== savedModels ? { models } : {}) };
+  }
+  return restored;
+}
+
+function restoreLegacyDashScopeVideo(model: unknown): unknown {
+  if (!isObject(model) || !isObject(model.usages)) return model;
+  const { video } = model.usages;
+  if (!isObject(video) || video.protocol !== "dashscope") return model;
+  return { ...model, usages: { ...model.usages, video: { ...video, protocol: "dashscope-video" } } };
 }
 
 function ownValue<T>(entries: Record<string, T> | undefined, id: string): T | undefined {

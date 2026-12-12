@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } fro
 import { createPortal } from "react-dom";
 import { AUDIO_KINDS, type AudioKind } from "../shared/audio.js";
 import { FILM_STAGE_MAX_OBJECTS, type StageObject } from "../shared/film-stage.js";
-import { VIDEO_MAX_DURATION_SECONDS, type ModelRef, type VideoAspectRatio, type VideoReferenceMode, type VideoResolution, type WorkspaceFile } from "../shared/contracts.js";
+import { VIDEO_MAX_DURATION_SECONDS, type ModelRef, type PromptContext, type VideoAspectRatio, type VideoReferenceMode, type VideoResolution, type WorkspaceFile } from "../shared/contracts.js";
 import {
   FILM_ANALYSIS_MAX_SECONDS, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, FILM_MAX_TRIM_SECONDS, isFilmMediaKind,
   type FilmCandidate, type FilmDocument, type FilmExportResult, type FilmScene, type FilmShot,
@@ -11,14 +11,14 @@ import { filmStoryboardFits, type FilmStoryboardDraft, type FilmStoryboardReques
 import { mediaFileInfo } from "../shared/media-files.js";
 import { videoReferenceAspectRatios, videoReferenceLimit, videoReferenceMode } from "../shared/video-references.js";
 import { getWorkspaceAsset, listAudioModelCatalog, listImageModelCatalog, listVideoModelCatalog, listWorkspaceFiles, MODELS_CHANGED_EVENT, uploadProjectMedia } from "./api.js";
-import { analyzeFilmVideo, attachFilmMedia, draftFilmStoryboard, exportFilm, exportFilmSubtitles, generateFilmMedia, getFilm, resumeFilmMedia, saveFilm, type GenerateFilmMedia } from "./film-api.js";
+import { analyzeFilmVideo, applyFilmStageTemplate, attachFilmMedia, draftFilmStoryboard, exportFilm, exportFilmSubtitles, generateFilmMedia, getFilm, resumeFilmMedia, saveFilm, type GenerateFilmMedia } from "./film-api.js";
 import { filmErrorMessage, useFilmDocument } from "./film-document.js";
 import { FilmPlayback } from "./film-playback.js";
 import { FilmPrevis, FilmPrevisBoard } from "./film-previs.js";
 import type { StageLibraryChoice } from "./film-stage-library.js";
 import { importBundledStageAsset } from "./film-stage-library-import.js";
 import type { StageTemplateDestination } from "./film-stage-template-picker.js";
-import { assembleStageTemplate, stageTemplateAssets, stageTemplateModelIds, type StageTemplate } from "./film-stage-templates.js";
+import type { StageTemplate } from "./film-stage-templates.js";
 import { FilmStoryboardPanel } from "./film-storyboard-panel.js";
 import { ArrowDown, ArrowUp, Download, Maximize, Plus, RefreshCw, Scissors, Trash2, Upload, X } from "./icons.js";
 import { language, t } from "./i18n.js";
@@ -51,14 +51,19 @@ interface FilmWorkspaceProps {
   projectVideoModel?: ModelRef;
   workspaceRevision?: number;
   onAssetsChanged?: () => void;
-  previs?: { target: HTMLElement; visible: boolean; assetsRevision: number; open: () => void };
+  onSaveReady?: (save: (() => Promise<unknown>) | undefined) => void;
+  previs?: {
+    target: HTMLElement; visible: boolean; assetsRevision: number; open: () => void;
+    modelReset?: number; modelVersions?: ReadonlyMap<string, number>;
+    onContextChange?: (context: PromptContext | undefined) => void;
+  };
 }
 
 export function FilmWorkspace(props: FilmWorkspaceProps) {
   return <FilmEditor key={props.projectId} {...props} />;
 }
 
-function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsChanged, previs }: FilmWorkspaceProps) {
+function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsChanged, onSaveReady, previs }: FilmWorkspaceProps) {
   const { film, apply, refreshUnchanged, edit, dirty, loading, saving, loadError, saveError, reload, flush } = useFilmDocument(projectId);
   const [sceneId, setSceneId] = useState<string>();
   const [shotId, setShotId] = useState<string>();
@@ -98,6 +103,10 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
     activeOperation.current?.abort();
     assetReads.current++;
   }, []);
+  useEffect(() => {
+    onSaveReady?.(flush);
+    return () => onSaveReady?.(undefined);
+  }, [flush, onSaveReady]);
 
   useEffect(() => {
     if (!film || dirty || loading || operation) return;
@@ -221,9 +230,8 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
   }, [projectId]);
 
   useEffect(() => {
-    if (!previs?.visible) return;
-    setPrevisOpened(true);
-    void refreshAssets();
+    if (previs?.visible) setPrevisOpened(true);
+    if (previs?.visible || assetReads.current > 0) void refreshAssets();
   }, [previs?.visible, previs?.assetsRevision, refreshAssets]);
 
   function assetsChanged() {
@@ -308,30 +316,19 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
     const openShotId = shot?.id;
     const locale = language === "zh-CN" ? "zh" : "en";
     void run(t("filmWorkspace.stage.templates.applying"), async (current, signal) => {
-      const target = destination === "current" ? current.scenes.find((item) => item.id === openSceneId) : undefined;
+      const target = destination === "new" ? undefined : current.scenes.find((item) => item.id === openSceneId);
       const targetShot = target && (current.shots.find((item) => item.id === openShotId && item.sceneId === target.id)
         ?? current.shots.find((item) => item.sceneId === target.id));
-      if (destination === "current" && !target || !target && current.scenes.length >= FILM_MAX_SHOTS || !targetShot && current.shots.length >= FILM_MAX_SHOTS) {
+      if (destination !== "new" && !target || !target && current.scenes.length >= FILM_MAX_SHOTS || !targetShot && current.shots.length >= FILM_MAX_SHOTS) {
         throw new Error(t("filmWorkspace.stage.templates.projectLimit"));
       }
-      const paths = new Map<string, string>();
-      for (const assetId of stageTemplateModelIds(template)) {
-        signal.throwIfAborted();
-        const asset = stageTemplateAssets.get(assetId);
-        if (!asset) throw new Error(t("filmWorkspace.stage.templates.assetUnavailable", { asset: assetId }));
-        paths.set(assetId, await importBundledStageAsset(projectId, asset, signal));
-      }
-      signal.throwIfAborted();
-      const stage = assembleStageTemplate(template, paths, locale);
-      const nextScene: FilmScene = target ? { ...target, stage } : { id: crypto.randomUUID(), title: template.title[locale], summary: "", stage };
-      const nextShot: FilmShot = targetShot ?? { id: crypto.randomUUID(), sceneId: nextScene.id,
-        title: t("filmWorkspace.newShot", { count: current.shots.length + 1 }), prompt: "", durationSeconds: 5, candidates: [] };
-      const saved = await saveFilm(projectId, { ...current,
-        scenes: target ? current.scenes.map((item) => item.id === target.id ? nextScene : item) : [...current.scenes, nextScene],
-        shots: targetShot ? current.shots : [...current.shots, nextShot],
-      });
-      apply(saved);
-      selectShot(nextShot);
+      const result = await applyFilmStageTemplate(projectId, {
+        revision: current.revision, templateId: template.id, mode: destination === "current" ? "replace" : destination, locale,
+        sceneId: target?.id, shotId: targetShot?.id, shotTitle: t("filmWorkspace.newShot", { count: current.shots.length + 1 }),
+      }, signal);
+      apply(result.document);
+      selectScene(result.sceneId);
+      if (result.shotId) setShotId(result.shotId);
       assetsChanged();
     });
   }
@@ -442,6 +439,7 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
       <fieldset disabled={Boolean(operation) || loading}>
         <FilmPrevisBoard projectId={projectId} film={film} scene={scene} shot={shot} active={previs.visible}
           assets={{ files: assetFiles, loading: assetsLoading, error: assetsError, refresh: refreshAssets }}
+          modelReset={previs.modelReset} modelVersions={previs.modelVersions} onContextChange={previs.onContextChange}
           onScene={selectScene} onShot={selectShot} onAddScene={addScene} onAddShot={addShot} onUpload={uploadStageModel}
           onStageChange={(stage) => editScene({ stage })} onTrackChange={(cameraTrack) => editShot({ cameraTrack })} onPlaceModel={placeStageModel} onApplyTemplate={applyStageTemplate} onCapture={capturePrevis}
           onExportClip={exportPrevisClip} />

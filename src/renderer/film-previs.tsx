@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
-import type { WorkspaceFile } from "../shared/contracts.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { PromptContext, WorkspaceFile } from "../shared/contracts.js";
 import type { FilmStage, StageCameraKey, StageObject } from "../shared/film-stage.js";
 import { FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, type FilmDocument, type FilmScene, type FilmShot } from "../shared/film.js";
-import { FilmStageEditor } from "./film-stage-editor.js";
+import { FilmStageEditor, type FilmStageSelection } from "./film-stage-editor.js";
 import { FilmStageTemplatePicker, type StageTemplateDestination } from "./film-stage-template-picker.js";
 import type { StageTemplate } from "./film-stage-templates.js";
 import type { StageLibraryChoice } from "./film-stage-library.js";
@@ -62,6 +62,9 @@ interface FilmPrevisBoardProps {
   shot?: FilmShot;
   active: boolean;
   assets: { files: WorkspaceFile[]; loading: boolean; error?: string; refresh: () => Promise<void> };
+  modelReset?: number;
+  modelVersions?: ReadonlyMap<string, number>;
+  onContextChange?: (context: PromptContext | undefined) => void;
   onScene: (id: string) => void;
   onShot: (shot: FilmShot) => void;
   onAddScene: () => void;
@@ -75,12 +78,37 @@ interface FilmPrevisBoardProps {
   onExportClip: (render: (signal: AbortSignal) => Promise<Blob>) => void;
 }
 
-export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, onScene, onShot, onAddScene, onAddShot, onUpload,
+export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, modelReset, modelVersions, onContextChange, onScene, onShot, onAddScene, onAddShot, onUpload,
   onStageChange, onTrackChange, onPlaceModel, onApplyTemplate, onCapture, onExportClip }: FilmPrevisBoardProps) {
   const modelInput = useRef<HTMLInputElement>(null);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const sceneShots = film.shots.filter((item) => item.sceneId === scene?.id);
   const models = assets.files.filter((file) => file.mediaType === "model");
+  const [selection, setSelection] = useState<FilmStageSelection & { shotId?: string }>();
+  const sceneId = scene?.id;
+  const shotId = shot?.id;
+  const stageObjectCount = scene?.stage?.objects.length ?? 0;
+  const reportSelection = useCallback((value: FilmStageSelection) => {
+    setSelection({ ...value, shotId });
+  }, [shotId]);
+  const selectedObjectId = selection?.shotId === shotId && scene?.stage?.objects.some((object) => object.id === selection?.selectedObjectId)
+    ? selection?.selectedObjectId : undefined;
+  const viewportMode = selection?.shotId === shotId ? selection?.viewportMode ?? "overview" : "overview";
+  const label = [t("panels.previs"), shot?.title || scene?.title].filter(Boolean).join(" · ").slice(0, 200);
+
+  useEffect(() => {
+    if (!active || !onContextChange) return;
+    const context = {
+      activePanel: "film-previs",
+      sceneId, shotId,
+      selectedObjectIds: selectedObjectId ? [selectedObjectId] : [],
+      stageObjectCount, viewportMode,
+      availableLibraries: ["builtin-model-library", "stage-templates", "project-models"],
+      tools: ["get_film", "search_stage_templates", "search_3d_library", "apply_stage_template", "save_film_previs"],
+    };
+    onContextChange({ kind: "film-previs", label, text: `${JSON.stringify(context)}\nUse get_film to read the current revision before saving. Use render_previs_preview when listed in your available tools.` });
+    return () => onContextChange(undefined);
+  }, [active, label, onContextChange, sceneId, selectedObjectId, shotId, stageObjectCount, viewportMode]);
 
   return <section className="film-previs-board-content" aria-label={t("panels.previs")}>
     <div className="film-stage-actions film-previs-context">
@@ -108,7 +136,7 @@ export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, 
         if (file) onUpload(file);
       }} />
     </div>
-    {templatePickerOpen && active ? <FilmStageTemplatePicker hasStage={Boolean(scene?.stage?.objects.length)}
+    {templatePickerOpen && active ? <FilmStageTemplatePicker stageObjectCount={stageObjectCount}
       canApplyCurrent={Boolean(scene && (shot || film.shots.length < FILM_MAX_SHOTS))} canCreateScene={film.scenes.length < FILM_MAX_SHOTS && film.shots.length < FILM_MAX_SHOTS}
       onClose={() => setTemplatePickerOpen(false)} onApply={(template, destination) => {
         setTemplatePickerOpen(false);
@@ -117,10 +145,10 @@ export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, 
     {assets.error ? <Alert title={t("filmWorkspace.assetsFailed")} tone="danger" action={<Button size="sm" onClick={() => void assets.refresh()}>{t("filmWorkspace.retry")}</Button>}>
       {assets.error}
     </Alert> : null}
-    {shot ? <FilmStageEditor key={shot.id} projectId={projectId} models={models} assetsLoading={assets.loading} stage={scene?.stage}
+    {shot ? <FilmStageEditor key={shot.id} projectId={projectId} models={models} assetsLoading={assets.loading} modelReset={modelReset} modelVersions={modelVersions} stage={scene?.stage}
       cameraTrack={shot.cameraTrack} duration={shot.durationSeconds} active={active} atCapacity={shot.candidates.length >= FILM_MAX_CANDIDATES}
       onStageChange={onStageChange} onTrackChange={onTrackChange} onPlaceModel={onPlaceModel} onCapture={onCapture}
-      onExportClip={onExportClip} /> : <p>{t("filmWorkspace.stage.empty")}</p>}
+      onExportClip={onExportClip} onSelectionChange={onContextChange ? reportSelection : undefined} /> : <p>{t("filmWorkspace.stage.empty")}</p>}
   </section>;
 }
 

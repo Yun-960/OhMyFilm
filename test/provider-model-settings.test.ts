@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/daemon/app.js";
 import { normalizeCustomProviderModel, ProviderModelSettingsStore } from "../src/daemon/provider-model-settings.js";
 import { ModelCatalogRefresh } from "../src/daemon/model-catalog-refresh.js";
+import { defaultVideoSettings } from "../src/shared/custom-models.js";
 
 const directories: string[] = [];
 const apps: Array<ReturnType<typeof createApp>> = [];
@@ -314,6 +315,82 @@ describe("provider model settings", () => {
 });
 
 describe("model preferences preservation", () => {
+  it("loads legacy Alibaba settings read-only, then migrates them once at app startup without hiding MiniMax", async () => {
+    const { directory, store } = await fixture();
+    const providerId = "custom.alibaba";
+    const modelsPath = path.join(directory, "models.json");
+    const preferencesPath = path.join(directory, "model-visibility.json");
+    const key = "fixture-dashscope-key";
+    const modelConfig = `{
+  // Keep the saved credential and endpoint intact.
+  "providers": {
+    "${providerId}": {
+      "name": "Alibaba Video",
+      "api": "openai-completions",
+      "baseUrl": "https://studio.cn-beijing.maas.aliyuncs.com/api/v1",
+      "apiKey": "${key}",
+      "models": []
+    }
+  }
+}
+`;
+    const video = defaultVideoSettings("dashscope-video", "happywan");
+    const legacyModel = { id: "happywan", name: "HappyWan", usages: { video: { ...video, protocol: "dashscope" } }, future: "unchanged" };
+    const hiddenModel = { id: "happywan-prime", name: "HappyWan Prime", usages: { video } };
+    const legacyProvider = { authentication: "api_key", preset: "bailian", modelConfigurationVersion: 2, models: [legacyModel, hiddenModel] };
+    const defaultVideoModel = { provider: "minimax-video-cn", id: "MiniMax-H3", future: "unchanged" };
+    const legacy = {
+      version: 1, hidden: { [providerId]: [hiddenModel.id], "minimax-video-cn": ["MiniMax-H3-Max"] },
+      customProviders: { [providerId]: legacyProvider }, defaultVideoModel, future: { providerName: "bailian" },
+    };
+    const legacyText = JSON.stringify(legacy);
+    const miniMaxConfig = JSON.stringify({ version: 1, cnApiKey: "fixture-minimax-key" });
+    const miniMaxPath = path.join(directory, "minimax.json");
+    await Promise.all([writeFile(modelsPath, modelConfig), writeFile(preferencesPath, legacyText), writeFile(miniMaxPath, miniMaxConfig)]);
+
+    await store.load();
+    expect(await store.customProvider(providerId)).toMatchObject({
+      preset: "dashscope", hiddenModelIds: [hiddenModel.id],
+      models: expect.arrayContaining([expect.objectContaining({ id: legacyModel.id, usages: { video: expect.objectContaining({ protocol: "dashscope-video" }) } })]),
+    });
+    expect(await readFile(preferencesPath, "utf8")).toBe(legacyText);
+
+    const request = vi.fn<typeof fetch>();
+    const checkCatalogs = async () => {
+      const app = createApp({ dataDirectory: directory, piAgentDirectory: directory, videoFetch: request });
+      try {
+        const providers = await app.inject({ method: "GET", url: "/settings/providers" });
+        expect(providers.statusCode, providers.body).toBe(200);
+        expect(providers.json()).toContainEqual(expect.objectContaining({ id: providerId, preset: "dashscope", configured: true }));
+        expect(providers.json()).toContainEqual(expect.objectContaining({ id: "minimax-video-cn", configured: true }));
+        const videos = await app.inject({ method: "GET", url: "/video-models/catalog" });
+        expect(videos.statusCode, videos.body).toBe(200);
+        const catalog = videos.json();
+        expect(catalog).toMatchObject({
+          defaultModel: { provider: "minimax-video-cn", id: "MiniMax-H3" },
+          models: expect.arrayContaining([
+            expect.objectContaining({ provider: "minimax-video-cn", id: "MiniMax-H3" }),
+            expect.objectContaining({ provider: providerId, id: legacyModel.id }),
+          ]),
+        });
+        expect(catalog.models).not.toContainEqual(expect.objectContaining({ id: hiddenModel.id, provider: providerId }));
+        expect(providers.body).not.toContain(key);
+      } finally { await app.close(); }
+    };
+    await checkCatalogs();
+    const migrated = {
+      ...legacy, customProviders: { [providerId]: { ...legacyProvider, preset: "dashscope", models: [{ ...legacyModel, usages: { video } }, hiddenModel] } },
+    };
+    expect(JSON.parse(await readFile(preferencesPath, "utf8"))).toEqual(migrated);
+    const migratedText = JSON.stringify(migrated);
+    await writeFile(preferencesPath, migratedText);
+    await checkCatalogs();
+    expect(await readFile(preferencesPath, "utf8")).toBe(migratedText);
+    expect(await readFile(modelsPath, "utf8")).toBe(modelConfig);
+    expect(await readFile(miniMaxPath, "utf8")).toBe(miniMaxConfig);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("preserves concurrent custom model additions and removals across a reload", async () => {
     const { directory, store } = await fixture();
     await store.saveCustomProvider("custom-local", { name: "Local", api: "openai-completions", baseUrl: "http://localhost:1234/v1", authentication: "none", models: [] }, async () => {});

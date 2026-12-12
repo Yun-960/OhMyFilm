@@ -4447,6 +4447,7 @@ const en = {
         apply: "Use template in this scene",
         create: "Create scene from template",
         replace: "Replace current stage",
+        merge: "Merge with current scene",
         replaceConfirm: "Replace the objects in this scene. The shots and camera tracks will be kept.",
         projectLimit: "There is no room for another scene or shot in this project.",
         applying: "Preparing the scene template",

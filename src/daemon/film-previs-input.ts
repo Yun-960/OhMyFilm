@@ -42,3 +42,14 @@ export const filmPrevisInput = Type.Object({
       { description: "Replace this shot's camera track, or pass null to clear it." }),
   }, exact), { maxItems: FILM_MAX_SHOTS, description: "Apply tracks only to the named shots in this scene. Omitted shots keep their tracks." })),
 }, exact);
+
+export const filmStageTemplateInput = Type.Object({
+  revision: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }),
+  templateId: id,
+  mode: Type.Union([Type.Literal("replace"), Type.Literal("merge"), Type.Literal("preview"), Type.Literal("new")]),
+  sceneId: Type.Optional(id),
+  shotId: Type.Optional(id),
+  shotTitle: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  locale: Type.Optional(Type.Union([Type.Literal("en"), Type.Literal("zh")])),
+  preserveCameraTracks: Type.Optional(Type.Boolean()),
+}, exact);

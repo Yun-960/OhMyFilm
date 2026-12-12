@@ -1,4 +1,7 @@
 import { HOOK_FILES_MAX } from "../shared/plugin-hooks.js";
+import { FILM_FILE } from "../shared/film.js";
+import { fileExtension, mediaFileInfo } from "../shared/media-files.js";
+import { ASSET_METADATA_FILE, PROJECT_MEDIA_DIRECTORY } from "../shared/project-layout.js";
 import { isAccountRuntimeId, isAgentRuntimeId, type ApprovalDecision, type AgentAccountProfileStatus } from "../shared/agent-runtimes.js";
 import { parseReasoningLevel } from "../shared/reasoning.js";
 import {
@@ -307,6 +310,8 @@ export function ProjectShell({
   const layout = state.project && current ? fitLayout(current, offered, presetLayout("default", offered, homes, onRequest), onRequest) : undefined;
   const visible = layout ? visiblePanels(layout, new Set(offered)) : [];
   const chatShown = !layout || visible.includes("chat");
+  const [activeWorkPanel, setActiveWorkPanel] = useState<string>();
+  const activateWorkPanel = (id: string) => { if (id !== "chat") setActiveWorkPanel(id); };
   const [nodes] = useState(() => Object.fromEntries(Object.keys(PANEL_ICONS).map((id) => [id, createPanelNodes()])) as Record<WorkspacePanel, PanelNodes>);
   // A plugin page gets its nodes once its panel is first placed, and keeps
   // them, so moving or closing the panel never reloads the page.
@@ -350,7 +355,10 @@ export function ProjectShell({
   /** Brings a panel forward, opening it where it belongs if it was closed. */
   function revealPanel(id: PanelId): void {
     const { layout, offered, homes } = latestLayout.current;
-    if (layout && offered.includes(id)) changeLayout(showPanel(layout, id, homeOf(id, homes)));
+    if (layout && offered.includes(id)) {
+      changeLayout(showPanel(layout, id, homeOf(id, homes)));
+      activateWorkPanel(id);
+    }
   }
   const browserProjectId = window.ohMyGameDesktop?.browser ? state.project?.id : undefined;
   const openInBrowserPanel = useCallback((url: string): void => {
@@ -375,6 +383,9 @@ export function ProjectShell({
   const [capabilities, setCapabilities] = useState<ConversationCapabilities>(EMPTY_CAPABILITIES);
   const saveDesign = useRef<(() => Promise<void>) | undefined>(undefined);
   const registerDesignSave = useCallback((save: (() => Promise<void>) | undefined) => { saveDesign.current = save; }, []);
+  const saveFilmContext = useRef<(() => Promise<unknown>) | undefined>(undefined);
+  const registerFilmSave = useCallback((save: (() => Promise<unknown>) | undefined) => { saveFilmContext.current = save; }, []);
+  const [previsContext, setPrevisContext] = useState<PromptContext>();
   const [designContext, setDesignContext] = useState<PromptContext>();
   const [dismissedDesign, setDismissedDesign] = useState<string>();
   const [pluginsOpen, setPluginsOpen] = useState(false);
@@ -463,6 +474,8 @@ export function ProjectShell({
   // Code and Assets side by side: what one changes, the other lists again.
   const [panelFilesRevision, setPanelFilesRevision] = useState(0);
   const panelFilesChanged = () => setPanelFilesRevision((value) => value + 1);
+  const [filmFilesRevision, setFilmFilesRevision] = useState(0);
+  const [previsModelChanges, setPrevisModelChanges] = useState(() => ({ revision: 0, reset: 0, versions: new Map<string, number>() }));
   const designShown = visible.includes("canvas");
   useEffect(() => { if (view === "design" && hasCanvas && !designShown) revealPanel("canvas"); }, [view, hasCanvas]);
   useEffect(() => {
@@ -532,6 +545,20 @@ export function ProjectShell({
         if (event.type === "project.files.changed") {
           pendingFileChange.current = mergeFileChanges(pendingFileChange.current, event.data);
           setPluginFileChange(pendingFileChange.current);
+          const paths = event.data.paths.map((path) => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase());
+          const mediaDirectoryChanged = paths.some((path) => path === "canvas/assets" || path === "assets" || path === PROJECT_MEDIA_DIRECTORY ||
+            (path.startsWith(`${PROJECT_MEDIA_DIRECTORY}/`) && !fileExtension(path)));
+          const wholeAssetSetChanged = Boolean(event.data.truncated || mediaDirectoryChanged);
+          const modelsChanged = paths.filter((path) => mediaFileInfo(path)?.mediaType === "model");
+          if (event.data.truncated || paths.includes(FILM_FILE)) setFilmFilesRevision((value) => value + 1);
+          if (wholeAssetSetChanged || paths.some((path) => path === ASSET_METADATA_FILE || path === "canvas/assets.json" || mediaFileInfo(path))) panelFilesChanged();
+          if (wholeAssetSetChanged || modelsChanged.length) setPrevisModelChanges((previous) => {
+            const revision = previous.revision + 1;
+            if (wholeAssetSetChanged || previous.versions.size + modelsChanged.length > 256) return { revision, reset: revision, versions: new Map() };
+            const versions = new Map(previous.versions);
+            for (const path of modelsChanged) versions.set(path, revision);
+            return { ...previous, revision, versions };
+          });
         }
         if (event.type === "plugin.notice") {
           const limits = noticeLimits.current;
@@ -798,6 +825,9 @@ export function ProjectShell({
   // The canvas's selection goes with the message while the canvas shows.
   const designChipKey = designContext ? `design:${designContext.text}` : undefined;
   const currentDesignContext = canvasOpen && designChipKey !== dismissedDesign ? designContext : undefined;
+  const previsChipKey = previsContext ? `previs:${previsContext.text}` : undefined;
+  const currentPrevisContext = activeWorkPanel === "previs" && visible.includes("previs") && previsChipKey && !dismissedPanelContexts.has(previsChipKey)
+    ? previsContext : undefined;
   // What showing plugin panels say the person is looking at, unless the person removed it.
   const shownPanelContexts = [...panelContexts].flatMap(([id, value]) => {
     const panel = pluginPanels.get(id);
@@ -807,6 +837,7 @@ export function ProjectShell({
       : [];
   }).slice(0, MAX_PANEL_CONTEXTS);
   const chatContexts = [...(currentDesignContext ? [{ key: designChipKey!, kind: currentDesignContext.kind, label: currentDesignContext.label }] : []),
+    ...(currentPrevisContext ? [{ key: previsChipKey!, kind: currentPrevisContext.kind, label: currentPrevisContext.label }] : []),
     ...shownPanelContexts.map(({ key, context }) => ({ key, kind: context.kind, label: context.label }))].filter((chip) => chip !== undefined);
 
   // Sending gives a conversation with no model the one its picker shows; read it back so the controls follow it.
@@ -823,8 +854,9 @@ export function ProjectShell({
     dispatch({ type: "notice", message: undefined });
     try {
       await saveDesign.current?.();
+      if (currentPrevisContext) await saveFilmContext.current?.();
       notifyPromptSent();
-      const sent = [...designContexts, ...(currentDesignContext ? [currentDesignContext] : [])];
+      const sent = [...designContexts, ...(currentDesignContext ? [currentDesignContext] : []), ...(currentPrevisContext ? [currentPrevisContext] : [])];
       await sendPrompt(project.id, conversation.id, nextPrompt, references, images, mode, mentions, attachments, [...sent, ...shownPanelContexts.slice(0, Math.max(0, MAX_PROMPT_CONTEXTS - sent.length)).map((item) => item.context)]);
       readStartingSettings(project.id, conversation.id);
       if (images.length || attachments.length) setWorkspaceRevision((value) => value + 1);
@@ -1693,7 +1725,7 @@ export function ProjectShell({
       contexts={chatContexts}
       onRemoveContext={(key) => {
         if (key === designChipKey) setDismissedDesign(key);
-        else if (shownPanelContexts.some((item) => item.key === key)) setDismissedPanelContexts((current) => new Set(current).add(key));
+        else if (key === previsChipKey || shownPanelContexts.some((item) => item.key === key)) setDismissedPanelContexts((current) => new Set(current).add(key));
       }}
       onCompact={compactCurrentConversation}
       onContextUsage={currentContextUsage}
@@ -1752,7 +1784,7 @@ export function ProjectShell({
       top={workspace ? <span className="project-top-slot" ref={setWorkspaceTop} /> : <ProjectTop name={project?.name ?? ""} menu={projectMenu}>
         {project ? <PluginPanelToolbar commands={commandsForSlot(plugins.commands, "project.toolbar", plugins.when)} onRun={runProjectPluginCommand} /> : null}
       </ProjectTop>}>
-    {layout || !project ? <PanelLayout layout={layout ?? loadingLayout()} onChange={changeLayout} onReset={project ? () => changeLayout(presetLayout("default", offered, homes, onRequest)) : undefined}
+    {layout || !project ? <PanelLayout layout={layout ?? loadingLayout()} onChange={changeLayout} onActivate={activateWorkPanel} onReset={project ? () => changeLayout(presetLayout("default", offered, homes, onRequest)) : undefined}
       panels={(project ? offered : ["chat" as const]).map((id) => {
         const { title, icon: Icon, source } = panelInfo(id);
         // A draft's panel names no plugin, but its page is a plugin page all the same.
@@ -1868,8 +1900,9 @@ export function ProjectShell({
       /></Suspense></ErrorBoundary>, nodes.canvas.body) : null}
       {project?.type === "film" ? createPortal(<ErrorBoundary label={panelTitle("film")} resetKey={project.id}>
         <Suspense fallback={<Loading />}><FilmWorkspace projectId={project.id} projectVideoModel={project.mediaModelDefaults?.video}
-          workspaceRevision={workspaceRevision} onAssetsChanged={panelFilesChanged}
-          previs={{ target: nodes.previs.body, visible: visible.includes("previs"), assetsRevision: workspaceRevision + panelFilesRevision, open: () => revealPanel("previs") }} /></Suspense>
+          workspaceRevision={workspaceRevision + filmFilesRevision} onAssetsChanged={panelFilesChanged} onSaveReady={registerFilmSave}
+          previs={{ target: nodes.previs.body, visible: visible.includes("previs"), assetsRevision: workspaceRevision + panelFilesRevision,
+            modelReset: previsModelChanges.reset, modelVersions: previsModelChanges.versions, onContextChange: setPrevisContext, open: () => revealPanel("previs") }} /></Suspense>
       </ErrorBoundary>, nodes.film.body) : null}
       {project && browserOpenedIn === project.id && window.ohMyGameDesktop?.browser ? createPortal(<ErrorBoundary label={panelTitle("browser")} resetKey={project.id}>
         <BrowserPanel key={project.id} bridge={window.ohMyGameDesktop.browser} projectId={project.id} visible={visible.includes("browser")} pluginsRevision={capabilitiesRevision} openRequests={browserOpenRequests.filter((request) => request.projectId === project.id)} onOpened={(opened) => setBrowserOpenRequests((requests) => requests.filter((request) => request !== opened))} />

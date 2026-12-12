@@ -36,11 +36,10 @@ export default async function checkPackagedDesktop(context) {
   const stageLibrary = path.join(appDirectory, "src", "renderer", "assets", "previs-library");
   const stageFiles = (await readdir(stageLibrary)).filter((name) => /\.(?:glb|webp)$/.test(name));
   assert(stageFiles.some((name) => name.endsWith(".glb")), "The film package needs a 3D model library");
-  for (const name of [...stageFiles, "LICENSE.toonflow.txt", "NOTICE.toonflow.md", "source-map.json"]) {
-    const { name: stem, ext } = path.parse(name);
+  for (const name of [...stageFiles, "catalog.json", "LICENSE.toonflow.txt", "NOTICE.toonflow.md", "source-map.json"]) {
     const original = await readFile(path.join(stageLibrary, name));
-    const bundled = entries.filter((entry) => entry.startsWith(`dist/renderer/assets/${stem}-`) && entry.endsWith(ext));
-    assert(bundled.some((entry) => extractFile(archive, entry).equals(original)), `Missing or changed packaged 3D library file: ${name}`);
+    const bundled = `dist/renderer/previs-library/${name}`;
+    assert(entries.includes(bundled) && extractFile(archive, bundled).equals(original), `Missing or changed packaged 3D library file: ${name}`);
   }
   await assert.rejects(access(path.join(resources, "examples")), { code: "ENOENT" }, "The film package includes game examples");
   await assert.rejects(access(path.join(resources, "plugin-ui", "gallery")), { code: "ENOENT" }, "The film package includes plugin gallery examples");

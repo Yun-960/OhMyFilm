@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ModelRef, VideoModel, WorkspaceFile } from "../src/shared/contracts.js";
 import type { FilmDocument, FilmGenerateRequest, FilmShot } from "../src/shared/film.js";
 import { DEFAULT_STAGE_CAMERA, type StageCameraPose } from "../src/shared/film-stage.js";
 import type { FilmStoryboardDraft, FilmStoryboardRequest } from "../src/shared/film-storyboard.js";
+import type { FilmStageTemplateInput } from "../src/shared/film-stage-operation.js";
 import { FilmWorkspace } from "../src/renderer/film-workspace.js";
+import { assembleStageTemplate, stageTemplateModelIds, stageTemplates } from "../src/renderer/film-stage-templates.js";
 import { t } from "../src/renderer/i18n.js";
 import type { ModelPreview } from "../src/renderer/model-preview.js";
 
@@ -51,10 +53,12 @@ let subtitlesRevision: number | undefined;
 let resumed: { revision: number; jobId: string } | undefined;
 let analyzedVideo: { revision: number; path: string } | undefined;
 let storyboardRequested: FilmStoryboardRequest | undefined;
+let templateRequested: FilmStageTemplateInput | undefined;
 let videoModels: VideoModel[];
 let projectFiles: WorkspaceFile[];
 let uploadedPrevis: File | undefined;
 let uploadedStageModels: Map<string, File>;
+let unavailableAssets: Set<string>;
 const openPrevis = vi.fn();
 
 beforeEach(() => {
@@ -74,10 +78,12 @@ beforeEach(() => {
   resumed = undefined;
   analyzedVideo = undefined;
   storyboardRequested = undefined;
+  templateRequested = undefined;
   videoModels = [];
   projectFiles = [];
   uploadedPrevis = undefined;
   uploadedStageModels = new Map();
+  unavailableAssets = new Set(["assets/missing.glb"]);
   openPrevis.mockClear();
   stageView.setObjects.mockClear();
   stageView.setView.mockClear();
@@ -99,6 +105,27 @@ beforeEach(() => {
     if (path === "/projects/project/film/export") {
       exportedRevision = JSON.parse(String(init?.body)).revision;
       return Response.json({ path: "assets/film.mp4", name: "film.mp4" });
+    }
+    if (path === "/projects/project/film/stage-template") {
+      const body = JSON.parse(String(init?.body)) as FilmStageTemplateInput;
+      templateRequested = body;
+      if (body.revision !== saved.revision) return Response.json({ error: "Revision changed" }, { status: 409 });
+      const template = stageTemplates.find(({ id }) => id === body.templateId)!;
+      const paths = new Map(stageTemplateModelIds(template).map((id) => {
+        const assetPath = `assets/stage-${id}-fixture.glb`;
+        projectFiles.push({ path: assetPath, size: 12, mediaType: "model" });
+        return [id, assetPath];
+      }));
+      const stage = assembleStageTemplate(template, paths, body.locale ?? "en");
+      const sceneId = body.mode === "new" ? `template-scene-${saved.scenes.length}` : body.sceneId!;
+      const shotId = body.shotId ?? `template-shot-${saved.shots.length}`;
+      if (body.mode === "merge") stage.objects = [...(saved.scenes.find((scene) => scene.id === sceneId)?.stage?.objects ?? []), ...stage.objects];
+      saved = { ...saved, revision: saved.revision + 1,
+        scenes: body.mode === "new" ? [...saved.scenes, { id: sceneId, title: template.title[body.locale ?? "en"], summary: "", stage }]
+          : saved.scenes.map((scene) => scene.id === sceneId ? { ...scene, stage } : scene),
+        shots: body.shotId ? saved.shots : [...saved.shots, { ...shot(shotId, false), sceneId, title: body.shotTitle ?? shotId, candidates: [] }],
+      };
+      return Response.json({ document: saved, sceneId, shotId });
     }
     if (path === "/projects/project/film/storyboard-draft") {
       const body = JSON.parse(String(init?.body)) as FilmStoryboardRequest;
@@ -160,7 +187,11 @@ beforeEach(() => {
     if (path === "/projects/project/files") return Response.json(projectFiles);
     if (path === "/assets/rehearsal-chair.glb") return new Response(new Blob(["stage-chair"]));
     if (path.startsWith("/assets/master-architecture-")) return new Response(new Blob([path]));
-    if (path === "/projects/project/files/raw") return new Response(uploadedStageModels.get(url.searchParams.get("path") ?? "") ?? new Blob(["mock"]));
+    if (path === "/projects/project/files/raw") {
+      const assetPath = url.searchParams.get("path") ?? "";
+      return unavailableAssets.has(assetPath) ? Response.json({ error: "Missing asset" }, { status: 404 })
+        : new Response(uploadedStageModels.get(assetPath) ?? new Blob(["mock"]));
+    }
     if (path === "/projects/project/media") {
       if (url.searchParams.get("mediaType") === "model/gltf-binary") {
         const model = init?.body as File;
@@ -199,9 +230,9 @@ async function open(revision: number, projectVideoModel?: ModelRef) {
   await act(async () => root.render(<FilmWorkspace projectId="project" projectVideoModel={projectVideoModel} workspaceRevision={revision} />));
 }
 
-async function renderWithPrevis(visible: boolean) {
+async function renderWithPrevis(visible: boolean, props?: Partial<NonNullable<ComponentProps<typeof FilmWorkspace>["previs"]>>) {
   await act(async () => root.render(<FilmWorkspace projectId="project" workspaceRevision={1}
-    previs={{ target: previsHost, visible, assetsRevision: 1, open: openPrevis }} />));
+    previs={{ target: previsHost, visible, assetsRevision: 1, open: openPrevis, ...props }} />));
 }
 
 function field<Element extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(label: string, within: ParentNode = host): Element {
@@ -546,8 +577,23 @@ it("creates an editable template scene from a blank Film with real project model
   expect(saved.shots[0].sceneId).toBe(saved.scenes[0].id);
   expect(stage.objects.map(({ kind }) => kind)).toEqual(["model", "person", "person"]);
   expect(stage.objects[0]).toMatchObject({ scaleMode: "native", path: expect.stringMatching(/^assets\/stage-master-architecture-2897-/) });
+  expect(templateRequested).toMatchObject({ mode: "new", revision: 1, locale: "en" });
+  expect(uploadedStageModels.size).toBe(0);
   expect(projectFiles).toHaveLength(1);
   await act(async () => vi.waitFor(() => expect(stageView.setView).toHaveBeenCalledWith(stage.overview, true)));
+});
+
+it("merges a template into the current stage through the scene operation endpoint", async () => {
+  saved.scenes[0].stage = { version: 1, objects: [{ id: "existing", name: "Existing prop", kind: "person",
+    position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#aaaaaa" }] };
+  await renderWithPrevis(true);
+  await click(t("filmWorkspace.stage.templates.title"), previsHost);
+  await click("Modern classroom", document.body);
+  await click(t("filmWorkspace.stage.templates.merge"), document.body);
+  expect(templateRequested).toMatchObject({ mode: "merge", revision: 1, sceneId: "scene", shotId: "First" });
+  expect(saved.scenes).toHaveLength(1);
+  expect(saved.scenes[0].stage?.objects.map((item) => item.kind)).toEqual(["person", "model", "person", "person"]);
+  expect(saved.scenes[0].stage?.objects[0].id).toBe("existing");
 });
 
 it("keeps an occupied scene and its tracked shots when creating a scene from a template", async () => {
@@ -657,6 +703,40 @@ it("prevents stage capture when a saved GLB is missing from the project", async 
   await renderWithPrevis(true);
   await act(async () => vi.waitFor(() => expect(previsHost.textContent).toContain(t("filmWorkspace.stage.modelUnavailable"))));
   expect(button(t("filmWorkspace.stage.capture"), previsHost).disabled).toBe(true);
+});
+
+it("loads referenced stage models before the picker updates and refetches the changed path", async () => {
+  const first = "assets/stale-list.glb";
+  const second = "assets/other.glb";
+  saved.scenes[0].stage = { version: 1, objects: [first, second].map((path, index) => ({
+    id: `prop-${index}`, kind: "model", path, name: path, position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#cccccc",
+  })) };
+  const requests = (path: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes(`path=${encodeURIComponent(path)}`));
+  await renderWithPrevis(true);
+  await act(async () => vi.waitFor(() => expect(stageView.setObjects.mock.lastCall?.[1].has(first)).toBe(true)));
+  expect(requests(first)).toHaveLength(1);
+  expect(requests(second)).toHaveLength(1);
+  expect(previsHost.textContent).not.toContain(t("filmWorkspace.stage.modelUnavailable"));
+  await renderWithPrevis(true, { assetsRevision: 2, modelVersions: new Map([[first, 1]]) });
+  await act(async () => vi.waitFor(() => expect(requests(first)).toHaveLength(2)));
+  expect(requests(second)).toHaveLength(1);
+  expect(stageView.setObjects.mock.lastCall?.[1].has(first)).toBe(true);
+});
+
+it("reports the displayed scene, shot, object and camera mode as editor context", async () => {
+  const onContextChange = vi.fn();
+  saved.shots[0].cameraTrack = [{ ...DEFAULT_STAGE_CAMERA, at: 0 }];
+  await renderWithPrevis(true, { onContextChange });
+  await click(t("filmWorkspace.stage.dialogueTemplate"), previsHost);
+  const objectId = field<HTMLSelectElement>(t("filmWorkspace.stage.selectedObject"), previsHost).options[1]!.value;
+  await choose(t("filmWorkspace.stage.selectedObject"), objectId, previsHost);
+  await click(t("filmWorkspace.stage.cameraView"), previsHost);
+  const latest = onContextChange.mock.lastCall?.[0];
+  expect(latest?.kind).toBe("film-previs");
+  expect(JSON.parse(latest.text.split("\n")[0])).toMatchObject({ activePanel: "film-previs", sceneId: "scene", shotId: "First",
+    selectedObjectIds: [objectId], stageObjectCount: 3, viewportMode: "shot", availableLibraries: expect.arrayContaining(["stage-templates"]) });
+  await renderWithPrevis(false, { onContextChange });
+  expect(onContextChange.mock.lastCall?.[0]).toBeUndefined();
 });
 
 it("refreshes on agent changes and keeps a draft when a newer film is saved elsewhere", async () => {

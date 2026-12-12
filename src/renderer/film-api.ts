@@ -1,5 +1,6 @@
 import type { FilmDocument, FilmExportResult, FilmGenerateRequest, FilmSubtitleExportResult } from "../shared/film.js";
 import type { FilmStoryboardDraft, FilmStoryboardRequest } from "../shared/film-storyboard.js";
+import type { FilmStageTemplateInput, FilmStageTemplateResult } from "../shared/film-stage-operation.js";
 import { request } from "./api.js";
 
 function filmRoute(projectId: string) {
@@ -14,6 +15,10 @@ export function getFilm(projectId: string, signal?: AbortSignal): Promise<FilmDo
 
 export function saveFilm(projectId: string, film: FilmDocument): Promise<FilmDocument> {
   return request(filmRoute(projectId), { method: "PUT", body: JSON.stringify(film) });
+}
+
+export function applyFilmStageTemplate(projectId: string, input: FilmStageTemplateInput, signal: AbortSignal): Promise<FilmStageTemplateResult> {
+  return request(`${filmRoute(projectId)}/stage-template`, { method: "POST", body: JSON.stringify(input), signal });
 }
 
 export function attachFilmMedia(projectId: string, revision: number, shotId: string, path: string): Promise<FilmDocument> {

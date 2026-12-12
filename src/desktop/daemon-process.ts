@@ -7,6 +7,7 @@ import { loginShellPath } from "../daemon/agent-runtimes/environment.js";
 import { signalProcessTree } from "../daemon/process-lifecycle.js";
 import type { DaemonRuntime } from "../shared/desktop-runtime.js";
 import type { ExternalMcpLauncher } from "../shared/external-mcp.js";
+import { PREVIS_RENDER_CHANNEL, type PrevisRenderRequest, type PrevisRenderResult } from "../shared/previs-render.js";
 import type { LogWriter } from "./log-file.js";
 export type { DaemonRuntime } from "../shared/desktop-runtime.js";
 
@@ -42,6 +43,7 @@ export interface StartDaemonOptions {
   /** How long `stop` waits for a graceful exit before killing the process tree. */
   gracefulShutdownTimeoutMs?: number;
   handleBrowserRequest?: (request: BrowserUseRequest, signal: AbortSignal) => Promise<BrowserUseResult>;
+  handlePrevisRequest?: (request: PrevisRenderRequest, signal: AbortSignal) => Promise<PrevisRenderResult>;
   resolveSystemProxy?: () => Promise<string>;
   onUnexpectedExit?: (error: Error) => void;
   /** Keeps the daemon's output after the app closes. */
@@ -87,6 +89,7 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
       ...(options.externalMcpLauncher ? { OHMYGAME_EXTERNAL_MCP_LAUNCHER: JSON.stringify(options.externalMcpLauncher) } : {}),
       ...(options.externalSkillDirectory ? { OHMYGAME_EXTERNAL_SKILL_DIR: path.resolve(options.externalSkillDirectory) } : {}),
       ...(options.handleBrowserRequest ? { OHMYGAME_BROWSER_IPC: "1" } : {}),
+      ...(options.handlePrevisRequest ? { OHMYGAME_PREVIS_RENDER_IPC: "1" } : {}),
     },
     stdio: ["pipe", "pipe", "pipe", "ipc"],
   });
@@ -117,6 +120,9 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
   const browserRequests = options.handleBrowserRequest
     ? bindDesktopRequests(child, "ohmygame:browser-use", options.handleBrowserRequest)
     : undefined;
+  const previsRequests = options.handlePrevisRequest
+    ? bindDesktopRequests(child, PREVIS_RENDER_CHANNEL, options.handlePrevisRequest)
+    : undefined;
   let processError: Error | undefined;
   let ready = false;
   let stopped = false;
@@ -141,6 +147,7 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
   });
   const cleanup = async () => {
     browserRequests?.close();
+    previsRequests?.close();
     const pids = [...projectProcesses];
     projectProcesses.clear();
     await Promise.all(pids.map((pid) => signalProcessTree(pid, true).catch((error) => console.warn("Could not stop project process", error))));

@@ -1,10 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Check } from "typebox/value";
 import { AUDIO_KINDS } from "../shared/audio.js";
 import type { RunToolRequest, ToolRunFile, VideoGenerationReference } from "../shared/contracts.js";
-import { isFilmStage, isStageCameraTrack } from "../shared/film-stage.js";
+import type { FilmStageTemplateResult } from "../shared/film-stage-operation.js";
+import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
+import { FILM_STAGE_MAX_OBJECTS, isFilmStage, isStageCameraTrack } from "../shared/film-stage.js";
 import type { FilmStoryboardDraft } from "../shared/film-storyboard.js";
 import {
   emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, filmObject,
@@ -16,7 +18,8 @@ import {
 import { PROJECT_DATA_DIRECTORY } from "../shared/project-layout.js";
 import { detectFilmShots } from "./film-analysis.js";
 import { exportFilm, exportFilmSubtitles } from "./film-export.js";
-import { filmPrevisInput } from "./film-previs-input.js";
+import { filmPrevisInput, filmStageTemplateInput } from "./film-previs-input.js";
+import type { FilmStageLibrary } from "./film-stage-library.js";
 import { draftFilmStoryboard, filmStoryboardRequest, type StoryboardTextModels } from "./film-storyboard.js";
 import { FILM_MAX_SOURCE_BYTES } from "./film-video.js";
 import { GenerationShutdown } from "./media-task-journal.js";
@@ -24,7 +27,7 @@ import { realFolders } from "./project-layout.js";
 import type { ProjectManager } from "./projects.js";
 import { replaceFile } from "./replace-file.js";
 import type { ToolRunner } from "./tools.js";
-import { getWorkspaceMedia } from "./workspace.js";
+import { getWorkspaceMedia, listWorkspaceFiles } from "./workspace.js";
 
 export class FilmError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); }
@@ -36,9 +39,11 @@ const GENERATION_TOOLS: Record<FilmMediaKind, string> = {
 };
 
 interface FilmStoreOptions {
-  projects: Pick<ProjectManager, "get" | "addMedia">;
+  projects: Pick<ProjectManager, "get" | "addMedia"> & Partial<Pick<ProjectManager, "deleteAsset">>;
   tools: Pick<ToolRunner, "prepare" | "runPrepared" | "file" | "supportsVideoRecovery" | "hasVideoRecovery" | "clearVideoRecovery">;
   textModels?: StoryboardTextModels;
+  stageLibrary?: FilmStageLibrary;
+  onChanged?: (projectId: string, paths: string[]) => void;
 }
 
 export class FilmStore {
@@ -124,6 +129,86 @@ export class FilmStore {
     });
   }
 
+  async applyStageTemplate(projectId: string, body: unknown, signal?: AbortSignal): Promise<FilmStageTemplateResult> {
+    if (!Check(filmStageTemplateInput, body) || body.mode === "preview") throw new FilmError("Choose a valid stage template and apply mode.");
+    const library = this.options.stageLibrary;
+    if (!library) throw new FilmError("The built-in stage library is unavailable.", 503);
+    const template = await library.getTemplate(body.templateId);
+    if (!template) throw new FilmError("Stage template not found.", 404);
+    return this.#mutate(projectId, async () => {
+      const current = await this.#atRevision(projectId, body.revision);
+      signal?.throwIfAborted();
+      const target = body.mode === "new" ? undefined : current.scenes.find(({ id }) => id === body.sceneId);
+      if (body.mode !== "new" && !target) throw new FilmError("Film scene not found.", 404);
+      const existingShots = current.shots.filter(({ sceneId }) => sceneId === target?.id);
+      const selectedShot = body.shotId === undefined ? existingShots[0] : existingShots.find(({ id }) => id === body.shotId);
+      if (body.shotId !== undefined && !selectedShot) throw new FilmError("The shot must belong to the selected scene.", 404);
+      if ((!target && current.scenes.length >= FILM_MAX_SHOTS) || (!selectedShot && current.shots.length >= FILM_MAX_SHOTS))
+        throw new FilmError("The film has reached its scene or shot limit.", 409);
+      const existingObjects = body.mode === "merge" ? target?.stage?.objects ?? [] : [];
+      if (existingObjects.length + template.objects.length > FILM_STAGE_MAX_OBJECTS)
+        throw new FilmError(`A stage can contain at most ${FILM_STAGE_MAX_OBJECTS} objects.`, 409);
+
+      const workspace = this.#project(projectId).workspacePath;
+      const paths = new Map<string, string>();
+      const models = await Promise.all(stageTemplateModelIds(template).map(async (id) => {
+        const asset = await library.getAsset(id);
+        if (!asset) throw new FilmError(`Stage template asset ${id} is unavailable.`, 404);
+        return asset;
+      }));
+      const available = models.length ? await listWorkspaceFiles(workspace) : [];
+      const imported: string[] = [];
+      try {
+        for (const model of models) {
+          signal?.throwIfAborted();
+          const bytes = await readFile(model.file, { signal });
+          const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+          const stem = `stage-${model.id}-${hash}`;
+          const candidates = available.filter((file) => file.mediaType === "model" && file.size === bytes.length &&
+            new RegExp(`^${stem}(?:-\\d+)?\\.glb$`).test(path.posix.basename(file.path)));
+          let assetPath: string | undefined;
+          for (const candidate of candidates) {
+            const saved = await getWorkspaceMedia(workspace, candidate.path)
+              .then((file) => readFile(file.absolutePath, { signal })).catch(() => undefined);
+            signal?.throwIfAborted();
+            if (saved?.equals(bytes)) { assetPath = candidate.path; break; }
+          }
+          if (!assetPath) {
+            assetPath = await this.options.projects.addMedia(projectId, `${stem}.glb`, { bytes });
+            imported.push(assetPath);
+          }
+          paths.set(model.id, assetPath);
+        }
+        signal?.throwIfAborted();
+        const locale = body.locale ?? "en";
+        const stage = await library.assembleTemplate(template, paths, locale);
+        stage.objects = [...existingObjects, ...stage.objects];
+        if (body.mode === "merge" && target?.stage?.overview) stage.overview = target.stage.overview;
+        if (!isFilmStage(stage, isFilmMediaPath)) throw new FilmError("The template produced an invalid stage.");
+        const scene = target ? { ...target, stage } : { id: randomUUID(), title: template.title[locale], summary: "", stage };
+        const shot = selectedShot ?? {
+          id: randomUUID(), sceneId: scene.id, title: body.shotTitle ?? (locale === "zh" ? `镜头 ${current.shots.length + 1}` : `Shot ${current.shots.length + 1}`),
+          prompt: "", durationSeconds: 5, candidates: [],
+        };
+        const shots = body.preserveCameraTracks === false ? current.shots.map((item) => {
+          if (item.sceneId !== scene.id) return item;
+          const { cameraTrack: _track, ...rest } = item;
+          return rest;
+        }) : current.shots;
+        const document = await this.#write(projectId, {
+          ...current,
+          scenes: target ? current.scenes.map((item) => item.id === scene.id ? scene : item) : [...current.scenes, scene],
+          shots: selectedShot ? shots : [...shots, shot],
+        });
+        return { document, sceneId: scene.id, shotId: shot.id };
+      } catch (cause) {
+        await Promise.allSettled(imported.map((asset) => this.options.projects.deleteAsset?.(projectId, asset)));
+        if (imported.length) this.#notifyChanged(projectId, imported);
+        throw cause;
+      }
+    });
+  }
+
   async attach(projectId: string, body: unknown): Promise<FilmDocument> {
     const { revision, shotId, path: assetPath } = readAttachRequest(body);
     return this.#mutate(projectId, async () => {
@@ -138,6 +223,25 @@ export class FilmStore {
         createdAt: new Date().toISOString(),
       };
       return this.#write(projectId, replaceShot(document, addCandidate(shot, candidate)));
+    });
+  }
+
+  async savePrevisImages(projectId: string, revision: number, images: readonly { name: string; bytes: Uint8Array }[], signal?: AbortSignal): Promise<string[]> {
+    return this.#mutate(projectId, async () => {
+      await this.#atRevision(projectId, revision);
+      const added: string[] = [];
+      try {
+        for (const { name, bytes } of images) {
+          signal?.throwIfAborted();
+          added.push(await this.options.projects.addMedia(projectId, name, { bytes }, { origin: "generated" }));
+        }
+        signal?.throwIfAborted();
+        return added;
+      } catch (cause) {
+        await Promise.allSettled(added.map((asset) => this.options.projects.deleteAsset?.(projectId, asset)));
+        if (added.length) this.#notifyChanged(projectId, added);
+        throw cause;
+      }
     });
   }
 
@@ -364,7 +468,12 @@ export class FilmStore {
   async #write(projectId: string, document: FilmDocument): Promise<FilmDocument> {
     const next = { ...document, revision: document.revision + 1 };
     await writeFilm(this.#project(projectId).workspacePath, next);
+    this.#notifyChanged(projectId, [FILM_FILE]);
     return next;
+  }
+
+  #notifyChanged(projectId: string, paths: string[]): void {
+    try { this.options.onChanged?.(projectId, paths); } catch { /* The files are already committed. */ }
   }
 
   async #mutate<T>(projectId: string, operation: () => Promise<T>): Promise<T> {

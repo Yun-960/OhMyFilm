@@ -1,7 +1,9 @@
+import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { FILM_BODY_BYTES, filmObject } from "../shared/film.js";
 import { FilmAnalysisError } from "./film-analysis.js";
 import { FilmExportError } from "./film-export.js";
+import type { FilmStageLibrary } from "./film-stage-library.js";
 import { FilmStoryboardError } from "./film-storyboard.js";
 import { FilmError, type FilmStore } from "./film-store.js";
 import { ProjectAssetError } from "./projects.js";
@@ -11,7 +13,7 @@ import { WorkspaceError } from "./workspace.js";
 type FilmRoute = { Params: { projectId: string }; Body: unknown };
 const FILM_ROUTE = "/projects/:projectId/film";
 
-export function registerFilmRoutes(app: FastifyInstance, store: FilmStore): void {
+export function registerFilmRoutes(app: FastifyInstance, store: FilmStore, stageLibrary?: FilmStageLibrary): void {
   app.addHook("preClose", async () => store.close());
   app.get<FilmRoute>(FILM_ROUTE, (request, reply) =>
     replyTo(reply, () => store.read(request.params.projectId)));
@@ -19,6 +21,14 @@ export function registerFilmRoutes(app: FastifyInstance, store: FilmStore): void
     replyTo(reply, () => store.save(request.params.projectId, request.body)));
   app.post<FilmRoute>(`${FILM_ROUTE}/attach`, (request, reply) =>
     replyTo(reply, () => store.attach(request.params.projectId, request.body)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/stage-template`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.applyStageTemplate(request.params.projectId, request.body, signal)));
+  if (stageLibrary) app.get<{ Params: { assetId: string } }>("/film-stage-library/assets/:assetId", async (request, reply) => {
+    const asset = await stageLibrary.getAsset(request.params.assetId);
+    if (!asset) return reply.code(404).send({ error: "Built-in model not found." });
+    const bytes = await readFile(asset.file);
+    return reply.type("model/gltf-binary").header("content-length", bytes.length).send(bytes);
+  });
   app.post<FilmRoute>(`${FILM_ROUTE}/generate`, (request, reply) =>
     replyToOperation(reply, (signal) => store.generate(request.params.projectId, request.body, signal)));
   app.post<FilmRoute>(`${FILM_ROUTE}/analyze-video`, (request, reply) =>

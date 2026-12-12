@@ -43,7 +43,7 @@ export function useWorkspaceImagePreview(project: string | undefined, path: stri
 export function useWorkspaceAssetUrl(
   project: string | undefined,
   path: string,
-  fileRevision = 0,
+  fileRevision: string | number = 0,
   assetId?: string,
   /** False waits to download the file, such as until its canvas node is on screen. */
   enabled = true,

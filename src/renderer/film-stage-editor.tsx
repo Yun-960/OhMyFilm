@@ -16,11 +16,17 @@ const NO_OBJECTS: StageObject[] = [];
 const NO_KEYS: StageCameraKey[] = [];
 const PRIMITIVE_COLORS: Record<StagePrimitive | "model", string> = { person: "#84a8d3", block: "#ba9275", sphere: "#9998b5", model: "#b9c3d1" };
 type AssetState = { url?: string; error?: string };
+export interface FilmStageSelection {
+  selectedObjectId?: string;
+  viewportMode: "overview" | "shot";
+}
 
 interface FilmStageEditorProps {
   projectId: string;
   models: WorkspaceFile[];
   assetsLoading: boolean;
+  modelReset?: number;
+  modelVersions?: ReadonlyMap<string, number>;
   stage?: FilmStage;
   cameraTrack?: StageCameraKey[];
   duration: number;
@@ -31,9 +37,10 @@ interface FilmStageEditorProps {
   onPlaceModel: (choice: StageLibraryChoice, prop: StageObject) => void;
   onCapture: (capture: () => Promise<Blob>) => void;
   onExportClip: (render: (signal: AbortSignal) => Promise<Blob>) => void;
+  onSelectionChange?: (selection: FilmStageSelection) => void;
 }
 
-export function FilmStageEditor({ projectId, models, assetsLoading, stage, cameraTrack, duration, active, atCapacity, onStageChange, onTrackChange, onPlaceModel, onCapture, onExportClip }: FilmStageEditorProps) {
+export function FilmStageEditor({ projectId, models, assetsLoading, modelReset = 0, modelVersions, stage, cameraTrack, duration, active, atCapacity, onStageChange, onTrackChange, onPlaceModel, onCapture, onExportClip, onSelectionChange }: FilmStageEditorProps) {
   const objects = stage?.objects ?? NO_OBJECTS;
   const track = cameraTrack ?? NO_KEYS;
   const host = useRef<HTMLDivElement>(null);
@@ -48,20 +55,24 @@ export function FilmStageEditor({ projectId, models, assetsLoading, stage, camer
   const [playing, setPlaying] = useState(false);
   const playingFrom = useRef(0);
   const [assets, setAssets] = useState<Record<string, AssetState>>({});
+  const [modelRetries, setModelRetries] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [modelStates, setModelStates] = useState<Record<string, "loading" | "ready" | "failed">>({});
   const [invalidCamera, setInvalidCamera] = useState(false);
   const restoredOverview = useRef<string | undefined>(undefined);
 
-  const files = models.filter((file) => objects.some((prop) => prop.path === file.path));
+  const modelPaths = [...new Set(objects.flatMap((prop) => prop.kind === "model" && prop.path ? [prop.path] : []))];
   const sources = useMemo(() => new Map(Object.entries(assets).flatMap(([path, asset]) => asset.url ? [[path, asset.url] as const] : [])), [assets]);
   const chosen = objects.find((prop) => prop.id === selected) ?? objects[0];
   const activeKey = track.find((key) => key.at === frame);
   const hasModel = objects.some((prop) => prop.kind === "model");
-  const failedModel = objects.find((prop) => prop.path && (modelStates[prop.id] === "failed" || assets[prop.path]?.error ||
-    !assetsLoading && !models.some((file) => file.path === prop.path)));
+  const failedModel = objects.find((prop) => prop.path && (assets[prop.path]?.error || assets[prop.path]?.url && modelStates[prop.id] === "failed"));
   const modelsReady = !hasModel || objects.every((prop) => prop.kind !== "model" || prop.path && sources.has(prop.path) && modelStates[prop.id] === "ready");
 
   useEffect(() => { if (active) setOpened(true); }, [active]);
+  const selectedObjectId = chosen?.id;
+  useEffect(() => {
+    onSelectionChange?.({ selectedObjectId, viewportMode: preview ? "shot" : "overview" });
+  }, [onSelectionChange, preview, selectedObjectId]);
 
   useEffect(() => {
     if (!opened) return;
@@ -200,8 +211,13 @@ export function FilmStageEditor({ projectId, models, assetsLoading, stage, camer
       <div className="film-stage-viewport" role="img" aria-label={t("filmWorkspace.stage.viewport")} ref={host} />
       {unavailable ? <Alert title={t("filmWorkspace.stage.webglUnavailable")} tone="info" /> : null}
       {!view && !unavailable ? <Loading label={t("filmWorkspace.stage.loading")} /> : null}
-      {files.map((file) => <StageModelResource key={`${file.path}:${file.modifiedAt ?? ""}`} projectId={projectId} file={file} onChange={reportAsset} />)}
-      {failedModel ? <Alert title={t("filmWorkspace.stage.modelUnavailable")} tone="info">{failedModel.name}</Alert> : null}
+      {modelPaths.map((path) => <StageModelResource key={path} projectId={projectId} path={path}
+        revision={Math.max(modelReset, modelVersions?.get(path.toLowerCase()) ?? 0)} retry={modelRetries.get(path) ?? 0} onChange={reportAsset} />)}
+      {failedModel?.path ? <Alert title={t("filmWorkspace.stage.modelUnavailable")} tone="info"
+        action={<Button size="sm" onClick={() => {
+          const path = failedModel.path!;
+          setModelRetries((current) => new Map(current).set(path, (current.get(path) ?? 0) + 1));
+        }}>{t("filmWorkspace.retry")}</Button>}>{failedModel.name}</Alert> : null}
       {view && !failedModel && hasModel && !modelsReady ? <Loading label={t("filmWorkspace.loadingPrevisModels")} /> : null}
       <div className="film-stage-actions">
         <Button size="sm" aria-pressed={!preview} onClick={orbit}>{t("filmWorkspace.stage.orbit")}</Button>
@@ -293,16 +309,19 @@ function seconds(fraction: number, duration: number) {
   return t("filmWorkspace.stage.seconds", { value: Number((fraction * duration).toFixed(2)).toLocaleString() });
 }
 
-function StageModelResource({ projectId, file, onChange }: {
+function StageModelResource({ projectId, path, revision, retry, onChange }: {
   projectId: string;
-  file: WorkspaceFile;
+  path: string;
+  revision: number;
+  retry: number;
   onChange: (path: string, asset: AssetState | undefined) => void;
 }) {
-  const { url, error } = useWorkspaceAssetUrl(projectId, file.path, Date.parse(file.modifiedAt ?? "") || 0, undefined, true, true);
+  // Load the saved stage's own references, even when the library listing has not caught up.
+  const { url, error } = useWorkspaceAssetUrl(projectId, path, `${revision}:${retry}`, undefined, true, true);
   useEffect(() => {
-    onChange(file.path, { url, error });
-    return () => onChange(file.path, undefined);
-  }, [file.path, url, error, onChange]);
+    onChange(path, { url, error });
+    return () => onChange(path, undefined);
+  }, [path, url, error, onChange]);
   return null;
 }
 

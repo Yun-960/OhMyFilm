@@ -31,6 +31,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.doUnmock(CODING_WORKSPACE);
   vi.doUnmock(CANVAS_WORKSPACE);
+  vi.doUnmock(FILM_WORKSPACE);
   vi.doUnmock(PAGE_CAPTURE);
 });
 
@@ -45,6 +46,7 @@ const BASE =
 const UNFINISHED = "/projects/project/checkpoints/unfinished";
 const CODING_WORKSPACE = path.resolve("src/renderer/coding-workspace.tsx");
 const CANVAS_WORKSPACE = path.resolve("src/renderer/canvas-workspace.tsx");
+const FILM_WORKSPACE = path.resolve("src/renderer/film-workspace.tsx");
 const PAGE_CAPTURE = path.resolve("src/renderer/page-capture.ts");
 const CHANGES: CheckpointChangeItem[] = [
   { path: "a.js", kind: "modified", state: "applied" },
@@ -269,6 +271,57 @@ async function openPanel(name: string) {
 }
 
 describe("project shell layout", () => {
+  it("sends the active previs context through chat and refreshes only for relevant file changes", async () => {
+    type FilmProps = ComponentProps<typeof import("../src/renderer/film-workspace.js").FilmWorkspace>;
+    const flushFilm = vi.fn(async () => {});
+    const context = { kind: "film-previs", label: "Stage: Door shot", text: '{"activePanel":"film-previs","shotId":"door"}' } as const;
+    let film: FilmProps | undefined;
+    vi.doMock(CANVAS_WORKSPACE, () => ({ CanvasWorkspace: () => null }));
+    vi.doMock(CODING_WORKSPACE, () => ({ AssetsPanel: () => null, WorkspaceCodeView: () => null }));
+    vi.doMock(FILM_WORKSPACE, () => ({ FilmWorkspace: (props: FilmProps) => {
+      film = props;
+      const { onSaveReady, previs } = props;
+      const report = previs?.onContextChange;
+      useEffect(() => { onSaveReady?.(flushFilm); return () => onSaveReady?.(undefined); }, [onSaveReady]);
+      useEffect(() => {
+        if (previs?.visible) report?.(context);
+        return () => report?.(undefined);
+      }, [previs?.visible, report]);
+      return null;
+    } }));
+    const daemon = await openProject((route, init) => {
+      if (route === "/projects/project") return Response.json({ id: "project", name: "Film", type: "film", workspacePath: "/tmp/project", updatedAt: new Date(0).toISOString(), preview: { status: "stopped" } });
+      if (/\/turns(\?|$)/.test(route) && init.method === "POST") return Response.json({ turnId: "previs-turn" }, { status: 202 });
+      return undefined;
+    });
+    const { t } = await import("../src/renderer/i18n.js");
+    const previsTab = t("panels.previs");
+    if (button(previsTab)) await click(previsTab);
+    else await openPanel(previsTab);
+    const initialAssets = film!.previs!.assetsRevision;
+    const initialFilm = film!.workspaceRevision;
+    await act(async () => daemon.send(1, "project.files.changed", { paths: ["script.md"] }));
+    expect(film!.previs!.assetsRevision).toBe(initialAssets);
+    expect(film!.workspaceRevision).toBe(initialFilm);
+    await act(async () => daemon.send(2, "project.files.changed", { paths: ["assets\\Door.glb"] }));
+    expect(film!.previs!.assetsRevision).toBeGreaterThan(initialAssets);
+    expect(film!.previs!.modelVersions?.get("assets/door.glb")).toBeGreaterThan(0);
+    expect(film!.workspaceRevision).toBe(initialFilm);
+    const updatedAssets = film!.previs!.assetsRevision;
+    await act(async () => daemon.send(3, "project.files.changed", { paths: [".ohmygame/film.json"] }));
+    expect(film!.workspaceRevision).toBeGreaterThan(initialFilm!);
+    expect(film!.previs!.assetsRevision).toBe(updatedAssets);
+    expect(container.textContent).toContain(context.label);
+
+    await typePrompt("Inspect the framing", container);
+    await act(async () => button("Send prompt")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    await click("Send prompt");
+    const postedPrompt = () => daemon.requests.find(({ route, method }) => /\/turns(\?|$)/.test(route) && method === "POST");
+    await vi.waitFor(() => expect(postedPrompt()).toBeDefined());
+    expect(flushFilm).toHaveBeenCalledOnce();
+    expect(JSON.parse(postedPrompt()!.body!).contexts).toEqual([context]);
+  });
+
   it("follows the model a conversation with none starts on when it sends", async () => {
     const model = { provider: "codex-cli", providerName: "Codex", id: "gpt-6.1-sol", name: "GPT-6.1-Sol", reasoningLevels: [], nativeReasoningLevels: ["low"] };
     const daemon = await openProject((route, init) => {
