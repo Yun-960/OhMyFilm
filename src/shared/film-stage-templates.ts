@@ -22,6 +22,7 @@ export interface StageTemplate {
   title: Title;
   description: Title;
   hero: string;
+  componentModel?: { id: string; nodeNames: string[] };
   overview: StageCameraPose;
   objects: PlacedObject[];
   tags: StageTemplateTags;
@@ -53,7 +54,7 @@ function builtSet(id: string, category: StageTemplateCategory, name: Title, desc
   return { id, category, title: name, description, hero, overview: view, objects: [model(hero), ...actors] };
 }
 
-// Layouts adapted from the upstream MIT setTemplates recipes. Interior shells and compounds use the original GLBs.
+// Layouts adapted from the upstream MIT setTemplates recipes, using the source GLB as the fallback.
 const templates: StageTemplateLayout[] = [
   {
     id: "classroom", category: "modern", title: title("Classroom", "教室"), hero: architecture("2897"),
@@ -183,9 +184,17 @@ const templateTags: Readonly<Record<string, Partial<StageTemplateTags>>> = {
 };
 
 export function availableStageTemplates(assets: ReadonlyMap<string, StageLibraryAsset>): StageTemplate[] {
+  const editable = new Map<string, NonNullable<StageTemplate["componentModel"]>>();
+  for (const { id, sourceAssetId, componentNames } of assets.values()) {
+    if (sourceAssetId && componentNames?.length) editable.set(sourceAssetId, { id, nodeNames: componentNames });
+  }
   return templates.filter((template) => template.objects.length <= FILM_STAGE_MAX_OBJECTS &&
-    template.objects.every(({ assetId }) => !assetId || assets.has(assetId)))
-    .map((template) => ({ ...template, tags: { era: "contemporary", space: "interior", ...templateTags[template.id] } }));
+    template.objects.every(({ assetId }) => !assetId || assets.has(assetId))).map((template) => {
+      const componentModel = editable.get(template.hero);
+      const objects = componentModel ? template.objects.map((object) =>
+        object.assetId === template.hero ? { ...object, assetId: componentModel.id } : object) : template.objects;
+      return { ...template, objects, componentModel, tags: { era: "contemporary", space: "interior", ...templateTags[template.id] } };
+    });
 }
 
 export function assembleStageTemplate(template: StageTemplate, paths: ReadonlyMap<string, string>, locale: keyof Title,

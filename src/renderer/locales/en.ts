@@ -4444,6 +4444,7 @@ const en = {
         categories: { modern: "Modern interior", period: "Historical set", exterior: "Exterior" },
         empty: "No templates match your search.",
         objectCount: "{{count}} editable stage objects",
+        componentCount: "{{count}} named parts available for splitting",
         apply: "Use template in this scene",
         create: "Create scene from template",
         replace: "Replace current stage",

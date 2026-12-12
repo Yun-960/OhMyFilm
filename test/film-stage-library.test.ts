@@ -2,6 +2,8 @@ import path from "node:path";
 import sharp from "sharp";
 import { expect, it } from "vitest";
 import { FilmStageLibrary } from "../src/daemon/film-stage-library.js";
+import { readStageModel } from "../src/daemon/film-stage-model.js";
+import { readFile } from "node:fs/promises";
 import { stageTemplateModelIds } from "../src/shared/film-stage-templates.js";
 
 const library = new FilmStageLibrary(path.resolve("src/renderer/assets/previs-library"));
@@ -34,8 +36,8 @@ it("finds period interiors and materializes the same built-in template without c
   expect(items.every(({ tags }) => tags.era === "ancient")).toBe(true);
   expect(preview?.mimeType).toBe("image/png");
   const template = (await library.getTemplate("tea-house"))!;
-  expect(stageTemplateModelIds(template)).toEqual(["master-architecture-2877"]);
-  const paths = new Map([["master-architecture-2877", "media/tea-house.glb"]]);
+  expect(stageTemplateModelIds(template)).toEqual(["editable-architecture-2877"]);
+  const paths = new Map([["editable-architecture-2877", "media/tea-house.glb"]]);
   const first = await library.assembleTemplate(template, paths, "zh");
   const second = await library.assembleTemplate(template, paths, "zh");
   expect(first.objects[0]).toMatchObject({ kind: "model", path: "media/tea-house.glb", scaleMode: "native" });
@@ -60,6 +62,23 @@ it("keeps styles, indoor spaces, and outdoor spaces distinct across Chinese and 
     ["ancient-street", "water-town"], ["shanghai-parlor", "period-cafe"], ["period-classroom", "eighties-living-room"],
     ["hospital-campus"], ["subway-platform"],
   ]);
+});
+
+it("ships named editable components and original thumbnails for all four period interiors", async () => {
+  const { items } = await library.searchTemplates({ genre: "古装", space: "interior" });
+  for (const template of items) {
+    expect(template.componentModel?.nodeNames.length).toBeGreaterThan(4);
+    expect(template.hasPreview).toBe(true);
+    const asset = await library.getAsset(template.componentModel!.id);
+    expect(asset?.sourceAssetId).toBe(template.heroAssetId);
+    const model = await readStageModel(await readFile(asset!.file));
+    expect(model.sourceHash).toBe(asset!.sha256);
+    expect([...model.infos.values()].map(({ name }) => name)).toEqual(expect.arrayContaining(template.componentModel!.nodeNames));
+  }
+  const assetId = items.find(({ id }) => id === "tea-house")!.componentModel!.id;
+  const models = await library.searchModels({ query: assetId, limit: 1, includeThumbnails: true });
+  expect(models.items[0]).toMatchObject({ id: assetId, hasThumbnail: true });
+  expect(models.preview?.mimeType).toBe("image/png");
 });
 
 it("distinguishes direct matches from suggestions and keeps fallback within the requested filters", async () => {

@@ -21,5 +21,5 @@ export const stageLibraryNotices = STAGE_LIBRARY_NOTICES.map((name) => ({ name, 
 export const bundledStageAssets: BundledStageAsset[] = readStageLibraryCatalog(entries).map((asset) => ({
   ...asset,
   modelUrl: libraryUrl(`${asset.id}.glb`),
-  thumbnailUrl: libraryUrl(`${asset.id}.webp`),
+  thumbnailUrl: libraryUrl(`${asset.sourceAssetId ?? asset.id}.webp`),
 }));

@@ -24,4 +24,6 @@ On the desktop app, `render_previs_preview` returns stills of the saved stage or
 
 Use `inspect_stage_model` with a scene and model object ID to inspect the GLB hierarchy. Pass the returned source hash, the current revision and selected node IDs to `split_stage_model` to make independent stage objects from the selected subtrees. The original GLB stays in the project. Geometry combined inside one mesh is split only at its existing node boundary. Use `edit_stage_objects` to apply ordered updates, duplicates and deletions to the shared scene in one revision. A duplicate uses the same GLB path as its source.
 
+The period tea house, inn guestroom, study and academy now apply models with named object nodes. `search_stage_templates` returns those names in `componentModel.nodeNames`. For instance, inspect the tea house for a single named table or complete lantern, then pass that node's ID to the split tool. A remainder that keeps its pivot inherits shared position in shots with rotation-only overrides.
+
 The daemon implementation is in `src/daemon/external-mcp.ts`, with the public contract in `src/shared/external-mcp.ts`. Tests exercise the launcher and session contracts.

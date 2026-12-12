@@ -6,7 +6,7 @@ import { AUDIO_KINDS } from "../shared/audio.js";
 import type { RunToolRequest, ToolRunFile, VideoGenerationReference, WorkspaceFile } from "../shared/contracts.js";
 import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../shared/film-stage-operation.js";
 import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
-import { FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack, type FilmStage, type StageObject } from "../shared/film-stage.js";
+import { FILM_STAGE_AXES, FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack, type FilmStage, type StageObject } from "../shared/film-stage.js";
 import type { FilmStoryboardDraft } from "../shared/film-storyboard.js";
 import {
   emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, filmObject,
@@ -323,13 +323,19 @@ export class FilmStore {
           if (shot.sceneId !== body.sceneId || !shot.objectOverrides) return shot;
           const objectOverrides = shot.objectOverrides.flatMap((override) => {
             if (override.objectId !== object.id) return [override];
-            return replacements.map((part, index) => ({
-              ...override, objectId: part.id,
-              ...(override.position || override.yaw !== undefined || override.pitch !== undefined || override.roll !== undefined || override.scale !== undefined
-                ? { position: stagePartPosition(override.position ?? object.position, override.yaw ?? object.yaw, override.scale ?? object.scale,
-                  split.parts[index]!.offset, override.pitch ?? object.pitch, override.roll ?? object.roll) }
-                : {}),
-            }));
+            return replacements.map((part, index) => {
+              const inherited = { ...override, objectId: part.id };
+              const { offset } = split.parts[index]!;
+              if (FILM_STAGE_AXES.every((axis) => offset[axis] === 0)) return inherited;
+              const position = stagePartPosition(
+                override.position ?? object.position, override.yaw ?? object.yaw, override.scale ?? object.scale,
+                offset, override.pitch ?? object.pitch, override.roll ?? object.roll,
+              );
+              // A rotated or scaled offset may need compensation. Ignore floating-point roundoff
+              // so an inherited position stays inherited when both poses place the part alike.
+              const moved = FILM_STAGE_AXES.some((axis) => Math.abs(position[axis] - part.position[axis]) > 1e-9);
+              return override.position || moved ? { ...inherited, position } : inherited;
+            });
           });
           return { ...shot, objectOverrides };
         }),

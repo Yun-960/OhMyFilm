@@ -4377,6 +4377,7 @@ const zhCN: typeof en = {
         categories: { modern: "现代内景", period: "年代布景", exterior: "外景" },
         empty: "没有匹配的场景模板。",
         objectCount: "{{count}} 件可编辑场景物件",
+        componentCount: "{{count}} 个可拆分的具名部件",
         apply: "应用到当前场景",
         create: "用模板新建场景",
         replace: "替换当前布景",

@@ -12,4 +12,7 @@ To rebuild the pack from that Toonflow checkout, run this command from OhMyFilm 
 
 ```sh
 node scripts/import-toonflow-previs.mjs ../Toonflow-app-master
+node scripts/group-previs-models.mjs
 ```
+
+The second command creates editable derivatives of the period tea house, inn guestroom, study and academy. It groups original triangles into named object nodes and keeps the original material assignments. The original GLBs remain available under their existing asset IDs. The source map records each derivative's source ID and both file hashes.

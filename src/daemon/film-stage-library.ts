@@ -144,7 +144,7 @@ export class FilmStageLibrary {
       if (input.category && input.category !== asset.category) continue;
       const text = searchText([asset.id, asset.name.en, asset.name.zh, asset.category, asset.toonflowAssetId ?? "", ...(asset.keywords ?? [])]);
       const accepted = style === "chinese ancient" ? chinesePeriodAssets.has(asset.id) || asset.id.startsWith("eastern-cn-") : !style || text.includes(style);
-      const score = rank(text, query);
+      const score = query === normalized(asset.id) ? 1_000 : rank(text, query);
       if (accepted && (!query || score)) matches.push({ value: asset, score });
     }
     const items = best(matches, input.limit).map(({ file: _file, ...asset }, index) =>
@@ -171,10 +171,11 @@ export class FilmStageLibrary {
         (eras.length ? !eras.includes(tags.era) : historical && tags.era === "contemporary")) return [];
       const asset = assets.get(template.hero);
       const models = template.objects.filter(({ kind }) => kind === "model");
-      const hasHero = models.some(({ assetId }) => assetId === template.hero);
+      const geometryId = template.componentModel?.id ?? template.hero;
+      const hasHero = models.some(({ assetId }) => assetId === geometryId);
       const groupedSetModel = hasHero && models.length === 1;
       const editableNames = template.objects.flatMap(({ name, assetId }) => {
-        if (groupedSetModel && assetId === template.hero) return [];
+        if (groupedSetModel && assetId === geometryId) return [];
         const label = name ?? (assetId ? assets.get(assetId)?.name : undefined);
         return label ? [[label.en, label] as const] : [];
       });
@@ -198,6 +199,7 @@ export class FilmStageLibrary {
       return [{
         value: { id: template.id, title: template.title, description: template.description, category: template.category, space: tags.space, tags,
           heroAssetId: template.hero, objectCount: template.objects.length, modelObjectCount: models.length, groupedSetModel, editableParts,
+          componentModel: template.componentModel,
           overview: template.overview, matchType, matchedRequirements, unmatchedRequirements: unmatched.map(({ label }) => label),
           relatedQueryTerms, relatedRequirements, queryMatched: Boolean(queryScore),
           hasPreview: thumbnails.has(template.hero) },
@@ -228,14 +230,15 @@ export class FilmStageLibrary {
     const assets = new Map(readStageLibraryCatalog(JSON.parse(text)).filter(({ id }) => namesSet.has(`${id}.glb`))
       .map((asset) => [asset.id, { ...asset, ...sources.get(asset.id), file: path.join(this.directory, `${asset.id}.glb`) }]));
     const templates = availableStageTemplates(assets);
-    const thumbnails = new Set([...assets.keys()].filter((id) => namesSet.has(`${id}.webp`)));
-    const chinesePeriodAssets = new Set(templates.filter(({ tags }) => tags.era === "ancient").flatMap(stageTemplateModelIds));
+    const thumbnails = new Set([...assets.values()].filter(({ id, sourceAssetId }) => namesSet.has(`${sourceAssetId ?? id}.webp`)).map(({ id }) => id));
+    const chinesePeriodAssets = new Set(templates.filter(({ tags }) => tags.era === "ancient")
+      .flatMap((template) => [template.hero, ...stageTemplateModelIds(template)]));
     return { assets, templates, thumbnails, chinesePeriodAssets };
   }
 
   async #results<T>(items: T[], thumbnailIds: string[]): Promise<SearchResults<T>> {
     if (!thumbnailIds.length) return { items };
-    const { thumbnails } = await this.#load();
+    const { assets, thumbnails } = await this.#load();
     if (!thumbnailIds.some((id) => thumbnails.has(id))) return { items };
     const tileWidth = 240;
     const tileHeight = 160;
@@ -243,8 +246,9 @@ export class FilmStageLibrary {
     const layers = await Promise.all(thumbnailIds.map(async (id, index) => {
       const top = Math.floor(index / columns) * tileHeight;
       const left = index % columns * tileWidth;
+      const thumbnailId = assets.get(id)?.sourceAssetId ?? id;
       const tile = thumbnails.has(id)
-        ? await sharp(await readFile(path.join(this.directory, `${id}.webp`))).resize(tileWidth, tileHeight, { fit: "contain", background: "#20252b" }).png().toBuffer()
+        ? await sharp(await readFile(path.join(this.directory, `${thumbnailId}.webp`))).resize(tileWidth, tileHeight, { fit: "contain", background: "#20252b" }).png().toBuffer()
         : undefined;
       const number = index + 1;
       const badge = Buffer.from(`<svg width="40" height="32" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="32" rx="5" fill="#111318"/><text x="20" y="23" text-anchor="middle" fill="white" font-size="20" font-family="sans-serif">${number}</text></svg>`);

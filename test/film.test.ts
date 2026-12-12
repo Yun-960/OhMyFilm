@@ -18,7 +18,7 @@ import { excludedFromProjectArchive } from "../src/daemon/project-archive.js";
 import type { TextAnswer, TextModel, TextModels } from "../src/daemon/text-models.js";
 import type { FilmStoryboardDraft } from "../src/shared/film-storyboard.js";
 import { emptyFilm, FILM_FILE, type FilmDocument } from "../src/shared/film.js";
-import { composeShotStage, DEFAULT_STAGE_CAMERA, sampleStageCamera } from "../src/shared/film-stage.js";
+import { composeShotStage, DEFAULT_STAGE_CAMERA, sampleStageCamera, type StageObject } from "../src/shared/film-stage.js";
 import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../src/shared/film-stage-operation.js";
 import type { PrevisRender } from "../src/shared/previs-render.js";
 
@@ -398,7 +398,7 @@ describe("film projects", () => {
       templateId: template!.id, mode: "merge" });
     const imported = await readdir(media);
     expect(imported).toHaveLength(2);
-    const sameAsset = await place({ sceneId: op.sceneId, assetId: template!.hero, revision: merged.document.revision });
+    const sameAsset = await place({ sceneId: op.sceneId, assetId: template!.componentModel?.id ?? template!.hero, revision: merged.document.revision });
     expect(sameAsset.statusCode).toBe(200);
     expect((sameAsset.json() as PlaceLibraryModelResult).reusedAsset).toBe(true);
     expect(await readdir(media)).toEqual(imported);
@@ -449,16 +449,22 @@ describe("film projects", () => {
     await expect(call([move])).rejects.toThrow("film changed");
   });
 
+  async function originalTeaHouseStage() {
+    const draft = plan();
+    const source: StageObject = {
+      id: "tea-house", name: "Tea house", kind: "model", color: "#ffffff",
+      path: "media/tea-house.glb", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, scaleMode: "native",
+    };
+    const sourceFile = path.join(workspace, source.path!);
+    await mkdir(path.dirname(sourceFile), { recursive: true });
+    await copyFile(path.resolve("src/renderer/assets/previs-library/master-architecture-2877.glb"), sourceFile);
+    draft.scenes[0]!.stage = { version: 1, objects: [source] };
+    return { draft, source, sourceFile };
+  }
+
   it("inspects the bundled tea house, splits a GLB node without duplication, and preserves shot placement", async () => {
-    const original = await store.save("film", plan());
-    const template = await store.applyStageTemplate("film", { revision: original.revision, sceneId: "scene-one", templateId: "tea-house", mode: "replace" });
-    const sceneId = template.sceneId;
-    const stage = template.document.scenes[0]!.stage!;
-    const teaHouse = stage.objects.find((item) => item.kind === "model")!;
-    const sourceFile = path.join(workspace, teaHouse.path!);
+    const { draft, source, sourceFile } = await originalTeaHouseStage();
     const sourceBytes = await readFile(sourceFile);
-    const draft = structuredClone(template.document);
-    const source = draft.scenes[0]!.stage!.objects.find((item) => item.id === teaHouse.id)!;
     source.position = { x: 1, y: 0.5, z: 2 };
     source.yaw = 90;
     source.roll = 90;
@@ -466,7 +472,7 @@ describe("film projects", () => {
     const update = { objectId: source.id, yaw: -90, pitch: 90, scale: 0.75, visible: false };
     draft.shots[0]!.objectOverrides = [update];
     const current = await store.save("film", draft);
-    const params = { sceneId, objectId: source.id };
+    const params = { sceneId: "scene-one", objectId: source.id };
     const tools = createFilmStageTools("film", store, undefined);
     const inspect = tools.find(({ name }) => name === "inspect_stage_model")!;
     const analysis = await inspect.execute("inspect", params, undefined, undefined, {} as never);
@@ -500,7 +506,7 @@ describe("film projects", () => {
     expect(extracted.position.y).toBeCloseTo(source.position.y + pivot.x * source.scale);
     expect(extracted.position.z).toBeCloseTo(source.position.z + pivot.y * source.scale);
     expect(result.document.shots[0]!.objectOverrides).toEqual([
-      { ...update, position: source.position },
+      update,
       { ...update, objectId: extracted.id, position: {
         x: expect.closeTo(source.position.x - pivot.x * update.scale),
         y: expect.closeTo(source.position.y - pivot.z * update.scale),
@@ -520,6 +526,39 @@ describe("film projects", () => {
     expect(part.dimensions.z).toBeCloseTo(lantern.dimensions!.z);
     expect(await readFile(sourceFile)).toEqual(sourceBytes);
     expect(await readdir(path.dirname(sourceFile))).toHaveLength(3);
+  });
+
+  it("inherits shared translation after splitting a tea-house shot with a yaw-only override", async () => {
+    const { draft, source } = await originalTeaHouseStage();
+    const cameraTrack = [{ ...DEFAULT_STAGE_CAMERA, at: 0 }];
+    draft.shots[0]!.cameraTrack = cameraTrack;
+    draft.shots.push({ ...draft.shots[0]!, id: "shot-two" });
+    const saved = await store.save("film", draft);
+    const rotated = await store.setShotObjectOverrides("film", {
+      revision: saved.revision, shotId: "shot-two", overrides: [{ objectId: source.id, yaw: 90 }],
+    });
+    const params = { sceneId: "scene-one", objectId: source.id };
+    const { sourceHash } = await store.inspectStageModel("film", params);
+    const split = await store.splitStageModel("film", { ...params, revision: rotated.revision, sourceHash, nodeIds: [22] });
+    expect(split.remainder?.id).toBe(source.id);
+    await store.editStageObjects("film", {
+      sceneId: params.sceneId, revision: split.document.revision,
+      operations: [{ action: "update", objectId: source.id, position: { x: 1, y: 0, z: 0 } }],
+    });
+
+    const read = await store.read("film");
+    expect(read.shots[1]!.objectOverrides?.find(({ objectId }) => objectId === source.id)).toEqual({ objectId: source.id, yaw: 90 });
+    const render = vi.fn<PrevisRender>(async ({ stage, views }) => ({
+      images: views.map((view) => JSON.stringify(composeShotStage(stage, view.kind === "shot" ? view.objectOverrides : undefined)
+        .objects.find(({ id }) => id === source.id))),
+    }));
+    const preview = createFilmStageTools("film", store, stageLibrary, render).find(({ name }) => name === "render_previs_preview")!;
+    const frames = await preview.execute("render", { sceneId: params.sceneId, shotIds: ["shot-one", "shot-two"] },
+      undefined, undefined, {} as never);
+    expect(frames.content.slice(1).map((item) => item.type === "image" && JSON.parse(item.data))).toMatchObject([
+      { id: source.id, position: { x: 1, y: 0, z: 0 }, yaw: 0 },
+      { id: source.id, position: { x: 1, y: 0, z: 0 }, yaw: 90 },
+    ]);
   });
 
   it("generates only on request and keeps earlier candidates and choices", async () => {

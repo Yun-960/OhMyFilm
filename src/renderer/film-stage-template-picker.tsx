@@ -60,6 +60,7 @@ export function FilmStageTemplatePicker({ stageObjectCount, canApplyCurrent, can
       <strong>{selected.title[locale]}</strong>
       <p>{selected.description[locale]}</p>
       <p>{t(`${prefix}.objectCount`, { count: selected.objects.length })}</p>
+      {selected.componentModel ? <p>{t(`${prefix}.componentCount`, { count: selected.componentModel.nodeNames.length })}</p> : null}
       {hasStage && canApplyCurrent && !mergeFits ? <p>{t("filmWorkspace.stage.objectLimit", { count: FILM_STAGE_MAX_OBJECTS })}</p> : null}
     </div> : null}
     {hasStage && canApplyCurrent ? <label className="film-stage-template-replace">
