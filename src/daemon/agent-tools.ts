@@ -64,7 +64,7 @@ export function projectPiToolNames(
 ): string[] {
   return mode === "planning"
     ? [...planningPiToolNames(webSearchEnabled), ...["canvas_check", "project_guide", "panel_screenshot", MEDIA_MODEL_QUERY, "asset_search",
-      "search_3d_library", "search_stage_templates", "inspect_stage_model"].filter((name) => registeredToolNames.includes(name))]
+      "search_3d_library", "search_stage_templates", "inspect_stage_model", "list_canvas_jobs", "get_canvas_job"].filter((name) => registeredToolNames.includes(name))]
     : activePiToolNames(enabledTools, registeredToolNames, webSearchEnabled);
 }
 
@@ -82,6 +82,11 @@ export type SearchWeb = (input: WebSearchInput, signal?: AbortSignal) => Promise
 export type SearchAssets = (input: AssetSearchInput, signal?: AbortSignal) => Promise<string>;
 /** `asset_use`: adds a source's result to the project, as text saying where. */
 export type UseAsset = (input: AssetUseInput, toolCallId: string, signal?: AbortSignal) => Promise<string>;
+
+interface CanvasGenerationResult {
+  content: { type: "text"; text: string }[];
+  details: { canvasGenerations: ToolJob[] } | { jobs: ToolJob[]; errors: { nodeId: string; error: string }[] };
+}
 
 const mediaModelParameter = (description = "Override the project or global default generation model") => Type.Object({
   provider: Type.String({ description: "Model provider ID" }),
@@ -766,16 +771,81 @@ export function createAgentTools(
       };
     },
   }), defineTool({
+    name: "list_canvas_jobs",
+    label: "List Canvas Generation Jobs",
+    description: "Read saved generation jobs for the current project, including jobs submitted from the Canvas UI and jobs from before a restart. Use this to check running, interrupted or failed jobs, errors and completed asset IDs. Filters are combined. Results are newest first. A video job with resumeAvailable has a confirmed provider task or result. A poll_interrupted phase describes a local interruption. This reports observed status without estimating a percentage.",
+    parameters: Type.Object({
+      jobId: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+      boardId: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+      nodeId: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+      status: Type.Optional(Type.Union([
+        Type.Literal("running"), Type.Literal("succeeded"), Type.Literal("failed"), Type.Literal("cancelled"),
+        Type.Literal("queued"), Type.Literal("processing"), Type.Literal("enhancing"), Type.Literal("downloading"), Type.Literal("poll_interrupted"), Type.Literal("completed"),
+      ])),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 20 })),
+      offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000, default: 0 })),
+    }),
+    execute: async (_toolCallId, { jobId, boardId, nodeId, status, limit = 20, offset = 0 }, signal) => {
+      signal?.throwIfAborted();
+      const jobs = (await canvasStore.jobs(project.id)).filter((job) =>
+        (!jobId || job.id === jobId) && (!boardId || job.context?.boardId === boardId) &&
+        (!nodeId || job.context?.nodeId === nodeId) &&
+        (!status || job.phase === status || (job.phase !== "poll_interrupted" && job.status === (status === "completed" ? "succeeded" : status))));
+      signal?.throwIfAborted();
+      const page = { jobs: jobs.slice(offset, offset + limit), total: jobs.length };
+      return { content: [{ type: "text", text: JSON.stringify(page) }], details: page };
+    },
+  }), defineTool({
+    name: "get_canvas_job",
+    label: "Get Canvas Generation Job",
+    description: "Read one saved Canvas generation job in the current project by its jobId, including status, observed video phase, failure reason, output assets and whether it can be resumed.",
+    parameters: Type.Object({ jobId: Type.String({ minLength: 1, maxLength: 120 }) }),
+    execute: async (_toolCallId, { jobId }, signal) => {
+      signal?.throwIfAborted();
+      const job = (await canvasStore.jobs(project.id)).find(({ id }) => id === jobId);
+      signal?.throwIfAborted();
+      if (!job) throw new CanvasError("Generation job not found", 404);
+      const result = { job };
+      return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+    },
+  }), defineTool({
+    name: "resume_canvas_job",
+    label: "Check Existing Canvas Video Task",
+    description: "Continue querying one recorded Canvas video task using its jobId from list_canvas_jobs or get_canvas_job. Use when the person has asked to continue the job and resumeAvailable is true. Returns immediately with the same Canvas job ID. The daemon checks the original provider task and saves the video when it is ready. Follow it with get_canvas_job. This never submits a replacement video generation.",
+    parameters: Type.Object({ jobId: Type.String({ minLength: 1, maxLength: 120 }) }),
+    execute: async (_toolCallId, { jobId }, signal) => {
+      signal?.throwIfAborted();
+      const job = await canvasStore.resume(project.id, jobId);
+      const result = {
+        jobId: job.id, nodeId: job.context?.nodeId, status: job.status, resumed: true, newSubmission: false,
+        resumeAvailable: job.resumeAvailable === true, job,
+      };
+      return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+    },
+  }), defineTool({
+    name: "cancel_canvas_job",
+    label: "Cancel Canvas Generation Job",
+    description: "Cancel a running or recoverable Canvas job by its jobId when the person asks to cancel it. Stops further local checks. The provider may continue work it already accepted. The returned job records the resulting status.",
+    parameters: Type.Object({ jobId: Type.String({ minLength: 1, maxLength: 120 }) }),
+    execute: async (_toolCallId, { jobId }, signal) => {
+      signal?.throwIfAborted();
+      const result = { job: await canvasStore.cancel(project.id, jobId) };
+      return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+    },
+  }), defineTool({
     name: "generate_canvas_media",
     label: "Generate Canvas Media",
-    description: "Generate saved media nodes using their current prompt, configured model and references. List nodes that don't depend on each other together to generate them at once; a node using another listed node's output starts after it. Use it only for nodes whose generation model is available. A production request includes the media it explicitly needs unless the user narrows the scope; editing a prompt or reference alone does not request generation. Saves output into the project, updates the nodes and shares the canvas generation history. Edit ordinary canvas files before calling this tool. A node already generating is waited for; a node whose current output came from the same settings returns it without generating again unless regenerate is true.",
+    description: "Generate saved media nodes using their current prompt, configured model and references. List independent nodes together to generate them at once; a node using another listed node's output starts after it. Use it only for nodes whose generation model is available. A production request includes the media it explicitly needs unless the user narrows the scope; editing a prompt or reference alone does not request generation. Saves output into the project, updates the nodes and shares the canvas generation history. Edit ordinary canvas files before calling this tool. A node already generating is reused. A node whose current output came from the same settings returns it unless regenerate is true. For independent nodes pass waitForCompletion: false to return Canvas job IDs after submission. Use get_canvas_job for individual status and list_canvas_jobs for history and failures.",
     parameters: Type.Object({
       boardId: Type.String({ minLength: 1, maxLength: 100 }),
       nodeIds: Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { minItems: 1, maxItems: 8, uniqueItems: true }),
       regenerate: Type.Optional(Type.Boolean({ description: "Start a new paid generation even when a node's current output came from the same settings, for example when the user wants another variation." })),
+      waitForCompletion: Type.Optional(Type.Boolean({ description: "Defaults to true. Set false for independent nodes to return saved job IDs without waiting for the provider." })),
+      resumeExisting: Type.Optional(Type.Boolean({ description: "Continue the latest recorded video task for each node when it is recoverable. Refuse to replace a failed or cancelled job without a confirmed recovery receipt." })),
     }),
-    execute: async (_toolCallId, input, signal) => {
+    execute: async (_toolCallId, input, signal): Promise<CanvasGenerationResult> => {
       signal?.throwIfAborted();
+      if (input.regenerate && input.resumeExisting) throw new CanvasError("Choose a new generation or continuation of an existing task", 400);
       const { board } = await canvasStore.board(project.id, input.boardId);
       // A node waits for the listed nodes whose output it uses, such as an image a video starts from.
       const waitsFor = new Map(input.nodeIds.map((nodeId) => [nodeId, nodeReferences(board.nodes.find((node) => node.id === nodeId)?.data)
@@ -785,20 +855,51 @@ export function createAgentTools(
         for (const other of waitsFor.get(nodeId) ?? []) visit(other, [...path, nodeId]);
       };
       for (const nodeId of input.nodeIds) visit(nodeId, []);
+      if (input.waitForCompletion === false && [...waitsFor.values()].some((dependencies) => dependencies.length)) {
+        throw new CanvasError("Background submission requires independent nodes. A batch with selected dependencies needs waitForCompletion enabled.", 400);
+      }
       // The calls in one batch share one read of the jobs.
       let jobs: Promise<ToolJob[]> | undefined;
       const latestJobs = () => jobs ??= canvasStore.jobs(project.id).finally(() => setTimeout(() => { jobs = undefined; }, 200));
-      const generate = async (nodeId: string, retried = false): Promise<{ job: ToolJob; text: string }> => {
+      const start = async (nodeId: string, retried = false): Promise<ToolJob & { reused?: "running" | "output" }> => {
         // Once the agent is stopped, no new run starts, such as one waiting for another node's output.
         signal?.throwIfAborted();
-        let job: Awaited<ReturnType<typeof canvasStore.generateNode>>;
+        if (input.resumeExisting) {
+          const previous = (await latestJobs()).find((job) => job.context?.boardId === input.boardId && job.context.nodeId === nodeId);
+          signal?.throwIfAborted();
+          if (previous?.resumeAvailable) {
+            try { return { ...await canvasStore.resume(project.id, previous.id), reused: "running" }; }
+            catch (cause) {
+              if (!(cause instanceof CanvasError && cause.statusCode === 409)) throw cause;
+              const current = (await canvasStore.jobs(project.id)).find(({ id }) => id === previous.id);
+              if (current?.status === "running" || current?.status === "succeeded") return { ...current, reused: current.status === "running" ? "running" : "output" };
+              throw cause;
+            }
+          }
+          if (previous?.status === "failed" || previous?.status === "cancelled") {
+            throw new CanvasError(`Job ${previous.id} has no confirmed task to resume`, 409);
+          }
+        }
         try {
-          job = await canvasStore.generateNode(project.id, input.boardId, nodeId, !input.regenerate);
+          return await canvasStore.generateNode(project.id, input.boardId, nodeId, !input.regenerate);
         } catch (cause) {
           // Another listed node saving its output changes the board while this one starts.
-          if (!retried && cause instanceof CanvasError && cause.statusCode === 409 && cause.message.startsWith("The node settings changed")) return generate(nodeId, true);
+          if (!retried && cause instanceof CanvasError && cause.statusCode === 409 && cause.message.startsWith("The node settings changed")) return start(nodeId, true);
           throw cause;
         }
+      };
+      const failure = (result: PromiseSettledResult<unknown>) => result.status === "rejected" ? (result.reason instanceof Error ? result.reason.message : String(result.reason)) : "";
+      if (input.waitForCompletion === false) {
+        const submitted = await Promise.allSettled(input.nodeIds.map((nodeId) => start(nodeId)));
+        const result = {
+          jobs: submitted.flatMap((entry) => entry.status === "fulfilled" ? [entry.value] : []),
+          errors: submitted.flatMap((entry, index) => entry.status === "rejected" ? [{ nodeId: input.nodeIds[index]!, error: failure(entry) }] : []),
+        };
+        if (!result.jobs.length) throw new Error(result.errors.map(({ nodeId, error }) => `Node ${nodeId}: ${error}`).join("\n"));
+        return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+      }
+      const generate = async (nodeId: string): Promise<{ job: ToolJob; text: string }> => {
+        const job = await start(nodeId);
         // Stopping the agent ends only this wait: the provider may already be charging for the run, so it finishes on
         // the canvas, where the node's own button can cancel it. Cancelling the call itself cancels a run it started.
         const cancel = () => { if (signal?.reason === CANCEL_GENERATION) void canvasStore.cancel(project.id, job.id).catch(() => {}); };
@@ -840,7 +941,6 @@ export function createAgentTools(
       };
       const results = await Promise.allSettled(input.nodeIds.map(run));
       signal?.throwIfAborted();
-      const failure = (result: PromiseSettledResult<unknown>) => result.status === "rejected" ? (result.reason instanceof Error ? result.reason.message : String(result.reason)) : "";
       if (results.every((result) => result.status === "rejected")) {
         throw new Error(input.nodeIds.length === 1 ? failure(results[0]!) : results.map((result, index) => `Node ${input.nodeIds[index]}: ${failure(result)}`).join("\n"));
       }

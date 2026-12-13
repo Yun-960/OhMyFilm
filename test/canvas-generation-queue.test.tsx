@@ -136,12 +136,19 @@ it("shows current project task records and filters them by status", async () => 
   expect(document.body.textContent).not.toContain("Local preview");
 });
 
-it("checks a timed-out video task from submission history without starting a generation", async () => {
-  const expired: ToolJob = { ...job("saved-h3", "failed"), toolId: "generate-video", resumeAvailable: true };
+it("shows an interrupted video under its node title and checks the saved task", async () => {
+  const expired: ToolJob = {
+    ...job("saved-h3", "failed"), title: "subject_definitions prompt", toolId: "generate-video", phase: "poll_interrupted", resumeAvailable: true,
+    context: { projectId: "project", boardId: "board", nodeId: "shot-2" },
+  };
   const running: ToolJob = { ...job(expired.id, "running"), toolId: "generate-video" };
   vi.mocked(listCanvasJobs).mockResolvedValueOnce([expired, job("ordinary-failure", "failed")]).mockResolvedValueOnce([running]);
   vi.mocked(resumeCanvasVideo).mockResolvedValueOnce(running);
   await click("Submission history");
+  const row = document.querySelector(".canvas-job-history-row");
+  expect(row?.textContent).toContain("Shot 2");
+  expect(row?.textContent).toContain("Checking interrupted");
+  expect(row?.textContent).not.toContain("subject_definitions");
   const actions = [...document.body.querySelectorAll("button")].filter((item) => item.textContent === "Check existing video task");
   expect(actions).toHaveLength(1);
   await click("Check existing video task");

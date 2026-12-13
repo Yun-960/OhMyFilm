@@ -171,12 +171,14 @@ person fixes themselves (signed out, quota, rate limit, access, setup) carries
 `errorCode`, the code chat uses (`src/daemon/agent-errors.ts`), and the canvas
 shows chat's wording for it.
 When a video provider returns a task ID, supported adapters save it locally
-before polling. If the local wait expires or OhMyFilm closes, open the video
-node or **Submission history** and select **Check existing video task**
-(`POST /projects/:projectId/canvas/jobs/:jobId/resume`). The action checks the
-original task and downloads its result when ready. It remains available after
-reopening the project as long as a provider receipt exists. Keep the original
-provider connection and account available. **Generate** starts a new job.
+before polling. A timeout or temporary network error can end a local wait while
+generation continues. OhMyFilm records this as **Checking interrupted** and
+checks the same task again with bounded exponential backoff. Pending recovery
+continues when the app restarts. **Check existing video task** in the video node
+or **Submission history** checks immediately
+(`POST /projects/:projectId/canvas/jobs/:jobId/resume`). The original provider
+connection and account are needed for recovery. A completed video is saved
+to the project. **Generate** starts a new job.
 
 Each canvas job records `upstream`, what every node it read gave when it
 started (`asset:<id>`, or a hash of the text). A node whose last finished run
@@ -344,7 +346,7 @@ results also require review. Responses with no document text preserve the docume
 and instruction and allow retrying or choosing another model. Thinking and tool
 output are never used as document Markdown.
 
-Three tools supplement ordinary file editing:
+Canvas tools supplement ordinary file editing:
 
 - `canvas_initialize` creates the file contract and an empty board on demand,
   preserving existing content. It is unavailable in planning mode.
@@ -364,7 +366,23 @@ Three tools supplement ordinary file editing:
   does not start. When the node's current output came
   from identical resolved settings, it returns that output without another paid
   run; `regenerate: true` asks for a new variation. The canvas Generate button
-  always starts a new run.
+  always starts a new run. Use `waitForCompletion: false` to return saved job IDs
+  immediately for independent nodes. For a batch with selected dependencies,
+  leave waiting enabled so each source can complete before its dependent starts.
+  `resumeExisting: true` chooses an existing recoverable task and refuses to
+  replace a failed or cancelled job when its original submission cannot be verified.
+- `list_canvas_jobs` reads the current project's saved generation history,
+  including jobs submitted in the editor. Filter by `jobId`, `boardId`,
+  `nodeId` or `status`. Use `limit` and `offset` to page through the matches.
+  Results include saved status, an observed video phase when available, errors,
+  output asset IDs and `resumeAvailable`. Filter by `poll_interrupted` to find local
+  interruptions separately from failures. This lookup is available in planning mode.
+- `get_canvas_job(jobId)` reads one saved job by its Canvas job ID.
+- `resume_canvas_job(jobId)` continues the original video task when
+  `resumeAvailable` is true. It returns the same job ID immediately. Use
+  `get_canvas_job` to follow it while the daemon checks and saves the result.
+- `cancel_canvas_job(jobId)` stops the local wait and scheduled recovery for
+  a saved job. The provider may finish work it already accepted.
 
 Both editors share nodes, documents, metadata, generation, history, clipboard,
 file uploads and external file synchronization. An Asset Canvas project starts

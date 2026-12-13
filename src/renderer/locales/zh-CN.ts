@@ -3326,7 +3326,8 @@ const zhCN: typeof en = {
       stop: "停止队列",
       start: "运行选中的 {{count}} 个节点",
       confirm: "运行 {{count}} 个生成节点？你配置的服务商可能对此收费。",
-      status: { waiting: "等待中", running: "运行中", succeeded: "已完成", failed: "失败", skipped: "已跳过", cancelled: "已取消" },
+      status: { waiting: "等待中", running: "运行中", succeeded: "已完成", failed: "失败", skipped: "已跳过", cancelled: "已取消",
+        queued: "排队中", processing: "生成中", enhancing: "超分增强中", poll_interrupted: "查询中断", downloading: "下载中", completed: "已完成" },
     },
     submissionHistory: {
       title: "提交历史",
@@ -3957,6 +3958,7 @@ const zhCN: typeof en = {
     cancelGeneration: "取消生成",
     resumeVideoTask: "继续查询原任务",
     resumeVideoTaskFailed: "无法继续查询视频任务",
+    cancelCanvasJobFailed: "无法取消画布任务",
     addNode: "添加节点",
     uploading: "正在上传…",
     upload: "上传",

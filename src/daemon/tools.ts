@@ -47,7 +47,7 @@ import { inspectModel3D } from "./model3d-inspect.js";
 import type { Model3DExecution } from "./model3d.js";
 import { MAX_ANIMATION_ACTIONS, resolveModel3D } from "../shared/generation-config.js";
 import { remeshPolycountFor } from "../shared/model3d-operations.js";
-import { VideoGenerationError, type GeneratedVideo, type VideoGenerator, type VideoReferenceAsset } from "./video-generation.js";
+import { VideoGenerationError, type GeneratedVideo, type VideoGenerationOptions, type VideoGenerator, type VideoReferenceAsset } from "./video-generation.js";
 import { isImageHookRecords } from "../shared/plugin-hooks.js";
 import { AudioGenerationError, type AudioGenerator } from "./audio-generation.js";
 import type { AudioGenerationRequest } from "../shared/audio.js";
@@ -176,9 +176,9 @@ export class ToolRunner {
   }
 
   /** Executes an input whose model and generation options have already been resolved. */
-  async runPrepared(toolId: string, input: RunToolRequest, signal?: AbortSignal, options: { recoveryId?: string; projectId?: string; videoRecovery?: "retain" | "resume" } = {}): Promise<ToolRun> {
-    const { recoveryId = randomUUID(), projectId, videoRecovery } = options;
-    return this.#withGenerationLog(toolId, () => input, signal, projectId, () => this.#runPrepared(toolId, input, signal, recoveryId, projectId, videoRecovery));
+  async runPrepared(toolId: string, input: RunToolRequest, signal?: AbortSignal, options: { recoveryId?: string; projectId?: string; videoRecovery?: "retain" | "resume"; onVideoPhase?: VideoGenerationOptions["onPhase"] } = {}): Promise<ToolRun> {
+    const { recoveryId = randomUUID(), projectId, videoRecovery, onVideoPhase } = options;
+    return this.#withGenerationLog(toolId, () => input, signal, projectId, () => this.#runPrepared(toolId, input, signal, recoveryId, projectId, videoRecovery, onVideoPhase));
   }
 
   supportsVideoRecovery(model: VideoModelRef): Promise<boolean> {
@@ -226,7 +226,7 @@ export class ToolRunner {
     } catch { /* Logging must not change the result or prevent job persistence. */ }
   }
 
-  async #runPrepared(toolId: string, input: RunToolRequest, signal: AbortSignal | undefined, recoveryId: string, projectId?: string, videoRecovery?: "retain" | "resume"): Promise<ToolRun> {
+  async #runPrepared(toolId: string, input: RunToolRequest, signal: AbortSignal | undefined, recoveryId: string, projectId?: string, videoRecovery?: "retain" | "resume", onVideoPhase?: VideoGenerationOptions["onPhase"]): Promise<ToolRun> {
     if (toolId === "image-to-3d") {
       assertOnlyKeys(input, ["images", "model", "targetPolycount", "texture", "pbr", "operation", "prompt", "sourcePath", "options"]);
       return this.#run3D(input as Run3DToolRequest, projectId, signal, await model3DJournal(path.join(this.#runsDirectory, "../model3d-tasks"), recoveryId),
@@ -239,7 +239,7 @@ export class ToolRunner {
     }
     if (toolId === "generate-video") {
       assertOnlyKeys(input, ["prompt", "model", "references", "duration", "aspectRatio", "resolution", "referenceMode"]);
-      return this.#runVideo(input as RunVideoToolRequest, projectId, signal, recoveryId, videoRecovery);
+      return this.#runVideo(input as RunVideoToolRequest, projectId, signal, recoveryId, videoRecovery, onVideoPhase);
     }
     if (toolId === "generate-audio") {
       assertOnlyKeys(input, ["prompt", "model", "kind", "durationSeconds", "loop", "instrumental", ...AUDIO_SETTING_KEYS]);
@@ -467,7 +467,7 @@ export class ToolRunner {
     }
   }
 
-  async #runVideo(input: RunVideoToolRequest, projectId: string | undefined, signal: AbortSignal | undefined, recoveryId: string, videoRecovery?: "retain" | "resume"): Promise<ToolRun> {
+  async #runVideo(input: RunVideoToolRequest, projectId: string | undefined, signal: AbortSignal | undefined, recoveryId: string, videoRecovery?: "retain" | "resume", onVideoPhase?: VideoGenerationOptions["onPhase"]): Promise<ToolRun> {
     if (!this.videoGenerator) throw new ToolRunError("Video generation is not configured", 503);
     const prompt = input.prompt?.trim();
     if (!prompt) throw new ToolRunError("Prompt must not be empty", 400);
@@ -499,9 +499,9 @@ export class ToolRunner {
       let generated: GeneratedVideo;
       if (videoRecovery === "resume") {
         if (!this.videoGenerator.resume) throw new ToolRunError("This model cannot resume a recorded video task", 409);
-        generated = await this.videoGenerator.resume(generation, signal, journal);
+        generated = await this.videoGenerator.resume(generation, signal, journal, { onPhase: onVideoPhase });
       } else {
-        generated = await this.videoGenerator.generate(generation, signal, { journal });
+        generated = await this.videoGenerator.generate(generation, signal, { journal, onPhase: onVideoPhase });
       }
       signal?.throwIfAborted();
       const run: StoredToolRun = {

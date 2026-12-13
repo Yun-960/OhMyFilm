@@ -8,6 +8,8 @@ The desktop app can offer film projects, the Asset Canvas, and configured media 
 
 The client registers the server as `ohmyfilm-studio`. The desktop provides the local launcher and shows recent connections. The daemon restricts operations to the selected project and configured provider capabilities. Keep the local application profile accessible only to your account. Disable the MCP Server in Settings to stop accepting connections.
 
+Call `list_canvas_jobs` to find saved Canvas jobs in the selected project, including jobs started in the desktop. Pass a saved ID to `get_canvas_job` to see the job's latest status, error, or output. A video job marked `resumeAvailable` can be continued with `resume_canvas_job`. Use `get_canvas_job` to follow that same ID, and `cancel_canvas_job` to stop a Canvas job when requested. `get_job` and `wait_job` take the separate IDs for long-running MCP calls.
+
 In a Film project, `draft_film_storyboard` runs the director, writer, and reviewer against the saved script through the configured language model. If it returns a job ID, use `wait_job` to receive the draft. Apply reviewed changes with `save_film_storyboard` and the current revision. `sample_film_shot` returns stills within the selected take's trim range for a client that can inspect images.
 
 `analyze_film_video` uses FFmpeg on an existing project video and appends editable shots with individual source trims when requested. It takes the current Film revision and the workspace-relative video path. It uses local processing. For a job ID, use `wait_job` to retrieve the new scene and shot IDs.

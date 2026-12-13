@@ -46,13 +46,12 @@ async function fixture(request: typeof fetch = vi.fn(async () => Response.json({
   return { app, runtime, directory, save, openApp };
 }
 /** Generates on a canvas node from a tool-shaped request; inline images become references on its canvas. */
-async function start(app: ReturnType<typeof createApp>, tool: ToolId, { projectId, nodeId: _, imageModel, images, ...data }: Record<string, unknown>) {
+async function start(app: ReturnType<typeof createApp>, tool: ToolId, { projectId, nodeId: _, nodeTitle, imageModel, images, ...data }: Record<string, unknown>) {
   const type = tool === "generate-image" ? "image" : tool === "generate-video" ? "video" : "model-3d";
   return generateOnCanvas(app, type, async (project) => {
     const references = Array.isArray(images) ? await Promise.all(images.map((image) => canvasReference(app, project, image))) : undefined;
     return { ...data, ...(imageModel ? { model: imageModel } : {}), ...(references ? { images: references } : {}) } as never;
-  },
-    typeof projectId === "string" ? { projectId } : {});
+  }, { ...(typeof projectId === "string" ? { projectId } : {}), ...(typeof nodeTitle === "string" ? { title: nodeTitle } : {}) });
 }
 async function generate(app: ReturnType<typeof createApp>, tool: ToolId, payload: Record<string, unknown>) {
   const job = await (await start(app, tool, payload)).finished();
@@ -195,7 +194,7 @@ describe("unified custom media models", () => {
       if (String(url) === outputUrl) return new Response(Buffer.from("video"));
       if (String(url) === endpoint && init?.method === "POST") return Response.json({ id: taskId });
       expect(String(url)).toBe(`${endpoint}/${taskId}`);
-      if (pollFailures > 0) { pollFailures -= 1; throw new TypeError("Poll request lost its connection"); }
+      if (pollFailures > 0) { pollFailures -= 1; return Response.json({ error: "The provider needs manual attention" }, { status: 422 }); }
       return Response.json({ status: "completed", unsigned_urls: [outputUrl] });
     });
     const { app, save, openApp, directory } = await fixture(request);
@@ -246,6 +245,37 @@ describe("unified custom media models", () => {
     expect((await resume()).statusCode).toBe(409);
     expect(request.mock.calls.map(([url]) => String(url))).toEqual([endpoint, `${endpoint}/${taskId}`, `${endpoint}/${taskId}`, `${endpoint}/${taskId}`, outputUrl]);
   });
+
+  it("automatically continues a video interrupted twice by the network, including after daemon restart", async () => {
+    const endpoint = "https://videos.test/api/videos", taskId = "h3-recover-automatically", outputUrl = "https://files.test/automatic.mp4";
+    let polls = 0;
+    const request = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url) === outputUrl) return new Response(Buffer.from("video"));
+      if (String(url) === endpoint && init?.method === "POST") return Response.json({ id: taskId });
+      expect(String(url)).toBe(`${endpoint}/${taskId}`);
+      if (++polls <= 2) throw new TypeError("Poll request lost its connection");
+      return Response.json({ status: "completed", unsigned_urls: [outputUrl] });
+    });
+    const { app, save, openApp } = await fixture(request);
+    const { id } = await save([model("h3-video", { video: { ...defaultVideoSettings("openrouter-videos"), baseUrl: "https://videos.test/api" } })]);
+    const generation = await start(app, "generate-video", {
+      nodeTitle: "Shot 06 — The empty table", prompt: "A close view of the empty table", duration: 6,
+      resolution: "720p", aspectRatio: "16:9", model: { provider: id, id: "h3-video" },
+    });
+    expect(generation.response.json()).toMatchObject({ title: "Shot 06 — The empty table", status: "running", phase: "queued" });
+    const interrupted = await generation.finished();
+    expect(interrupted).toMatchObject({ status: "failed", phase: "poll_interrupted", resumeAvailable: true });
+    await app.close();
+    const reopened = openApp();
+    await reopened.ready();
+    // No canvas route or explicit resume call is needed to reach the provider after startup.
+    await expect.poll(() => request.mock.calls.map(([url]) => String(url)).includes(outputUrl), { timeout: 15_000 }).toBe(true);
+    const base = `/projects/${generation.projectId}/canvas`;
+    const jobs = async () => (await reopened.inject(`${base}/jobs`)).json<ToolJob[]>();
+    await expect.poll(async () => (await jobs())[0]?.status).toBe("succeeded");
+    expect(await jobs()).toEqual([expect.objectContaining({ id: interrupted.id, phase: "completed", title: interrupted.title, run: expect.any(Object) })]);
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([endpoint, `${endpoint}/${taskId}`, `${endpoint}/${taskId}`, `${endpoint}/${taskId}`, outputUrl]);
+  }, 30_000);
 
   it("does not resume a provider task after the user explicitly cancels its canvas job", async () => {
     let polling = false;

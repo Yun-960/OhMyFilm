@@ -18,6 +18,8 @@ export interface GeneratedVideo {
   requestId?: string;
 }
 
+export type VideoGenerationPhase = "queued" | "processing" | "enhancing" | "downloading";
+
 export interface VideoGenerationOptions {
   /**
    * Keeps a submitted task under the generation's recovery id, so a retry
@@ -25,6 +27,8 @@ export interface VideoGenerationOptions {
    * the caller clears it once the video is stored.
    */
   journal?: MediaTaskJournal;
+  /** Reports an observed provider phase or the start of downloading the result. */
+  onPhase?: (phase: VideoGenerationPhase) => void;
 }
 
 export interface VideoGenerator {
@@ -33,7 +37,39 @@ export interface VideoGenerator {
   /** Whether resuming a confirmed task can skip loading the original workspace reference files. */
   supportsResumeWithoutReferences?(model: VideoModelRef): Promise<boolean>;
   /** Continue a journaled provider task through the journal's resume-only guard. */
-  resume?(input: VideoGenerationInput, signal: AbortSignal | undefined, journal: MediaTaskJournal): Promise<GeneratedVideo>;
+  resume?(
+    input: VideoGenerationInput,
+    signal: AbortSignal | undefined,
+    journal: MediaTaskJournal,
+    options?: Pick<VideoGenerationOptions, "onPhase">,
+  ): Promise<GeneratedVideo>;
+}
+
+/** Only expose recognized upstream statuses. Compatible gateways may provide more detail. */
+export function videoProviderPhase(status: string): VideoGenerationPhase | undefined {
+  switch (status) {
+    case "pending":
+    case "queued":
+      return "queued";
+    case "in_progress":
+    case "running":
+    case "processing":
+      return "processing";
+    case "enhancing":
+    case "upscaling":
+      return "enhancing";
+    default:
+      return undefined;
+  }
+}
+
+export function videoPhaseReporter(onPhase: VideoGenerationOptions["onPhase"]): (phase: VideoGenerationPhase | undefined) => void {
+  let previous: VideoGenerationPhase | undefined;
+  return phase => {
+    if (!phase || phase === previous) return;
+    previous = phase;
+    onPhase?.(phase);
+  };
 }
 
 export interface VideoReferenceAsset {

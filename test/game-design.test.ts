@@ -1,5 +1,6 @@
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/daemon/app.js";
@@ -10,14 +11,16 @@ import { ToolRunner } from "../src/daemon/tools.js";
 import { createCanvasWatches } from "../src/daemon/canvas-watch.js";
 import { checkCanvasWorkspace } from "../src/daemon/canvas-check.js";
 import { projectToolMedia, readCanvasAssets } from "../src/daemon/canvas-assets.js";
-import { CANCEL_GENERATION, createAgentTools } from "../src/daemon/agent-tools.js";
+import { CANCEL_GENERATION, createAgentTools, projectPiToolNames } from "../src/daemon/agent-tools.js";
+import { ToolBridge } from "../src/daemon/agent-runtimes/tool-bridge.js";
 import { ImageGenerationError, type ImageGenerator } from "../src/daemon/openai-image.js";
+import type { VideoGenerator } from "../src/daemon/video-generation.js";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createCanvasDocument, canvasDocumentPath, mergeCanvasDocumentContent } from "../src/shared/canvas-document.js";
 import { createAssetGenerationNode } from "../src/shared/asset-canvas.js";
 import { fitCanvasLayout, mergeCanvasDocument } from "../src/shared/canvas-workspace.js";
 import { isCanvasDocument } from "../src/shared/canvas-document-schema.js";
-import type { AssetCanvasNode, ProjectType, ToolRun, RunToolRequest } from "../src/shared/contracts.js";
+import type { AssetCanvasNode, ProjectType, ToolJob, ToolRun, RunToolRequest } from "../src/shared/contracts.js";
 
 const directories: string[] = [], stores: CanvasStore[] = [], apps: ReturnType<typeof createApp>[] = [];
 afterEach(async () => {
@@ -37,9 +40,9 @@ async function boardNames(store: CanvasStore, projectId: string, boardId: string
 }
 async function temp() { const directory = await mkdtemp(path.join(tmpdir(), "ohmygame-design-")); directories.push(directory); return directory; }
 const fakeGenerator: ImageGenerator = { generate: async () => ({ bytes: Buffer.from("image"), mediaType: "image/png" }) };
-async function runtime(generator: ImageGenerator = fakeGenerator, projectType: ProjectType = "web-game", resolveInput?: ConstructorParameters<typeof ToolRunner>[5], audioGenerator?: ConstructorParameters<typeof ToolRunner>[6]) {
+async function runtime(generator: ImageGenerator = fakeGenerator, projectType: ProjectType = "web-game", resolveInput?: ConstructorParameters<typeof ToolRunner>[5], audioGenerator?: ConstructorParameters<typeof ToolRunner>[6], videoGenerator?: VideoGenerator) {
   const directory = await temp(), projects = new ProjectManager(directory);
-  const tools = new ToolRunner(directory, generator, undefined, undefined, projectToolMedia(projects), resolveInput, audioGenerator);
+  const tools = new ToolRunner(directory, generator, undefined, videoGenerator, projectToolMedia(projects), resolveInput, audioGenerator);
   await Promise.all([projects.load(), tools.load()]);
   const project = await projects.create("Sky garden", projectType), store = new CanvasStore(projects, tools);
   stores.push(store);
@@ -484,6 +487,171 @@ describe("Markdown design workspace", () => {
     await rm(path.join(project.workspacePath, "assets/reference.png"));
     const broken = await checkCanvasWorkspace(project.workspacePath);
     expect(broken.ok).toBe(false); expect(broken.issues[0]!.file).toContain("/assets/gardener");
+  });
+  it("lets the native agent inspect and continue a video started from the canvas", async () => {
+    const { store, project, boardId, tools, projects } = await runtime(fakeGenerator, "asset-canvas");
+    const model = { provider: "custom.h3-test", id: "minimax-h3" };
+    const video = createAssetGenerationNode("video", { x: 96, y: 96 }, { videoModel: model });
+    if (video.type !== "video") throw new Error("Expected a video node");
+    video.data.prompt = "A red kite over the field";
+    const detail = await store.board(project.id, boardId);
+    detail.board.nodes.push(video);
+    detail.board.editorLayout.nodes[video.id] = video.position;
+    await store.saveBoard(project.id, detail.board, detail.revision);
+
+    let releaseFirstPoll!: () => void;
+    const firstPoll = new Promise<void>((resolve) => { releaseFirstPoll = resolve; });
+    vi.spyOn(tools, "supportsVideoRecovery").mockResolvedValue(true);
+    vi.spyOn(tools, "hasVideoRecovery").mockResolvedValue(true);
+    const executed = stubRun(tools, { id: "resumed-run", toolId: "generate-video", files: [{ name: "take.mp4", mediaType: "video/mp4" }] });
+    executed.mockImplementationOnce(async () => {
+      await firstPoll;
+      throw new Error("Provider polling timed out");
+    });
+    const createBridge = (target: typeof project) =>
+      new ToolBridge(createAgentTools(target, tools, projects, undefined, undefined, undefined, store));
+    const bridge = createBridge(project);
+    const list = (input: Record<string, unknown>, agent = bridge) => agent.call("list_canvas_jobs", input, "check-canvas");
+    const get = (jobId: string, agent = bridge) => agent.call("get_canvas_job", { jobId }, "get-canvas-job");
+    const resume = (jobId: string, agent = bridge) => agent.call("resume_canvas_job", { jobId }, "resume-canvas");
+    const cancel = (jobId: string, agent = bridge) => agent.call("cancel_canvas_job", { jobId }, "cancel-canvas");
+    bridge.setActive(projectPiToolNames("planning", ["generate-video"], bridge.names));
+    const planned = bridge.list().map(({ name }) => name);
+    expect(planned).toContain("list_canvas_jobs");
+    expect(planned).toContain("get_canvas_job");
+    expect(planned).not.toContain("resume_canvas_job");
+    expect(planned).not.toContain("cancel_canvas_job");
+
+    const manual = await store.generateNode(project.id, boardId, video.id);
+    try {
+      expect(await list({ boardId, nodeId: video.id, status: "running" })).toMatchObject({
+        isError: false, result: { details: { total: 1, jobs: [{ id: manual.id, status: "running" }] } },
+      });
+      expect(await get(manual.id)).toMatchObject({ isError: false, result: { details: { job: { id: manual.id, status: "running", phase: "queued" } } } });
+      expect(await list({ boardId, nodeId: video.id, status: "failed" })).toMatchObject({
+        isError: false, result: { details: { total: 0, jobs: [] } },
+      });
+      expect(await resume(manual.id)).toMatchObject({ isError: true });
+      expect(await cancel(manual.id)).toMatchObject({ isError: true });
+      expect(executed).toHaveBeenCalledTimes(1);
+    } finally { releaseFirstPoll(); }
+    await waitForJob(store, project.id);
+    const interruptedJob = { id: manual.id, status: "failed", phase: "poll_interrupted", error: "Provider polling timed out", resumeAvailable: true };
+    expect(await list({ jobId: manual.id, status: "poll_interrupted" })).toMatchObject({
+      isError: false, result: { details: { total: 1, jobs: [interruptedJob] } },
+    });
+    expect(await list({ jobId: manual.id, status: "failed" })).toMatchObject({ isError: false, result: { details: { total: 0, jobs: [] } } });
+    const interrupted = await get(manual.id);
+    expect(interrupted).toMatchObject({ isError: false, result: { details: { job: interruptedJob } } });
+    expect(interrupted.result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("Provider polling timed out") });
+    expect(JSON.stringify(interrupted.result)).not.toContain("recoveryId");
+
+    const otherProject = await projects.create("Other canvas", "asset-canvas");
+    const unrelated = createBridge(otherProject);
+    expect(await readdir(otherProject.workspacePath)).not.toContain("canvas");
+    expect(await list({ jobId: manual.id }, unrelated)).toMatchObject({ isError: false, result: { details: { total: 0, jobs: [] } } });
+    expect(await readdir(otherProject.workspacePath)).not.toContain("canvas");
+    expect(await get(manual.id, unrelated)).toMatchObject({ isError: true });
+    expect(await resume(manual.id, unrelated)).toMatchObject({ isError: true });
+    expect(await cancel(manual.id, unrelated)).toMatchObject({ isError: true });
+    await expect(store.generateNode(project.id, boardId, video.id, true)).rejects.toMatchObject({
+      statusCode: 409, message: expect.stringContaining(manual.id),
+    });
+    expect(executed).toHaveBeenCalledTimes(1);
+
+    bridge.setActive(projectPiToolNames("normal", ["generate-video"], bridge.names));
+    expect(await resume(manual.id)).toMatchObject({
+      isError: false,
+      result: { details: {
+        jobId: manual.id, nodeId: video.id, status: "running", resumed: true, newSubmission: false, resumeAvailable: false,
+        job: { id: manual.id, status: "running", phase: "processing" },
+      } },
+    });
+    await waitForJob(store, project.id);
+    expect(await get(manual.id)).toMatchObject({
+      isError: false, result: { details: { job: { id: manual.id, status: "succeeded", phase: "completed", run: { files: [{ assetId: expect.any(String) }] } } } },
+    });
+    expect(await list({ jobId: manual.id })).toMatchObject({ isError: false, result: { details: { total: 1 } } });
+    expect(await list({ limit: 1, offset: 1 })).toMatchObject({ isError: false, result: { details: { total: 1, jobs: [] } } });
+    expect(await resume(manual.id)).toMatchObject({ isError: true });
+    expect(executed).toHaveBeenCalledTimes(2);
+    expect(executed.mock.calls[0]?.[3]).toMatchObject({ videoRecovery: "retain" });
+    expect(executed.mock.calls[1]?.[3]).toMatchObject({ videoRecovery: "resume", recoveryId: executed.mock.calls[0]?.[3]?.recoveryId });
+  });
+  it("returns background canvas jobs and resumes the original provider task before cancelling it", async () => {
+    const model = { provider: "custom.h3-test", id: "minimax-h3" };
+    const task = { id: "remote-task", pollingUrl: "https://h3.test/status/remote-task" };
+    let releasePoll!: () => void;
+    const originalPoll = new Promise<void>((resolve) => { releasePoll = resolve; });
+    const generate = vi.fn<VideoGenerator["generate"]>(async (_input, _signal, options) => {
+      const journal = options?.journal;
+      if (!journal) throw new Error("Expected task journal");
+      try {
+        expect(await journal.begin(model)).toEqual({ state: "new" });
+        await journal.save(task);
+        options?.onPhase?.("processing");
+        await originalPoll;
+        throw new Error("Check interrupted");
+      } finally { journal.release(); }
+    });
+    const resume = vi.fn<NonNullable<VideoGenerator["resume"]>>(async (_input, signal, journal, options) => {
+      try {
+        expect(await journal.begin(model)).toEqual({ state: "resume", task });
+        options?.onPhase?.("enhancing");
+        await delay(60_000, undefined, { signal });
+        throw new Error("Expected the agent to cancel the resumed poll");
+      } finally { journal.release(); }
+    });
+    const { store, project, boardId, tools, projects } = await runtime(fakeGenerator, "asset-canvas", undefined, undefined, {
+      generate, resume, supportsResume: async () => true,
+    });
+    const video = createAssetGenerationNode("video", { x: 96, y: 96 }, { videoModel: model });
+    const after = createAssetGenerationNode("video", { x: 192, y: 96 }, { videoModel: model });
+    if (video.type !== "video" || after.type !== "video") throw new Error("Expected video nodes");
+    video.data.prompt = "A paper kite";
+    after.data.prompt = "Fly away";
+    after.data.references = [{ type: "node", nodeId: video.id }];
+    const detail = await store.board(project.id, boardId);
+    detail.board.nodes.push(video, after);
+    detail.board.editorLayout.nodes[video.id] = video.position;
+    detail.board.editorLayout.nodes[after.id] = after.position;
+    await store.saveBoard(project.id, detail.board, detail.revision);
+
+    const bridge = new ToolBridge(createAgentTools(project, tools, projects, undefined, undefined, undefined, store));
+    const submit = (nodeIds: string[], resumeExisting = false) =>
+      bridge.call("generate_canvas_media", { boardId, nodeIds, waitForCompletion: false, resumeExisting }, "submit");
+    const get = (jobId: string) => bridge.call("get_canvas_job", { jobId }, "get-job");
+    const expected = (id: string, fields: Partial<ToolJob>) => ({ isError: false, result: { details: { job: { id, ...fields } } } });
+    expect(await submit([video.id, after.id])).toMatchObject({ isError: true, result: { content: [{ text: expect.stringContaining("independent nodes") }] } });
+    expect(generate).not.toHaveBeenCalled();
+
+    let generated: Awaited<ReturnType<typeof submit>> | undefined;
+    const result = submit([video.id]).then((reply) => { generated = reply; return reply; });
+    let jobId: string;
+    try {
+      await expect.poll(() => generated?.isError).toBe(false);
+      const { jobs } = (await result).result.details as { jobs: ToolJob[] };
+      expect(jobs).toMatchObject([{ status: "running", context: { nodeId: video.id } }]);
+      jobId = jobs[0]!.id;
+      await expect.poll(() => get(jobId)).toMatchObject(expected(jobId, { status: "running", phase: "processing" }));
+    } finally { releasePoll(); }
+    await waitForJob(store, project.id);
+    expect(await get(jobId)).toMatchObject(expected(jobId, { status: "failed", phase: "poll_interrupted", resumeAvailable: true }));
+
+    expect(await submit([video.id], true)).toMatchObject({
+      isError: false, result: { details: { errors: [], jobs: [{ id: jobId, status: "running" }] } },
+    });
+    await expect.poll(() => get(jobId)).toMatchObject(expected(jobId, { status: "running", phase: "enhancing" }));
+    expect(await submit([video.id], true)).toMatchObject({ isError: false, result: { details: { jobs: [{ id: jobId, status: "running" }] } } });
+    expect(await bridge.call("cancel_canvas_job", { jobId }, "cancel-job")).toMatchObject(expected(jobId, { status: "cancelled", phase: "cancelled" }));
+    await store.waitForProject(project.id);
+    const cancelled = await get(jobId);
+    expect(cancelled).toMatchObject(expected(jobId, { status: "cancelled", phase: "cancelled" }));
+    expect(cancelled.result.details).not.toHaveProperty("job.resumeAvailable");
+    expect(await submit([video.id], true)).toMatchObject({ isError: true, result: { content: [{ text: expect.stringContaining("no confirmed task to resume") }] } });
+    expect(await store.jobs(project.id)).toHaveLength(1);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(resume).toHaveBeenCalledTimes(1);
   });
   it("leaves no job running when the generation history can't be saved", async () => {
     let release!: () => void;

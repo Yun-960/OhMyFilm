@@ -6,6 +6,8 @@ import { customVideoModel } from "../shared/custom-models.js";
 import { customMediaSource } from "./custom-media-source.js";
 import {
   VideoGenerationError,
+  videoPhaseReporter,
+  videoProviderPhase,
   type GeneratedVideo,
   type VideoGenerationInput,
   type VideoGenerationOptions,
@@ -140,8 +142,13 @@ export class ProviderVideos implements VideoGenerator {
     return providers.find((provider) => provider.id === model.provider)?.models.find(({ id }) => id === model.id)?.usages?.video?.protocol;
   }
 
-  async resume(input: VideoGenerationInput, signal: AbortSignal | undefined, journal: MediaTaskJournal): Promise<GeneratedVideo> {
-    return this.generate(input, signal, { journal, resumeOnly: true });
+  async resume(
+    input: VideoGenerationInput,
+    signal: AbortSignal | undefined,
+    journal: MediaTaskJournal,
+    options?: Pick<VideoGenerationOptions, "onPhase">,
+  ): Promise<GeneratedVideo> {
+    return this.generate(input, signal, { onPhase: options?.onPhase, journal, resumeOnly: true });
   }
 
   async generate(input: VideoGenerationInput, signal?: AbortSignal, options: RecoverableVideoOptions = {}): Promise<GeneratedVideo> {
@@ -198,7 +205,8 @@ export class ProviderVideos implements VideoGenerator {
   }
 
   async #generateOpenRouter(source: OpenRouterMediaSource, input: VideoGenerationInput, signal: AbortSignal | undefined,
-    { journal, resumeOnly = false }: RecoverableVideoOptions, model?: VideoModel): Promise<GeneratedVideo> {
+    options: RecoverableVideoOptions, model?: VideoModel): Promise<GeneratedVideo> {
+    const { journal, resumeOnly = false } = options;
     const identity = { adapter: "openrouter-videos", endpoint: source.baseUrl, apiKey: source.apiKey,
       headers: Object.entries(source.headers).sort(), authentication: source.authentication, request: videoTaskRequestIdentity(input) };
     try {
@@ -206,7 +214,7 @@ export class ProviderVideos implements VideoGenerator {
         if (!model) throw new VideoGenerationError("The selected video model is not available", 503);
         return this.#submitOpenRouter(source, model, input, signal, journal);
       });
-      return await this.#pollOpenRouter(source, ticket, signal, journal);
+      return await this.#pollOpenRouter(source, ticket, signal, options);
     } finally {
       journal?.release();
     }
@@ -238,26 +246,31 @@ export class ProviderVideos implements VideoGenerator {
     return { id: requestId, pollingUrl };
   }
 
-  async #pollOpenRouter(source: OpenRouterMediaSource, { id, pollingUrl }: OpenRouterTicket, signal?: AbortSignal,
-    journal?: MediaTaskJournal): Promise<GeneratedVideo> {
+  async #pollOpenRouter(source: OpenRouterMediaSource, { id, pollingUrl }: OpenRouterTicket, signal: AbortSignal | undefined,
+    { journal, onPhase }: VideoGenerationOptions): Promise<GeneratedVideo> {
     const deadline = AbortSignal.timeout(MAX_WAIT_MS);
     const workSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const get = (url: string) => getOpenRouterVideoResponse(this.request, source, url, workSignal);
+    const report = videoPhaseReporter(onPhase);
     try {
       while (true) {
         workSignal.throwIfAborted();
         const status = await json(await get(pollingUrl), "OpenRouter video status request failed");
         const state = string(status.status)?.toLowerCase();
+        if (!state) throw new VideoGenerationError("OpenRouter returned no video task status");
         if (state === "completed" || state === "succeeded" || state === "success") {
           const contentUrl = firstHttpUrl(status.unsigned_urls) ?? httpUrl(status.content_url) ?? `${source.baseUrl}/videos/${encodeURIComponent(id)}/content`;
+          workSignal.throwIfAborted();
+          report("downloading");
           const content = await get(contentUrl);
           if (!content.ok) throw new VideoGenerationError(`OpenRouter video download failed (${content.status})`, content.status);
           return { bytes: Buffer.from(await content.arrayBuffer()), mediaType: "video/mp4", requestId: id };
         }
-        if (state && ["failed", "failure", "error", "expired", "cancelled", "canceled", "rejected"].includes(state)) {
+        if (["failed", "failure", "error", "expired", "cancelled", "canceled", "rejected"].includes(state)) {
           await journal?.clear();
           throw new VideoGenerationError(errorMessage(status.error) ?? `OpenRouter video generation ${state}`);
         }
+        report(videoProviderPhase(state));
         await delay(POLL_INTERVAL_MS, workSignal);
       }
     } catch (cause) {
@@ -273,7 +286,13 @@ async function getOpenRouterVideoResponse(request: typeof fetch, source: OpenRou
   let url = initialUrl;
   for (let redirects = 0; redirects <= 20; redirects++) {
     const headers = new URL(url).origin === origin ? openRouterHeaders(source) : undefined;
-    const response = await request(url, { headers, redirect: "manual", signal });
+    let response;
+    try {
+      response = await request(url, { headers, redirect: "manual", signal });
+    } catch {
+      signal.throwIfAborted();
+      throw new VideoGenerationError("Could not reach the OpenRouter video provider");
+    }
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     const location = response.headers.get("location");
     const destination = location && URL.parse(location, url);
@@ -330,7 +349,8 @@ async function referenceItem(reference: VideoReferenceAsset) {
 }
 
 async function json(response: Response, message: string): Promise<Record<string, unknown>> {
-  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  const parsed: unknown = await response.json().catch(() => undefined);
+  const body = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
   if (response.ok) return body;
   const detail = errorMessage(body.error);
   if (response.status === 401 || response.status === 403) throw new VideoGenerationError("OpenRouter credentials were rejected", 503);

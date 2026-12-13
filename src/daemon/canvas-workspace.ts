@@ -26,7 +26,8 @@ import { createCanvasDocument, canvasDocumentPath, type CanvasDocumentDetail, ty
 import { isCanvasDocument } from "../shared/canvas-document-schema.js";
 import type { ProjectManager } from "./projects.js";
 import { GenerationShutdown } from "./media-task-journal.js";
-import type { ToolRunner } from "./tools.js";
+import { ToolRunError, type ToolRunner } from "./tools.js";
+import type { VideoGenerationPhase } from "./video-generation.js";
 import { CanvasError, canvasPath, parseCanvasJson, readCanvasFile, writeCanvasFile as writeAtomic, writeCanvasJson as writeJson } from "./canvas-files.js";
 import { addCanvasAsset, canvasAssetCatalog, inspectCanvasAssets, readCanvasAssets, registerCanvasAsset, requireCanvasAssets } from "./canvas-assets.js";
 import { sameJson } from "../shared/same-json.js";
@@ -58,7 +59,7 @@ Canvas files are the source of truth in both Design and Asset Canvas. Use normal
 - Read actual image files with read when judging their appearance. A name, description, or generation prompt is not proof of what the image shows.
 - promptSource references a text or document node. Text and document nodes accept references to text, document, image, or image asset nodes as AI source material. images, references, and source declare dependencies; their canvas lines are derived. Do not duplicate these relationships in edges.
 - For background removal, use an image node with data.backgroundRemoval:true, an empty prompt, exactly one image reference, and a model from list_background_removal_models. Keep required resolution/aspectRatio fields for file compatibility; processing ignores them and preserves source dimensions and colors. Do not add a promptSource or image preset. Generate through generate_canvas_media for shared, resumable jobs. This is separate from prompted AI redraw cutout.
-- Check a saved video job for a recorded provider task when local polling stops. The canvas can continue querying that task from generation history. Starting generation again sends a new request.
+- Use list_canvas_jobs for current generation status, saved failures and completed asset IDs. The daemon can automatically continue supported video tasks after temporary local interruptions. When the person asks to continue a video job with resumeAvailable, use resume_canvas_job and check the same job ID again. Starting generation again sends a new request.
 - An audio node makes speech, sound effects or music; its model decides which. A model whose capabilities set readsText speaks the prompt word for word, and one that sets requiresVoice needs a voiceId from its provider's voice list; the others follow the prompt as a description. Options a model doesn't advertise are ignored. Generation metadata is saved beside the audio. Keep provider-specific credentials out of canvas files; select models by provider/id and only use options advertised by that model's capabilities.
 - To add local media, register its workspace-relative path in assets.json and reference its ID from an asset node or an existing generation node.
 - A file node points at any other project file by its project-relative path (data.path), such as a source file, font, archive or editor project; with directory: true it points at a folder whose structure matters, such as an asset pack. Files and folders imported on the canvas live under .ohmygame/media/files/. Read them in place; to use one in the game, copy it into the game's own files as with any media. Update the path if you move them.
@@ -300,14 +301,26 @@ const PROVIDER_INTERRUPTED = "Local polling stopped. Continue querying the saved
 const STOPPED_LOCALLY = "Stopped waiting locally. The provider task may still be running.";
 const VIDEO_CANCELLED = "Stopped waiting locally and removed the saved video task. The provider task may still be running.";
 const MAX_CANVAS_JOB_HISTORY = 1000;
+const VIDEO_RECOVERY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 300_000] as const;
+const VIDEO_RECOVERY_BUSY_DELAY_MS = 10_000;
+type CanvasVideoRecovery = { projectId: string; request: FilmVideoRecoveryInput; autoAttempts?: number; retryAt?: number };
 type StoredJob = Omit<ToolJob, "resumeAvailable"> & {
   recoveryId?: string;
   inputRevision?: string;
   pluginOutput?: string;
-  videoRecovery?: { projectId: string; request: FilmVideoRecoveryInput };
+  videoRecovery?: CanvasVideoRecovery;
 };
 /** A job as history files may hold it: earlier versions also kept an unfinished job's input for retry. */
 type HistoricalJob = StoredJob & { input?: RunToolRequest; resuming?: true; resumeAvailable?: true };
+
+function videoRetryAt(recovery: CanvasVideoRecovery): number | undefined {
+  const delay = VIDEO_RECOVERY_DELAYS_MS[recovery.autoAttempts ?? 0];
+  return delay === undefined ? undefined : Date.now() + delay;
+}
+
+function isTransientVideoError(cause: unknown): boolean {
+  return cause instanceof TypeError || cause instanceof ToolRunError && [408, 425, 429, 500, 502, 503, 504].includes(cause.statusCode);
+}
 
 /** Read history without creating a canvas, interrupting running jobs or saving it.
  * Without projectId this checks file shape only, not project registration.
@@ -361,6 +374,7 @@ export class CanvasStore {
   }
   readonly #jobs = new Map<string, StoredJob[]>();
   readonly #controllers = new Map<string, AbortController>();
+  readonly #videoRecoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   #closed = false;
   constructor(private readonly projects: ProjectManager, private readonly tools: ToolRunner, private readonly plugins?: CanvasPluginRunner, private readonly mediaMigrations: MediaMigrationState = {}, private readonly writes?: Pick<ProjectWrites, "write">) {}
   /** A run saves its output as a workspace write once it has finished: a checkpoint waits for the save, not for the provider. */
@@ -547,17 +561,33 @@ export class CanvasStore {
   async #loadJobs(id: string): Promise<StoredJob[]> {
     if (this.#jobs.has(id)) return this.#jobs.get(id)!;
     const project = this.#project(id);
+    const history = await readCanvasJobHistory(project.workspacePath, id);
+    if (!history.length) {
+      this.#jobs.set(id, history);
+      return history;
+    }
     await ensureCanvasIndex(project.workspacePath);
     // compat: since beta.5.12, remove from beta.7 and 2026-12-26. The old generic retry stored inline inputs.
-    const stored = (await readCanvasJobHistory(project.workspacePath, id)).map(({ input: _input, resuming: _resuming, resumeAvailable: _resumeAvailable, ...job }) => migrateLegacyAudioJob(job));
+    const stored = history.map(({ input: _input, resuming: _resuming, resumeAvailable: _resumeAvailable, ...job }) => migrateLegacyAudioJob(job));
     const jobs = await Promise.all(stored.map(async (job): Promise<StoredJob> => {
-      if (!this.#recoveryInput(id, job)) delete job.videoRecovery;
-      if (job.status !== "running") return job;
-      const resumable = await this.#hasVideoRecovery(id, job);
-      if (!resumable) delete job.videoRecovery;
-      return { ...job, status: "cancelled", error: resumable ? PROVIDER_INTERRUPTED : INTERRUPTED };
+      const recovery = await this.#hasVideoRecovery(id, job) ? job.videoRecovery : undefined;
+      if (!recovery) {
+        delete job.videoRecovery;
+        if (job.phase === "poll_interrupted") job.phase = "failed";
+        return job.status !== "running" ? job : { ...job, status: "cancelled", error: INTERRUPTED, ...(job.toolId === "generate-video" ? { phase: "cancelled" } : {}) };
+      }
+      if (job.status === "running" || !job.phase && (job.status === "failed" || job.status === "cancelled")) {
+        job.status = "failed";
+        job.phase = "poll_interrupted";
+        job.error ??= PROVIDER_INTERRUPTED;
+        recovery.retryAt ??= videoRetryAt(recovery);
+      }
+      return job;
     }));
-    this.#jobs.set(id, jobs); await this.#saveJobs(id); return jobs;
+    this.#jobs.set(id, jobs);
+    if (!sameJson(history, jobs)) await this.#saveJobs(id);
+    for (const job of jobs) this.#scheduleVideoRecovery(id, job);
+    return jobs;
   }
   #saveJobs(id: string) { return writeJson(this.#project(id).workspacePath, "jobs.json", this.#jobs.get(id) ?? []); }
   /** Adds a job to the history. One that can't be saved is dropped: its run never starts, so left as running it would never finish. */
@@ -578,6 +608,36 @@ export class CanvasStore {
 
   async #hasVideoRecovery(id: string, job: StoredJob): Promise<boolean> {
     return Boolean(this.#recoveryInput(id, job) && await this.tools.hasVideoRecovery(job.recoveryId!));
+  }
+
+  #clearVideoRecoveryTimer(id: string, jobId: string): void {
+    const key = `${id}/${jobId}`;
+    clearTimeout(this.#videoRecoveryTimers.get(key));
+    this.#videoRecoveryTimers.delete(key);
+  }
+
+  #scheduleVideoRecovery(id: string, job: StoredJob, minimumDelay = 0): void {
+    const due = job.videoRecovery?.retryAt;
+    const key = `${id}/${job.id}`;
+    if (this.#closed || job.phase !== "poll_interrupted" || due === undefined || !Number.isFinite(due) || this.#videoRecoveryTimers.has(key)) return;
+    const delay = Math.min(VIDEO_RECOVERY_DELAYS_MS.at(-1)!, Math.max(minimumDelay, due - Date.now()));
+    const timer = setTimeout(() => {
+      this.#videoRecoveryTimers.delete(key);
+      void this.#resume(id, job.id, due).catch(() => {});
+    }, delay);
+    timer.unref();
+    this.#videoRecoveryTimers.set(key, timer);
+  }
+
+  /** Start polling recorded tasks independently of whether someone opens their projects. */
+  async startVideoRecovery(): Promise<void> {
+    for (const project of this.projects.list()) {
+      if (this.#closed) return;
+      if (project.workspaceAvailable === false) continue;
+      await withCanvasLock(project.workspacePath, async () => {
+        for (const job of await this.#loadJobs(project.id)) this.#scheduleVideoRecovery(project.id, job);
+      }).catch(() => undefined);
+    }
   }
 
   async jobs(id: string): Promise<ToolJob[]> {
@@ -607,17 +667,25 @@ export class CanvasStore {
       if (running) throw new CanvasError("This node is already generating", 409);
       const resolved = await this.tools.prepare(toolId, input, id);
       const inputRevision = revision(resolved), latest = nodeJobs.find((job) => job.status !== "cancelled");
+      const recent = nodeJobs[0];
+      if (reuse && toolId === "generate-video" && recent?.inputRevision === inputRevision &&
+        (recent.status === "failed" || recent.status === "cancelled") && await this.#hasVideoRecovery(id, recent)) {
+        throw new CanvasError(`Video job ${recent.id} already has a saved provider task. Use resume_canvas_job to continue it.`, 409);
+      }
       const currentAssetId = (node.data as { assetId?: string }).assetId;
       if (reuse && latest?.status === "succeeded" && latest.inputRevision === inputRevision && currentAssetId && latest.run?.files[0]?.assetId === currentAssetId) return { reused: "output" as const, job: await this.#reused(id, latest, upstream) };
       const prepared = structuredClone(resolved);
       const model = "imageModel" in resolved ? resolved.imageModel : "model" in resolved ? resolved.model : undefined;
       const videoRecovery = toolId === "generate-video" && isFilmVideoRecoveryInput(prepared) && await this.tools.supportsVideoRecovery(prepared.model)
         ? { projectId: id, request: prepared } : undefined;
-      const job: StoredJob = { recoveryId: randomUUID(), inputRevision, id: randomUUID(), toolId, createdAt: new Date().toISOString(), status: "running", title: "prompt" in input ? (input.prompt ?? "Model 3D").slice(0, 200) : "Model 3D", context: { projectId: id, boardId, nodeId }, upstream,
+      const title = (node.title?.trim() || ("prompt" in input ? input.prompt?.trim() : undefined) || "Model 3D").slice(0, 200);
+      const job: StoredJob = { recoveryId: randomUUID(), inputRevision, id: randomUUID(), toolId, createdAt: new Date().toISOString(), status: "running", title, context: { projectId: id, boardId, nodeId }, upstream,
+        ...(toolId === "generate-video" ? { phase: "queued" } : {}),
         ...(model ? { model } : {}), ...(videoRecovery ? { videoRecovery } : {}) };
       if (jobs.filter((job) => job.status === "running").length >= 20) throw new CanvasError("Too many active generation jobs", 409);
       await this.#record(id, jobs, job);
       const controller = new AbortController();
+      if (this.#closed) controller.abort(new GenerationShutdown());
       this.#controllers.set(job.id, controller);
       this.#track(id, this.#execute(id, job, prepared, controller, videoRecovery ? "retain" : undefined));
       return { job };
@@ -626,27 +694,44 @@ export class CanvasStore {
     return publicJob(started.job);
   }
 
-  async resume(id: string, jobId: string): Promise<ToolJob> {
+  resume(id: string, jobId: string): Promise<ToolJob> { return this.#resume(id, jobId); }
+
+  async #resume(id: string, jobId: string, retryAt?: number): Promise<ToolJob> {
     return withCanvasLock(this.#project(id).workspacePath, async () => {
       if (this.#closed) throw new CanvasError("Generation is shutting down", 503);
       const jobs = await this.#loadJobs(id);
       const index = jobs.findIndex((job) => job.id === jobId);
       const job = jobs[index];
       if (!job) throw new CanvasError("Generation job not found", 404);
+      const recovery = job.videoRecovery;
+      if (retryAt !== undefined && recovery?.retryAt !== retryAt) return publicJob(job);
       const input = this.#recoveryInput(id, job);
-      if ((job.status !== "failed" && job.status !== "cancelled") || !input || !await this.#hasVideoRecovery(id, job)) {
+      if ((job.status !== "failed" && job.status !== "cancelled") || !input || !recovery || !await this.#hasVideoRecovery(id, job)) {
         throw new CanvasError("There is no recorded provider task or result to resume.", 409);
       }
       const running = jobs.filter((item) => item.status === "running");
-      if (running.some(({ context }) => context?.boardId === job.context?.boardId && context?.nodeId === job.context?.nodeId)) {
-        throw new CanvasError("This node is already generating", 409);
+      const nodeBusy = running.some(({ context }) => context?.boardId === job.context?.boardId && context?.nodeId === job.context?.nodeId);
+      if (nodeBusy || running.length >= 20) {
+        if (retryAt !== undefined) {
+          this.#scheduleVideoRecovery(id, job, VIDEO_RECOVERY_BUSY_DELAY_MS);
+          return publicJob(job);
+        }
+        throw new CanvasError(nodeBusy ? "This node is already generating" : "Too many active generation jobs", 409);
       }
-      if (running.length >= 20) throw new CanvasError("Too many active generation jobs", 409);
       const { error: _error, ...rest } = job;
-      const pending: StoredJob = { ...rest, status: "running" };
+      const pending: StoredJob = { ...rest, status: "running", phase: "processing", videoRecovery: {
+        projectId: recovery.projectId, request: recovery.request,
+        ...(retryAt !== undefined ? { autoAttempts: (recovery.autoAttempts ?? 0) + 1 } : {}),
+      } };
       jobs[index] = pending;
-      try { await this.#saveJobs(id); } catch (cause) { jobs[index] = job; throw cause; }
+      try { await this.#saveJobs(id); } catch (cause) {
+        jobs[index] = job;
+        this.#scheduleVideoRecovery(id, job, VIDEO_RECOVERY_BUSY_DELAY_MS);
+        throw cause;
+      }
+      this.#clearVideoRecoveryTimer(id, jobId);
       const controller = new AbortController();
+      if (this.#closed) controller.abort(new GenerationShutdown());
       this.#controllers.set(jobId, controller);
       this.#track(id, this.#execute(id, pending, input, controller, "resume"));
       return publicJob(pending);
@@ -912,7 +997,20 @@ export class CanvasStore {
     try {
       const toolId = job.toolId;
       if (toolId === "plugin-node") throw new CanvasError("Plugin nodes run with their own execution");
-      const run = await this.tools.runPrepared(toolId, prepared, controller.signal, { recoveryId, projectId: id, ...(videoRecovery ? { videoRecovery } : {}) });
+      const workspace = this.#project(id).workspacePath;
+      let reported = job.phase;
+      const onVideoPhase = (phase: VideoGenerationPhase) => {
+        if (phase === reported) return;
+        reported = phase;
+        void withCanvasLock(workspace, async () => {
+          if (job.status !== "running") return;
+          job.phase = phase;
+          await this.#saveJobs(id);
+        }).catch(() => {});
+      };
+      const run = await this.tools.runPrepared(toolId, prepared, controller.signal, {
+        recoveryId, projectId: id, ...(videoRecovery ? { videoRecovery } : {}), ...(toolId === "generate-video" ? { onVideoPhase } : {}),
+      });
       controller.signal.throwIfAborted();
       const output = run.files.find((file) => file.role === "audio") ?? run.files[0];
       const content = output && await this.tools.file(run.id, output.name);
@@ -936,6 +1034,7 @@ export class CanvasStore {
         const receipt = job.videoRecovery;
         job.run = run;
         job.status = "succeeded";
+        if (job.toolId === "generate-video") job.phase = "completed";
         delete job.videoRecovery;
         try {
           await this.#saveJobs(id);
@@ -944,6 +1043,7 @@ export class CanvasStore {
           if (receipt) {
             delete job.run;
             job.status = "running";
+            job.phase = "downloading";
             job.videoRecovery = receipt;
           }
           throw cause;
@@ -955,13 +1055,16 @@ export class CanvasStore {
         await withCanvasLock(this.#project(id).workspacePath, async () => {
           // An ordinary saved output stays successful, and a stop keeps the error recorded by cancel().
           if (job.status !== "succeeded" && job.status !== "cancelled") {
-            const resumable = await this.#hasVideoRecovery(id, job);
-            if (!resumable) delete job.videoRecovery;
-            job.status = controller.signal.aborted ? "cancelled" : "failed";
-            job.error = controller.signal.reason instanceof GenerationShutdown ? (resumable ? PROVIDER_INTERRUPTED : INTERRUPTED)
+            const recovery = await this.#hasVideoRecovery(id, job) ? job.videoRecovery : undefined;
+            const shutdown = controller.signal.reason instanceof GenerationShutdown;
+            if (recovery) recovery.retryAt = shutdown || isTransientVideoError(cause) ? videoRetryAt(recovery) : undefined;
+            else delete job.videoRecovery;
+            job.status = controller.signal.aborted && !recovery ? "cancelled" : "failed";
+            if (job.toolId === "generate-video") job.phase = recovery ? "poll_interrupted" : job.status;
+            job.error = shutdown ? (recovery ? PROVIDER_INTERRUPTED : INTERRUPTED)
               : cause instanceof Error ? cause.message : String(cause);
           }
-          await this.#saveJobs(id);
+          try { await this.#saveJobs(id); } finally { this.#scheduleVideoRecovery(id, job); }
         });
       } catch { /* Removed projects have no history to update. */ }
     } finally {
@@ -977,18 +1080,26 @@ export class CanvasStore {
       const videoRecovery = this.#recoveryInput(id, job);
       if (job.status === "running" || (videoRecovery && job.status !== "succeeded")) {
         const controller = this.#controllers.get(job.id);
-        const previous = { status: job.status, error: job.error, videoRecovery: job.videoRecovery };
+        const previous = { status: job.status, phase: job.phase, error: job.error, videoRecovery: job.videoRecovery };
         job.status = "cancelled";
+        if (job.toolId === "generate-video") job.phase = "cancelled";
         job.error = videoRecovery ? VIDEO_CANCELLED : job.toolId === "image-to-3d" || job.toolId === "animate-3d" || job.toolId === "remove-image-background"
           ? STOPPED_LOCALLY : "Generation cancelled";
         delete job.videoRecovery;
         try { await this.#saveJobs(id); } catch (cause) { Object.assign(job, previous); throw cause; }
+        this.#clearVideoRecoveryTimer(id, jobId);
         controller?.abort();
         if (videoRecovery && !controller) await this.tools.clearVideoRecovery(job.recoveryId!).catch(() => {});
       }
       return publicJob(job);
     });
   }
-  async cancelProject(id: string) { for (const job of this.#jobs.get(id) ?? []) if (job.status === "running") await this.cancel(id, job.id); this.#jobs.delete(id); }
-  async close() { this.#closed = true; for (const controller of this.#controllers.values()) controller.abort(new GenerationShutdown()); await Promise.allSettled([...this.#executions.values()].flatMap((executions) => [...executions])); }
+  async cancelProject(id: string) { for (const job of this.#jobs.get(id) ?? []) if (job.status === "running" || job.videoRecovery) await this.cancel(id, job.id); this.#jobs.delete(id); }
+  async close() {
+    this.#closed = true;
+    for (const timer of this.#videoRecoveryTimers.values()) clearTimeout(timer);
+    this.#videoRecoveryTimers.clear();
+    for (const controller of this.#controllers.values()) controller.abort(new GenerationShutdown());
+    await Promise.allSettled([...this.#executions.values()].flatMap((executions) => [...executions]));
+  }
 }

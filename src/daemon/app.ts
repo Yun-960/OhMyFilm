@@ -1604,6 +1604,8 @@ export function createApp(options: AppOptions = {}) {
     await scheduledMessages.load().catch((err) => app.log.warn({ err }, "Could not load scheduled messages"));
     pluginModelProvidersReady = syncPluginModelProviders()
       .catch((err: unknown) => app.log.warn({ err }, "Could not add the plugins' model providers"));
+    void pluginModelProvidersReady.then(() => canvasStore.startVideoRecovery())
+      .catch((err: unknown) => app.log.warn({ err }, "Could not recover saved Canvas video tasks"));
     void syncPluginAgents();
     // Slow indexing or connections must not hold the application's ready gate.
     void Promise.all([pluginServicesReady, pluginModelProvidersReady])

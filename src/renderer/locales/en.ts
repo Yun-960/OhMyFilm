@@ -3388,7 +3388,8 @@ const en = {
       stop: "Stop queue",
       start: "Run {{count}} selected",
       confirm: "Run {{count}} generation nodes? Your configured providers may charge for these requests.",
-      status: { waiting: "Waiting", running: "Running", succeeded: "Succeeded", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled" },
+      status: { waiting: "Waiting", running: "Running", succeeded: "Succeeded", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled",
+        queued: "Queued", processing: "Generating", enhancing: "Enhancing", poll_interrupted: "Checking interrupted", downloading: "Downloading", completed: "Completed" },
     },
     submissionHistory: {
       title: "Submission history",
@@ -4022,6 +4023,7 @@ const en = {
     cancelGeneration: "Cancel generation",
     resumeVideoTask: "Check existing video task",
     resumeVideoTaskFailed: "Couldn't check the video task",
+    cancelCanvasJobFailed: "Couldn't cancel the Canvas job",
     addNode: "Add node",
     uploading: "Uploading...",
     upload: "Upload",

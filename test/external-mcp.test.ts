@@ -556,6 +556,10 @@ it("serves the public contract from the daemon without the app token", async () 
     "generate_audio",
     "canvas_check",
     "canvas_initialize",
+    "list_canvas_jobs",
+    "get_canvas_job",
+    "resume_canvas_job",
+    "cancel_canvas_job",
     "generate_canvas_media",
     "get_film",
     "analyze_film_video",
@@ -573,6 +577,32 @@ it("serves the public contract from the daemon without the app token", async () 
     "inspect_stage_model",
     "split_stage_model",
   ]);
+
+  const created = await app.inject({
+    method: "POST",
+    url: "/projects",
+    headers: { authorization: "Bearer app-token" },
+    payload: { name: "Canvas job history", type: "asset-canvas" },
+  });
+  expect(created.statusCode).toBe(201);
+  const projectId = created.json<ProjectState>().id;
+  const call = async (id: number, name: string, args: Record<string, unknown> = {}) => (await post(
+    { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
+    { "mcp-session-id": session },
+  )).json<{ result: { isError?: boolean; content: Array<{ text: string }> } }>().result;
+
+  expect(await call(3, "list_canvas_jobs")).toMatchObject({ isError: true });
+  expect(await call(4, "open_project", { project: projectId })).not.toMatchObject({ isError: true });
+  const history = await call(5, "list_canvas_jobs");
+  expect(history).not.toMatchObject({ isError: true });
+  expect(JSON.parse(history.content[0]!.text)).toMatchObject({ jobs: [] });
+  for (const [index, name] of ["get_canvas_job", "resume_canvas_job", "cancel_canvas_job"].entries()) {
+    expect(await call(6 + index, name, { jobId: "missing-canvas-job" })).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining("Generation job not found") }],
+    });
+  }
+
   expect(
     (
       await app.inject({

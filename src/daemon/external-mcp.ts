@@ -39,6 +39,10 @@ export const EXTERNAL_PROJECT_TOOLS = [
   "canvas_check",
   "project_guide",
   "canvas_initialize",
+  "list_canvas_jobs",
+  "get_canvas_job",
+  "resume_canvas_job",
+  "cancel_canvas_job",
   "generate_canvas_media",
   "asset_search",
   "get_film",
@@ -97,7 +101,8 @@ const INSTRUCTIONS = [
   "OhMyFilm provides film storyboarding, image, video, 3D and audio generation with the person's configured providers, the Asset Canvas, take selection, and local MP4 export.",
   "Every tool except list_projects and open_project acts on one OhMyFilm project. Working in a project folder selects it; otherwise call list_projects and open_project.",
   `Call ${MEDIA_MODEL_QUERY} when you need to know the selected project’s effective model or its capabilities.`,
-  "Generation tools return their result when it is ready within about 45 seconds; otherwise they return a jobId. Call wait_job with it until the job finishes, and do not start the same generation again.",
+  "Long-running MCP calls return their result if ready within about 45 seconds. When the MCP server returns a jobId for the call, use wait_job with that ID.",
+  "Use list_canvas_jobs to discover saved Canvas jobs, including work started in the desktop. Get the status, errors, or result of one with get_canvas_job and its Canvas job ID. When asked to continue a video with resumeAvailable: true, call resume_canvas_job, then follow its original ID with get_canvas_job. Use cancel_canvas_job when asked to stop a Canvas job.",
   "Generated files are saved in the project workspace; results name each file's workspace-relative path. Read them with your own file tools.",
 ].join("\n");
 
@@ -143,13 +148,13 @@ const OWN_TOOLS: BridgeTool[] = [
   {
     name: "get_job",
     description:
-      "Report a generation job's status, with its result once finished, without waiting.",
+      "Report the status of an MCP call's job without waiting, with its result once finished. Use get_canvas_job for saved Canvas job IDs.",
     inputSchema: jobSchema(),
   },
   {
     name: "wait_job",
     description:
-      "Wait for a generation job to finish and return its result. Returns the status again if it is still running after the wait.",
+      "Wait for an MCP call's job to finish and return its result. Returns the status again if it is still running after the wait. Use get_canvas_job for saved Canvas job IDs.",
     inputSchema: jobSchema({
       timeoutSeconds: {
         type: "integer",
@@ -162,7 +167,7 @@ const OWN_TOOLS: BridgeTool[] = [
   {
     name: "cancel_job",
     description:
-      "Cancel a running generation job. A provider may still charge for work it already started.",
+      "Cancel a running MCP call's job. A provider may still charge for work it already started. When holding a saved Canvas job ID, use cancel_canvas_job.",
     inputSchema: jobSchema(),
   },
 ];

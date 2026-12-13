@@ -1567,6 +1567,7 @@ export interface ToolRun {
 }
 
 export type ToolJobStatus = "running" | "succeeded" | "failed" | "cancelled";
+export type VideoJobPhase = "queued" | "processing" | "enhancing" | "poll_interrupted" | "downloading" | "completed" | "failed" | "cancelled";
 
 export interface ToolJobContext {
   projectId: string;
@@ -1581,6 +1582,7 @@ export interface ToolJob {
   toolId: ToolId | "plugin-node";
   createdAt: string;
   status: ToolJobStatus;
+  phase?: VideoJobPhase;
   title: string;
   context?: ToolJobContext;
   run?: ToolRun;

@@ -36,5 +36,7 @@ describe("OhMyFilm Studio system prompt", () => {
     expect(text).toContain("canvas_check");
     expect(text).toContain("Read actual image files");
     expect(text).toContain("Editing a prompt or reference does not request generation");
+    expect(text).toContain("For Canvas generation progress and failed jobs, use list_canvas_jobs.");
+    expect(text).toContain("resume_canvas_job");
   });
 });

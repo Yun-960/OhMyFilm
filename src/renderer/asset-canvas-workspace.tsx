@@ -2727,7 +2727,9 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       {folderPrompt ? createPortal(<FolderImportDialog folders={folderPrompt.folders} onAnswer={folderPrompt.answer} />, window.document.body) : null}
       {generationPanel === "queue" ? <CanvasGenerationQueue nodes={queueNodes()} selectedIds={selectedNodes.map((node) => node.id)} active={queueActive} available={!batchExecuting && !closing} progress={queueProgress}
         onClose={() => setGenerationPanel(undefined)} onStart={executeQueue} onStop={() => batchRun.current?.abort()} /> : null}
-      {generationPanel === "history" ? <CanvasSubmissionHistory key={project.id} projectId={project.id} onClose={() => setGenerationPanel(undefined)} /> : null}
+      {generationPanel === "history" ? <CanvasSubmissionHistory key={project.id} projectId={project.id} boardId={storage.boardId}
+        nodeTitles={new Map(boardNodes.flatMap(({ id, title }) => title?.trim() ? [[id, title.trim()]] : []))}
+        onClose={() => setGenerationPanel(undefined)} /> : null}
       {batchSourceId ? <MediaPicker title={t("assetCanvas.batchTitle")} projectId={project.id} accept={isBatchImage}
         multiple={{ min: 2, max: 10, action: (count) => t("assetCanvas.batchAction", { count, runs: count * canvasDownstream(boardNodes, batchSourceId).filter(canvasNodeRuns).length }), onSubmit: (picked) => {
           const source = batchSourceId;

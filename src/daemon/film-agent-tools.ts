@@ -24,7 +24,7 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
     defineTool({
       name: "get_film",
       label: "Read film",
-      description: "Read this Film project's script, scenes and 3D stages, ordered shots with camera tracks and object overrides, takes, edits, and current revision.",
+      description: "Read this Film project's script, scenes and 3D stages, ordered shots with camera tracks and object overrides, takes, edits, shot generation jobs with their status and errors, and current revision. Use list_canvas_jobs for jobs on the Asset Canvas.",
       parameters: Type.Object({}),
       execute: async () => result(await film.read(projectId)),
     }),

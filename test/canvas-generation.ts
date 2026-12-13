@@ -24,7 +24,7 @@ export async function generateOnCanvas<T extends AssetCanvasStarter>(
   app: FastifyInstance,
   type: T,
   data: NodeData<T> | ((projectId: string) => Promise<NodeData<T>>),
-  options: { projectId?: string; headers?: Record<string, string> } = {},
+  options: { projectId?: string; headers?: Record<string, string>; title?: string } = {},
 ): Promise<CanvasGeneration> {
   const headers = options.headers ?? {};
   const projectId = options.projectId
@@ -34,6 +34,7 @@ export async function generateOnCanvas<T extends AssetCanvasStarter>(
   const boardUrl = `${base}/boards/${workspace.boards[0]!.id}`;
   const board = (await app.inject({ method: "GET", url: boardUrl, headers })).json<CanvasBoardDetail>();
   const node = createAssetGenerationNode(type, { x: 0, y: 0 });
+  if (options.title) node.title = options.title;
   Object.assign(node.data, typeof data === "function" ? await data(projectId) : data);
   board.board.nodes.push(node);
   board.board.editorLayout.nodes[node.id] = node.position;

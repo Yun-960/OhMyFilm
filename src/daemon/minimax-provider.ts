@@ -3,6 +3,8 @@ import { videoReferenceAspectRatios } from "../shared/video-references.js";
 import type { VideoModel } from "../shared/contracts.js";
 import {
   VideoGenerationError,
+  videoPhaseReporter,
+  videoProviderPhase,
   type GeneratedVideo,
   type VideoGenerationInput,
   type VideoGenerationOptions,
@@ -25,14 +27,15 @@ export class MinimaxProvider {
   ) {}
 
   async generate(model: VideoModel, input: VideoGenerationInput, signal?: AbortSignal,
-    { journal, resumeOnly = false }: VideoGenerationOptions & { resumeOnly?: boolean } = {}): Promise<GeneratedVideo> {
+    options: VideoGenerationOptions & { resumeOnly?: boolean } = {}): Promise<GeneratedVideo> {
+    const { journal, resumeOnly = false } = options;
     const key = this.apiKey();
     if (!key) throw new VideoGenerationError(`${this.definition.name} API key is not configured`, 503);
     const identity = { adapter: "minimax-video", endpoint: this.definition.baseUrl, apiKey: key,
       provider: this.providerId, model: model.id, request: videoTaskRequestIdentity(input) };
     try {
       const id = await videoTaskTicket(journal, identity, resumeOnly, videoTaskId, () => this.#submit(model, input, key, signal, journal));
-      return await this.#poll(id, key, signal, journal);
+      return await this.#poll(id, key, signal, options);
     } finally {
       journal?.release();
     }
@@ -58,19 +61,23 @@ export class MinimaxProvider {
     return id;
   }
 
-  async #poll(requestId: string, key: string, signal?: AbortSignal, journal?: MediaTaskJournal): Promise<GeneratedVideo> {
+  async #poll(requestId: string, key: string, signal: AbortSignal | undefined, { journal, onPhase }: VideoGenerationOptions): Promise<GeneratedVideo> {
     const deadline = AbortSignal.timeout(this.maxWaitMs);
     const workSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const taskUrl = `${this.definition.baseUrl}/v2/query/video_generation/${encodeURIComponent(requestId)}`;
+    const report = videoPhaseReporter(onPhase);
     try {
       while (true) {
         workSignal.throwIfAborted();
         const polled = await this.#json(taskUrl, { headers: this.#headers(key), signal: workSignal }, "video status request failed");
         const task = record(polled.task);
         const state = string(task.status)?.toLowerCase();
+        if (!state) throw new VideoGenerationError(`${this.definition.name} returned no video task status`);
         if (state === "succeeded") {
           const videoUrl = httpUrl(record(task.content).url);
           if (!videoUrl) throw new VideoGenerationError(`${this.definition.name} completed without a video URL`);
+          workSignal.throwIfAborted();
+          report("downloading");
           const response = await this.request(videoUrl, { signal: workSignal });
           if (!response.ok) throw new VideoGenerationError(`${this.definition.name} video download failed (${response.status})`, response.status);
           return { bytes: Buffer.from(await response.arrayBuffer()), mediaType: "video/mp4", requestId };
@@ -79,6 +86,7 @@ export class MinimaxProvider {
           await journal?.clear();
           throw new VideoGenerationError(errorMessage(task.error) ?? `${this.definition.name} video generation ${state}`, 400);
         }
+        report(videoProviderPhase(state));
         await delay(this.pollIntervalMs, workSignal);
       }
     } catch (cause) {
@@ -101,7 +109,7 @@ export class MinimaxProvider {
       throw new VideoGenerationError(`Could not reach ${this.definition.name}`, 502);
     }
     if (rejectedVideoSubmission(response.status)) await submission?.clear();
-    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const body = record(await response.json().catch(() => undefined));
     if (response.ok) return body;
     const detail = errorMessage(body.error) ?? string(body.message);
     if (response.status === 401 || response.status === 403) throw new VideoGenerationError(`${this.definition.name} credentials were rejected`, 503);

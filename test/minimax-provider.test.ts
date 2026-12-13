@@ -15,10 +15,12 @@ describe("Minimax provider", () => {
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ task_id: "mm-1" }))
       .mockResolvedValueOnce(Response.json({ task: { status: "queued" } }))
+      .mockResolvedValueOnce(Response.json({ task: { status: "running" } }))
       .mockResolvedValueOnce(Response.json({ task: { status: "succeeded", content: { url: "https://files.example/video.mp4" } } }))
       .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
     const provider = new MinimaxProvider("minimax-video-cn", () => "mm-key", request, 0);
     const model = minimaxModel("minimax-video-cn", "MiniMax-H3")!;
+    const onPhase = vi.fn();
 
     await expect(provider.generate(model, {
       prompt: "A ship crosses a storm",
@@ -30,10 +32,12 @@ describe("Minimax provider", () => {
       duration: 8,
       resolution: "2K",
       aspectRatio: "adaptive",
-    })).resolves.toEqual({ bytes: Buffer.from([1, 2, 3]), mediaType: "video/mp4", requestId: "mm-1" });
+    }, undefined, { onPhase })).resolves.toEqual({ bytes: Buffer.from([1, 2, 3]), mediaType: "video/mp4", requestId: "mm-1" });
 
+    expect(onPhase.mock.calls).toEqual([["queued"], ["processing"], ["downloading"]]);
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       "https://api.minimax.cn/v2/video_generation",
+      "https://api.minimax.cn/v2/query/video_generation/mm-1",
       "https://api.minimax.cn/v2/query/video_generation/mm-1",
       "https://api.minimax.cn/v2/query/video_generation/mm-1",
       "https://files.example/video.mp4",
@@ -94,7 +98,7 @@ describe("Minimax provider", () => {
       .rejects.toMatchObject({ message: "Model is not activated", statusCode: 400 });
   });
 
-  it("reuses the accepted H3 task after a status connection failure and clears a terminal task", async () => {
+  it("keeps the H3 task through network and invalid poll responses, then clears a terminal task", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-minimax-recovery-"));
     const recoveryId = "h3-recovery";
     const endpoint = "https://api.minimax.cn/v2";
@@ -107,21 +111,23 @@ describe("Minimax provider", () => {
         expect(await inspectMediaTaskJournal(directory, recoveryId)).toBe("task-recorded");
         throw new Error("Simulated connection failure");
       })
+      .mockResolvedValueOnce(Response.json({ task: { status: {} } }))
       .mockResolvedValueOnce(Response.json({ task: { status: "failed", error: { message: "Task was rejected" } } }));
     try {
       const provider = new MinimaxProvider("minimax-video-cn", () => "mm-key", request, 0);
       await expect(provider.generate(model, input, undefined, { journal: await mediaTaskJournal(directory, recoveryId) }))
         .rejects.toMatchObject({ statusCode: 502 });
       const restarted = new MinimaxProvider("minimax-video-cn", () => "mm-key", request, 0);
-      await expect(restarted.generate(model, input, undefined, {
+      const resume = async () => restarted.generate(model, input, undefined, {
         journal: await mediaTaskJournal(directory, recoveryId, { resumeOnly: true }), resumeOnly: true,
-      })).rejects.toMatchObject({ message: "Task was rejected" });
-      expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint + "/video_generation", taskUrl, taskUrl]);
+      });
+      await expect(resume()).rejects.toMatchObject({ statusCode: 502 });
+      expect(await inspectMediaTaskJournal(directory, recoveryId)).toBe("task-recorded");
+      await expect(resume()).rejects.toMatchObject({ message: "Task was rejected" });
+      expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint + "/video_generation", taskUrl, taskUrl, taskUrl]);
       expect(await inspectMediaTaskJournal(directory, recoveryId)).toBe("missing");
-      await expect(restarted.generate(model, input, undefined, {
-        journal: await mediaTaskJournal(directory, recoveryId, { resumeOnly: true }), resumeOnly: true,
-      })).rejects.toMatchObject({ statusCode: 409 });
-      expect(request).toHaveBeenCalledTimes(3);
+      await expect(resume()).rejects.toMatchObject({ statusCode: 409 });
+      expect(request).toHaveBeenCalledTimes(4);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

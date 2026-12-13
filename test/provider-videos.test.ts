@@ -80,6 +80,36 @@ describe("ProviderVideos", () => {
     await expect((await unavailable.catalog()).models).toEqual([]);
   });
 
+  it("reports only observed OpenRouter video phases and the start of downloading", async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: [videoModel()] }))
+      .mockResolvedValueOnce(Response.json({ id: "video-job" }))
+      .mockResolvedValueOnce(Response.json({ status: "pending" }))
+      .mockResolvedValueOnce(Response.json({ status: "queued" }))
+      .mockResolvedValueOnce(Response.json({ status: "in_progress" }))
+      .mockResolvedValueOnce(Response.json({ status: "unknown", progress: 74, stage: "enhancing" }))
+      .mockResolvedValueOnce(Response.json({ status: "upscaling" }))
+      .mockResolvedValueOnce(Response.json({ status: "completed", unsigned_urls: ["https://files.example/video.mp4"] }));
+    const onPhase = vi.fn();
+    request.mockImplementationOnce(async () => {
+      expect(onPhase).toHaveBeenLastCalledWith("downloading");
+      return new Response(Uint8Array.of(1));
+    });
+    const videos = new ProviderVideos(async () => runtime(), request);
+    vi.useFakeTimers();
+    try {
+      const generation = videos.generate({
+        prompt: "A crew crosses a bridge", model: { provider: "openrouter", id: "bytedance/seedance-2.0-mini" },
+      }, undefined, { onPhase });
+      const finished = expect(generation).resolves.toMatchObject({ requestId: "video-job" });
+      await vi.advanceTimersByTimeAsync(25_000);
+      await finished;
+      expect(onPhase.mock.calls).toEqual([["queued"], ["processing"], ["enhancing"], ["downloading"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["/api/v1/videos/jobs/saved-task", "videos/jobs/saved-task"])("resumes a timed out OpenRouter task at %s without the image or another submission", async (pollingPath) => {
     const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-video-recovery-"));
     const recoveryId = "video-recovery";
@@ -127,9 +157,11 @@ describe("ProviderVideos", () => {
       expect(request).toHaveBeenCalledTimes(3);
 
       const restarted = new ProviderVideos(async () => runtime(), request);
+      const onPhase = vi.fn();
       await expect(restarted.supportsResumeWithoutReferences(input.model!)).resolves.toBe(true);
-      await expect(restarted.resume({ ...input, references: [] }, undefined, await mediaTaskJournal(directory, recoveryId, { resumeOnly: true })))
+      await expect(restarted.resume({ ...input, references: [] }, undefined, await mediaTaskJournal(directory, recoveryId, { resumeOnly: true }), { onPhase }))
         .resolves.toMatchObject({ requestId: "saved-task", bytes: Buffer.from([1, 2, 3]) });
+      expect(onPhase.mock.calls).toEqual([["downloading"]]);
       expect(request.mock.calls.map(([url]) => url)).toEqual([
         endpoint + "/models", endpoint, pollingUrl, pollingUrl, endpoint + "/saved-task/content", cdnUrl,
       ]);
