@@ -6,28 +6,28 @@ import { scheduleTime } from "./later-command.js";
 interface MessageQueueProps {
   items: PendingPrompt[];
   disabled: boolean;
-  prioritizeOnly?: boolean;
+  interruptOnSteer?: boolean;
   onRemove: (turnId: string) => void;
   onSteer: (turnId: string) => void;
   onEdit: (item: PendingPrompt) => void;
 }
 
-export function MessageQueue({ items, disabled, prioritizeOnly = false, onRemove, onSteer, onEdit }: MessageQueueProps) {
+export function MessageQueue({ items, disabled, interruptOnSteer = false, onRemove, onSteer, onEdit }: MessageQueueProps) {
   if (items.length === 0) return null;
 
   return (
     <div className="message-queue" aria-label={t("queue.label")}>
       {items.map((item) => (
-        <QueueRow key={item.turnId} item={item} disabled={disabled} prioritizeOnly={prioritizeOnly} onEdit={onEdit} onSteer={onSteer} onRemove={onRemove} />
+        <QueueRow key={item.turnId} item={item} disabled={disabled} interruptOnSteer={interruptOnSteer} onEdit={onEdit} onSteer={onSteer} onRemove={onRemove} />
       ))}
     </div>
   );
 }
 
-function QueueRow({ item, disabled, prioritizeOnly, onEdit, onSteer, onRemove }: {
+function QueueRow({ item, disabled, interruptOnSteer, onEdit, onSteer, onRemove }: {
   item: PendingPrompt;
   disabled: boolean;
-  prioritizeOnly: boolean;
+  interruptOnSteer: boolean;
   onEdit: (item: PendingPrompt) => void;
   onSteer: (turnId: string) => void;
   onRemove: (turnId: string) => void;
@@ -49,9 +49,9 @@ function QueueRow({ item, disabled, prioritizeOnly, onEdit, onSteer, onRemove }:
         >
           <Pencil size="xs" />
         </button>
-        <button type="button" disabled={disabled} onClick={() => onSteer(item.turnId)} title={t(prioritizeOnly ? "queue.prioritizeTitle" : "queue.steerTitle")}>
+        <button type="button" disabled={disabled} onClick={() => onSteer(item.turnId)} title={t(interruptOnSteer ? "queue.interruptAndSteerTitle" : "queue.steerTitle")}>
           <CornerDownRight size="xs" />
-          <span>{t(prioritizeOnly ? "queue.prioritize" : "queue.steer")}</span>
+          <span>{t(interruptOnSteer ? "queue.interruptAndSteer" : "queue.steer")}</span>
         </button>
         <button type="button" disabled={disabled} onClick={() => onRemove(item.turnId)} title={t("queue.remove")} aria-label={t("queue.remove")}>
           <Trash2 size="xs" />

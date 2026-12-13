@@ -59,6 +59,8 @@ export interface StoredNativeSession {
 /** What the agent is told when it continues after the person stopped its turn. */
 const INTERRUPTED_NOTICE =
   "The user stopped the previous turn on purpose. A tool may have stopped partway, so check the affected files before relying on them, and do not resume the stopped work unless this message asks for it.";
+const STEERING_NOTICE =
+  "The user interrupted the previous turn to add the following guidance. Continue the task according to the latest message. A tool may have stopped partway, so check its effects before repeating work.";
 
 /** A native context was removed; the shared session must rebuild it from the current branch. */
 export class NativeSessionExpiredError extends Error {}
@@ -241,6 +243,13 @@ interface NativeRun {
   forced?: boolean;
 }
 
+interface NativeMessageRun extends NativeRun {
+  steering?: true;
+  driverRunning?: boolean;
+}
+
+type NativePrompt = { text: string; images: PromptImage[] };
+
 export class NativeCodingSession implements CodingSession {
   readonly runtime: AgentRuntimeId;
   get profileId(): string | undefined { return this.options.profileId; }
@@ -249,9 +258,11 @@ export class NativeCodingSession implements CodingSession {
   readonly messages: unknown[] = [];
   #driver: NativeDriver;
   #listeners = new Set<(event: CodingSessionEvent) => void>();
-  #followUps: Array<{ text: string; images: PromptImage[] }> = [];
-  #steering: Array<{ text: string; images: PromptImage[] }> = [];
+  #followUps: NativePrompt[] = [];
+  #steering: NativePrompt[] = [];
   #running?: NativeRun;
+  #runningMessage?: NativeMessageRun;
+  #steerBeforePrompt = false;
   #readOnly = false;
   #handoff: boolean;
   #nativeSessionId?: string;
@@ -312,19 +323,39 @@ export class NativeCodingSession implements CodingSession {
     this.#running = { controller, done };
     this.#checkpointFailure = undefined;
     try {
-      const stopping = this.#takeIdleStop();
-      if (stopping) await stopping;
-      let next: { text: string; images: PromptImage[] } | undefined = {
+      let stopping = this.#takeIdleStop();
+      let next: NativePrompt | undefined = {
         text: prompt,
         images: options?.images ?? [],
       };
+      let continuing = false;
       while (next && !controller.signal.aborted) {
-        const failed = await this.#runMessage(
-          next.text,
-          next.images,
-          controller.signal,
-        );
-        if (failed) {
+        if (continuing) this.#emit({ type: "native_turn_interrupted_for_steer" });
+        const messageController = new AbortController();
+        let settleMessage!: () => void;
+        const messageRun: NativeMessageRun = {
+          controller: messageController,
+          done: new Promise<void>((resolve) => { settleMessage = resolve; }),
+          ...(this.#steerBeforePrompt ? { steering: true } : {}),
+        };
+        this.#steerBeforePrompt = false;
+        this.#runningMessage = messageRun;
+        const signal = AbortSignal.any([controller.signal, messageController.signal]);
+        let status: NativeTurnOutcome["status"];
+        try {
+          if (stopping) {
+            await stopping;
+            stopping = undefined;
+          }
+          status = await this.#runMessage(next.text, next.images, signal, messageRun, continuing);
+        } finally {
+          settleMessage();
+          // Let the old driver's interrupt settle before sending the next message.
+          if (messageRun.stopping) await messageRun.stopping;
+          this.#runningMessage = undefined;
+        }
+        continuing = messageRun.steering === true && messageController.signal.aborted && status === "aborted";
+        if (status !== "completed" && (!messageRun.steering || this.#checkpointFailure)) {
           this.#followUps = [];
           this.#steering = [];
           break;
@@ -347,9 +378,30 @@ export class NativeCodingSession implements CodingSession {
   }
 
   async steer(prompt: string, images?: PromptImage[]): Promise<void> {
-    // A CLI can write independently of the daemon. Delivering steering while it
-    // runs cannot provide a stable pre-message snapshot, so admit it next turn.
+    // Replaying the queue never interrupts a native turn.
     this.#steering.push({ text: prompt, images: images ?? [] });
+  }
+
+  replacePromptQueue(
+    steering: readonly { text: string; images?: PromptImage[] }[],
+    followUp: readonly { text: string; images?: PromptImage[] }[],
+  ): void {
+    this.#steering = steering.map(({ text, images }) => ({ text, images: images ?? [] }));
+    this.#followUps = followUp.map(({ text, images }) => ({ text, images: images ?? [] }));
+    if (!steering.length) this.#steerBeforePrompt = false;
+  }
+
+  interruptForSteering(): void {
+    if (this.#disposed || this.#running?.controller.signal.aborted || !this.#steering.length) return;
+    const message = this.#runningMessage;
+    if (!message) {
+      // The host can promote a message while preparing the prompt context.
+      if (!this.#running) this.#steerBeforePrompt = true;
+      return;
+    }
+    if (message.steering) return;
+    message.steering = true;
+    if (message.driverRunning) message.stopping = this.#stop(message);
   }
 
   clearQueue(): { steering: string[]; followUp: string[] } {
@@ -357,28 +409,39 @@ export class NativeCodingSession implements CodingSession {
     this.#followUps = [];
     const steering = this.#steering.map((item) => item.text);
     this.#steering = [];
+    this.#steerBeforePrompt = false;
     return { steering, followUp };
   }
 
   async abort(): Promise<void> {
     this.#followUps = [];
     this.#steering = [];
+    this.#steerBeforePrompt = false;
     const running = this.#running;
     if (!running) return;
-    running.stopping ??= this.#stop(running);
+    if (!running.stopping) {
+      const steering = this.#runningMessage?.stopping;
+      if (steering) {
+        running.controller.abort();
+        running.stopping = Promise.all([steering, running.done]).then(() => {});
+      } else {
+        running.stopping = this.#stop(running);
+      }
+    }
     await running.stopping;
   }
 
   async #stop(running: NativeRun): Promise<void> {
+    const driver = this.#driver;
     running.controller.abort();
     const timeout = this.options.cancellationTimeoutMs ?? 1_500;
     await bounded(
-      this.#driver.interrupt().catch(() => {}),
+      driver.interrupt().catch(() => {}),
       timeout,
     );
     if (!(await bounded(running.done, timeout))) {
       running.forced = true;
-      await this.#driver.dispose();
+      await driver.dispose();
       await running.done;
     }
   }
@@ -576,18 +639,22 @@ export class NativeCodingSession implements CodingSession {
     text: string,
     images: PromptImage[],
     signal: AbortSignal,
-  ): Promise<boolean> {
+    run: NativeMessageRun,
+    continuing: boolean,
+  ): Promise<NativeTurnOutcome["status"]> {
+    if (signal.aborted) return "aborted";
     const history = this.sessionManager.getBranch();
-    if (!(await this.#storeUserMessage(text, images))) return true;
+    if (!(await this.#storeUserMessage(text, images))) return "failed";
     const userMessageId = this.sessionManager.getLeafId()!;
-    if (signal.aborted) return true;
+    if (signal.aborted) return "aborted";
     const notice = await this.options.turnNotice?.().catch(() => undefined);
     const interrupted = this.#interrupted;
     const pendingUserMessageId = this.#pendingUserMessageId ?? userMessageId;
     let wire = notice
       ? `${text}\n\nWorkspace restore notice (inspect current files before continuing):\n${notice}`
       : text;
-    if (this.#interrupted) wire = `${INTERRUPTED_NOTICE}\n\n${wire}`;
+    if (continuing) wire = `${STEERING_NOTICE}\n\n${wire}`;
+    else if (this.#interrupted) wire = `${INTERRUPTED_NOTICE}\n\n${wire}`;
     let wireImages = images;
     if (this.#pendingUserMessageId) {
       const start = history.findIndex((entry) => entry.id === this.#pendingUserMessageId);
@@ -614,28 +681,33 @@ export class NativeCodingSession implements CodingSession {
     // claiming that this native context still matches the branch.
     this.#storeNativeState("active");
     const turn = new TurnRecorder(this, this.options.model);
+    const runTurn = async (input: NativeTurnInput): Promise<NativeTurnOutcome> => {
+      // Steering can arrive during checkpointing or while the SDK starts up.
+      // If the previous input hasn't reached the driver yet, do not launch it.
+      if (run.steering) run.controller.abort();
+      if (signal.aborted) return { status: "aborted" };
+      run.driverRunning = true;
+      try { return await this.#driver.runTurn(input, turn.sink(), signal); }
+      finally { run.driverRunning = false; }
+    };
     let outcome: NativeTurnOutcome;
     try {
       try {
-        outcome = await this.#driver.runTurn(
+        outcome = await runTurn(
           { text: wire, images: wireImages, readOnly: this.#readOnly, ...asked },
-          turn.sink(),
-          signal,
         );
       } catch (cause) {
         if (!(cause instanceof NativeSessionExpiredError) || signal.aborted)
           throw cause;
         await this.#resetContext();
         const summary = handoffSummary(history);
-        outcome = await this.#driver.runTurn(
+        outcome = await runTurn(
           {
             text: summary ? `${summary}\n\n${currentPrompt}` : currentPrompt,
             images: wireImages,
             readOnly: this.#readOnly,
             ...asked,
           },
-          turn.sink(),
-          signal,
         );
       }
     } catch (cause) {
@@ -646,7 +718,7 @@ export class NativeCodingSession implements CodingSession {
             error: cause instanceof Error ? cause.message : String(cause),
           };
     }
-    if (signal.aborted && outcome.status === "completed")
+    if (signal.aborted && outcome.status === "completed" && (!run.steering || this.#running?.controller.signal.aborted))
       outcome = { status: "aborted" };
     turn.finish(outcome);
     const unaccepted = outcome.status === "failed" && outcome.inputAccepted === false;
@@ -657,7 +729,7 @@ export class NativeCodingSession implements CodingSession {
     else if (this.#canContinueAfter(outcome)) {
       this.#storeNativeState("ready");
     } else await this.#resetContext();
-    return outcome.status !== "completed";
+    return outcome.status;
   }
 
   /**
@@ -669,6 +741,7 @@ export class NativeCodingSession implements CodingSession {
       outcome.status !== "completed" &&
       outcome.resumable === true &&
       !this.#running?.forced &&
+      !this.#runningMessage?.forced &&
       !this.#disposed &&
       !!this.#nativeSessionId
     );

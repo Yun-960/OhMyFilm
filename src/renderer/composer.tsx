@@ -458,7 +458,7 @@ export function Composer({
         plan={plan}
       />
       <MessageQueue
-        prioritizeOnly={isAgentRuntimeId(model?.provider)}
+        interruptOnSteer={isAgentRuntimeId(model?.provider)}
         items={pendingPrompts}
         disabled={!running || stopping}
         onRemove={(turnId) => { void onRemovePending(turnId); }}

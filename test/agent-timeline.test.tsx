@@ -1858,7 +1858,10 @@ describe("AgentTimeline", () => {
     expect(html).toContain("https://godotengine.org/releases/4.6");
   });
 
-  it("keeps existing work with its original prompt while a steer waits", () => {
+  it.each([
+    { interruptOnSteer: false, label: "Waiting to steer" },
+    { interruptOnSteer: true, label: "Switching to your guidance" },
+  ])("keeps existing work with its original prompt while showing $label", ({ interruptOnSteer, label }) => {
     const activeTurn: Turn = {
       id: "turn-1",
       conversationId: "conversation-1",
@@ -1876,12 +1879,25 @@ describe("AgentTimeline", () => {
       items: [{ id: "steer-user", turnId: "turn-2", type: "userMessage", text: "Change direction" }],
     };
 
-    const html = renderToStaticMarkup(<ThreadTimeline turns={[activeTurn, steeredTurn]} />);
+    const html = renderToStaticMarkup(<ThreadTimeline turns={[activeTurn, steeredTurn]} interruptOnSteer={interruptOnSteer} />);
 
     expect(html.indexOf("Working for")).toBeLessThan(html.indexOf("Change direction"));
     expect(html.indexOf("Working for")).toBeLessThan(html.indexOf("Reading package.json"));
-    expect(html.indexOf("Change direction")).toBeLessThan(html.indexOf("Waiting to steer"));
+    expect(html.indexOf("Change direction")).toBeLessThan(html.indexOf(label));
+    if (interruptOnSteer) expect(html).not.toContain("Waiting to steer");
     expect(html.match(/class="work-activity work-activity-active"/g)).toHaveLength(1);
+  });
+
+  it("keeps the native switch visible between the interrupted turn and its replacement", () => {
+    const previous: Turn = { id: "turn-1", conversationId: "conversation-1", status: "cancelled", items: [user()] };
+    const steered: Turn = {
+      id: "turn-2", conversationId: "conversation-1", status: "completed", steering: true,
+      items: [{ id: "steer-user", turnId: "turn-2", type: "userMessage", text: "Change direction" }],
+    };
+    const html = renderToStaticMarkup(<ThreadTimeline turns={[previous, steered]} interruptOnSteer running />);
+    expect(html).toContain("Switching to your guidance");
+    const started = renderToStaticMarkup(<ThreadTimeline turns={[previous, { ...steered, status: "inProgress", steering: undefined }]} interruptOnSteer running />);
+    expect(started).not.toContain("Switching to your guidance");
   });
 
   it("shows the pending steer state only after the latest steered message", () => {

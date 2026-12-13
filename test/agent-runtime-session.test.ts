@@ -605,6 +605,133 @@ describe("coding agent sessions", () => {
     session.dispose();
   });
 
+  it("interrupts only the current native message, then delivers the two queues in order", async () => {
+    const order: string[] = [];
+    let started!: () => void, sawAbort!: () => void, finishWrites!: () => void, confirmInterrupt!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const aborted = new Promise<void>((resolve) => { sawAbort = resolve; });
+    const writing = new Promise<void>((resolve) => { finishWrites = resolve; });
+    const interrupt = new Promise<void>((resolve) => { confirmInterrupt = resolve; });
+    const { session, drivers } = fixture([
+      async (_input, sink, signal) => {
+        order.push("first");
+        sink.nativeSession("native-1");
+        started();
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => {
+          sawAbort();
+          resolve();
+        }, { once: true }));
+        await writing;
+        order.push("writes done");
+        return { status: "aborted", resumable: true };
+      },
+      async () => { order.push("steered"); return { status: "completed" }; },
+      async () => { order.push("follow-up"); return { status: "completed" }; },
+    ], undefined, { snapshotBeforeMessage: async () => { order.push("snapshot"); return "commit"; } });
+    const stop = vi.spyOn(drivers[0]!, "interrupt").mockReturnValue(interrupt);
+    session.subscribe((event) => {
+      if (event.type === "native_turn_interrupted_for_steer") order.push("steer boundary");
+    });
+    const running = session.prompt("first");
+    await ready;
+    const image = { type: "image" as const, mimeType: "image/png", data: "YWJj" };
+    session.replacePromptQueue([{ text: "correction", images: [image] }], [{ text: "next request" }]);
+    session.interruptForSteering();
+    session.interruptForSteering();
+    await aborted;
+    expect(stop).toHaveBeenCalledTimes(1);
+    finishWrites();
+    await vi.waitFor(() => expect(order).toContain("writes done"));
+    expect(drivers[0]!.inputs).toHaveLength(1);
+    confirmInterrupt();
+    await running;
+    expect(order).toEqual(["snapshot", "first", "writes done", "steer boundary", "snapshot", "steered", "snapshot", "follow-up"]);
+    expect(drivers[0]!.inputs[1]).toMatchObject({ text: expect.stringContaining("Continue the task according to the latest message"), images: [image] });
+    expect(drivers[0]!.inputs[1]!.text).toContain("correction");
+    expect(drivers[0]!.inputs[2]!.text).toBe("next request");
+    await session.dispose();
+  });
+
+  it.each(["before calling prompt", "while taking the checkpoint"])("carries guidance forward %s without launching a superseded prompt", async (when) => {
+    let releaseSnapshot!: (id: string) => void;
+    const snapshot = vi.fn().mockImplementationOnce(() => new Promise<string>((resolve) => { releaseSnapshot = resolve; })).mockResolvedValue("second");
+    const { session, drivers } = fixture([async () => ({ status: "completed" })], undefined, { snapshotBeforeMessage: snapshot });
+    const guide = async () => {
+      await session.steer("apply this correction");
+      session.interruptForSteering();
+    };
+    if (when === "before calling prompt") await guide();
+    const running = session.prompt("original work");
+    if (when === "while taking the checkpoint") await guide();
+    releaseSnapshot("first");
+    await running;
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    expect(drivers[0]!.inputs).toHaveLength(0);
+    expect(drivers.flatMap((driver) => driver.inputs)).toHaveLength(1);
+    const input = drivers.at(-1)!.inputs[0]!.text;
+    expect(input).toContain("original work");
+    expect(input).toContain("apply this correction");
+    await session.dispose();
+  });
+
+  it("ordinary Stop clears a steer that is already interrupting a native message", async () => {
+    let started!: () => void, finish!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const ending = new Promise<void>((resolve) => { finish = resolve; });
+    const { session, drivers } = fixture([
+      async (_input, sink, signal) => {
+        sink.nativeSession("native-1");
+        started();
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        await ending;
+        return { status: "aborted", resumable: true };
+      },
+    ]);
+    const stop = vi.spyOn(drivers[0]!, "interrupt");
+    const listener = vi.fn();
+    session.subscribe(listener);
+    const running = session.prompt("first");
+    await ready;
+    await session.steer("correction");
+    await session.followUp("ordinary follow-up");
+    session.interruptForSteering();
+    const cancelled = session.abort();
+    finish();
+    await Promise.all([running, cancelled]);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(drivers.flatMap((driver) => driver.inputs)).toHaveLength(1);
+    expect(session.clearQueue()).toEqual({ steering: [], followUp: [] });
+    expect(listener).not.toHaveBeenCalledWith({ type: "native_turn_interrupted_for_steer" });
+    expect(listener).toHaveBeenCalledWith({ type: "agent_settled", aborted: true });
+    await session.dispose();
+  });
+
+  it("rebuilds native context when a steering interruption needs the driver disposed", async () => {
+    let started!: () => void, stopped!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const runningTool = new Promise<void>((resolve) => { stopped = resolve; });
+    const { session, drivers } = fixture([
+      async (_input, sink) => {
+        sink.nativeSession("hung-native-turn");
+        started();
+        await runningTool;
+        return { status: "aborted", resumable: true };
+      },
+      async () => ({ status: "completed" }),
+    ], undefined, { cancellationTimeoutMs: 5 });
+    const running = session.prompt("original work");
+    await ready;
+    drivers[0]!.slowDispose = async () => { stopped(); };
+    await session.steer("continue with this edit");
+    session.interruptForSteering();
+    await running;
+    expect(drivers[0]!.disposed).toBe(true);
+    expect(drivers[1]!.resume).toBeUndefined();
+    expect(drivers[1]!.inputs[0]!.text).toContain("<conversation-handoff>");
+    expect(drivers[1]!.inputs[0]!.text).toContain("continue with this edit");
+    await session.dispose();
+  });
+
   it("does not deliver a prompt cancelled while its checkpoint is pending", async () => {
     let release!: (value: string) => void;
     const { session, drivers } = fixture([], undefined, {

@@ -277,6 +277,27 @@ describe("rendererReducer", () => {
     expect(state.turns.at(-1)).toMatchObject({ id: "turn-2", status: "completed", steering: true });
   });
 
+  it("keeps streaming and queued prompts when the active turn is interrupted for native guidance", () => {
+    let state = initialized();
+    state = event(state, runtimeEvent(1, "agent.started", { prompt: "First" }));
+    state = event(state, { ...runtimeEvent(2, "prompt.steered", { prompt: "Change direction", references: [] }), turnId: "turn-2" });
+    state = event(state, { ...runtimeEvent(3, "prompt.queued", { prompt: "Follow up", references: [] }), turnId: "turn-3" });
+    state = event(state, runtimeEvent(4, "agent.cancelled", { continuing: true }));
+
+    expect(state.agent).toEqual({ status: "running" });
+    expect(state.turns).toMatchObject([
+      { id: "turn-1", status: "cancelled" },
+      { id: "turn-2", steering: true },
+    ]);
+    expect(state.pendingPrompts).toMatchObject([{ turnId: "turn-3" }]);
+
+    state = event(state, { ...runtimeEvent(5, "agent.started", { prompt: "Change direction" }), turnId: "turn-2" });
+    expect(state.turns).toHaveLength(2);
+    expect(state.turns[1]).toMatchObject({ id: "turn-2", status: "inProgress" });
+    expect(state.turns[1]).not.toHaveProperty("steering");
+    expect(state.pendingPrompts).toMatchObject([{ turnId: "turn-3" }]);
+  });
+
   it("starts consecutive steered prompts without reversing their display order", () => {
     let state = initialized();
     state = event(state, runtimeEvent(1, "agent.started", { prompt: "First" }));

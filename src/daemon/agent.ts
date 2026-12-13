@@ -57,7 +57,13 @@ export type NativeRetryDetails = Pick<Extract<ThreadItem, { type: "retry" }>, "a
 export type CodingSessionEvent = AgentSessionEvent
   | ({ type: "native_retry_start" } & NativeRetryDetails)
   | { type: "native_retry_recovered" }
+  | { type: "native_turn_interrupted_for_steer" }
   | { type: "native_turn_error"; message: string };
+
+interface QueuedSessionMessage {
+  text: string;
+  images?: PiPromptImage[];
+}
 
 export interface CodingSession {
   readonly messages: readonly unknown[];
@@ -77,6 +83,10 @@ export interface CodingSession {
   prompt(prompt: string, options?: { images?: PiPromptImage[]; context?: string }): Promise<void>;
   followUp?(prompt: string, images?: PiPromptImage[]): Promise<unknown>;
   steer?(prompt: string, images?: PiPromptImage[]): Promise<unknown>;
+  /** Native queues can be replaced without yielding to a turn that is ending. */
+  replacePromptQueue?(steering: readonly QueuedSessionMessage[], followUp: readonly QueuedSessionMessage[]): void;
+  /** Called after an explicitly promoted message is visible in the host's queue. */
+  interruptForSteering?(): void;
   compact?(customInstructions?: string): Promise<unknown>;
   abortCompaction?(): void;
   getContextUsage?(): AgentContextUsage | undefined;
@@ -1292,7 +1302,8 @@ export class AgentManager {
       const removed = current[index];
       const pending = current.filter((item) => item.turnId !== turnId);
       const steering = this.#steeringPrompts.get(key) ?? [];
-      await this.#rebuildQueue(projectId, conversationId, steering, pending);
+      const replaying = this.#rebuildQueue(projectId, conversationId, steering, pending);
+      if (replaying) await replaying;
       this.#pendingPrompts.set(key, pending);
       if (removed.images.length) this.events.expireThrough(projectId, removed.queuedEventId);
       this.events.publish(projectId, "prompt.removed", {}, { conversationId, turnId });
@@ -1311,7 +1322,8 @@ export class AgentManager {
         current[index],
       ];
       const pending = current.filter((item) => item.turnId !== turnId);
-      await this.#rebuildQueue(projectId, conversationId, steering, pending);
+      const replaying = this.#rebuildQueue(projectId, conversationId, steering, pending);
+      if (replaying) await replaying;
       this.#steeringPrompts.set(key, steering);
       this.#pendingPrompts.set(key, pending);
       const steered = current[index];
@@ -1322,16 +1334,17 @@ export class AgentManager {
         ...(steered.images.length ? { images: steered.images } : {}),
         ...(steered.attachments.length ? { attachments: steered.attachments } : {}),
       }, { conversationId, turnId }, steered.images.length ? { prompt: steered.prompt, references: steered.references } : undefined);
+      this.#sessions.get(key)?.session.interruptForSteering?.();
       return true;
     });
   }
 
-  async #rebuildQueue(
+  #rebuildQueue(
     projectId: string,
     conversationId: string,
     steering: readonly QueuedPrompt[],
     pending: readonly QueuedPrompt[],
-  ): Promise<void> {
+  ): Promise<void> | undefined {
     const key = conversationKey(projectId, conversationId);
     const active = this.#activeTurns.get(key);
     if (!active || active.status !== "running") {
@@ -1339,19 +1352,24 @@ export class AgentManager {
     }
     const managed = this.#sessions.get(key);
     if (!managed) throw new Error("Agent session is not active");
+    if (managed.session.replacePromptQueue) {
+      const message = (item: QueuedPrompt): QueuedSessionMessage => ({
+        text: item.wirePrompt, ...(item.images.length ? { images: item.images.map(toPiImage) } : {}),
+      });
+      managed.session.replacePromptQueue(steering.map(message), pending.map(message));
+      return;
+    }
     if (!managed.session.clearQueue || !managed.session.followUp || !managed.session.steer) {
       throw new Error("The current agent session cannot modify its message queue");
     }
-    try {
-      await replayQueue(managed.session, steering, pending);
-    } catch (cause) {
+    return replayQueue(managed.session, steering, pending).catch(async (cause) => {
       try {
         await replayQueue(managed.session, this.#steeringPrompts.get(key) ?? [], this.#pendingPrompts.get(key) ?? []);
       } catch {
         // Rollback is best effort because Pi has no transactional queue API.
       }
       throw cause;
-    }
+    });
   }
 
   /** Waits for the turn of a conversation whose run has ended to be closed. The daemon may have begun to close meanwhile. */
@@ -1900,6 +1918,17 @@ export class AgentManager {
   #forwardEvent(projectId: string, conversationId: string, event: CodingSessionEvent): void {
     const active = this.#activeTurns.get(conversationKey(projectId, conversationId));
     if (!active) return;
+    if (event.type === "native_turn_interrupted_for_steer") {
+      if (isCancelling(active)) return;
+      this.#denyApprovals(projectId, active);
+      for (const pending of this.#questionnaires.get(conversationKey(projectId, conversationId))?.values() ?? []) {
+        this.#finishQuestionnaire(projectId, active, pending, { cancelled: true, answers: [] });
+      }
+      this.#completeOpenItems(projectId, active, "cancelled");
+      this.#ensureTerminalAgentItem(projectId, active, "cancelled");
+      this.events.publish(projectId, "agent.cancelled", { continuing: true }, eventScope(active));
+      return;
+    }
     if (event.type === "message_start" && isUserMessage(event.message)) {
       const initialMessage = !active.userMessageStarted;
       active.userMessageStarted = true;

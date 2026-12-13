@@ -442,6 +442,7 @@ export function ProjectShell({
   const effectiveModel = selectedModel
     ? findAgentModel(modelCatalog.models, selectedModel) ?? findAgentModel(modelCatalog.hiddenModels ?? [], selectedModel) ?? selectedModel
     : preferredAgentModel(modelCatalog.models, undefined, modelCatalog.defaultModel);
+  const interruptOnSteer = isAgentRuntimeId(effectiveModel?.provider);
   const initialPromptAttempted = useRef(false);
   const unsubscribeEvents = useRef<(() => void) | undefined>(undefined);
   const timeline = useRef<HTMLDivElement>(null);
@@ -1806,6 +1807,8 @@ export function ProjectShell({
               onOpenWorkspaceFile={openWorkspaceFile}
               onOpenInBrowser={browserProjectId ? openInBrowserPanel : undefined}
               waitingForInput={Boolean((questionnaire && questionnaire.blocking !== false) || approval)}
+              running={state.agent.status === "running"}
+              interruptOnSteer={interruptOnSteer}
               changeControls={turnChanges}
               workspaceRevision={workspaceRevision}
               plugins={capabilities.plugins}
@@ -1874,6 +1877,8 @@ export function ProjectShell({
                 onOpenInBrowser={browserProjectId ? openInBrowserPanel : undefined}
                 revisionDisabled={agentBusy || restoring || unfinishedRestore || state.pendingPrompts.length > 0 || state.connection !== "open"}
                 waitingForInput={Boolean((questionnaire && questionnaire.blocking !== false) || approval)}
+                running={state.agent.status === "running"}
+                interruptOnSteer={interruptOnSteer}
                 onRevise={revisePrompt}
                 changeControls={turnChanges}
                 workspaceRevision={workspaceRevision}

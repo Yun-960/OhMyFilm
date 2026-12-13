@@ -1,10 +1,14 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { t } from "../src/renderer/i18n.js";
 import { MessageQueue } from "../src/renderer/message-queue.js";
 
 describe("MessageQueue", () => {
-  it("offers edit, steer, and remove actions for queued messages", () => {
+  it.each([
+    { interruptOnSteer: false, label: "queue.steer", title: "queue.steerTitle" },
+    { interruptOnSteer: true, label: "queue.interruptAndSteer", title: "queue.interruptAndSteerTitle" },
+  ] as const)("offers $label alongside edit and remove actions for queued messages", ({ interruptOnSteer, label, title }) => {
     const html = renderToStaticMarkup(
       createElement(MessageQueue, {
         items: [{
@@ -16,6 +20,7 @@ describe("MessageQueue", () => {
           attachments: [],
         }],
         disabled: false,
+        interruptOnSteer,
         onEdit: () => undefined,
         onSteer: () => undefined,
         onRemove: () => undefined,
@@ -23,8 +28,9 @@ describe("MessageQueue", () => {
     );
 
     expect(html).toContain("Add a pause menu");
-    expect(html).toContain('aria-label="Edit queued message"');
-    expect(html).toContain("Steer");
-    expect(html).toContain('aria-label="Remove queued message"');
+    expect(html).toContain(`aria-label="${t("queue.editTitle")}"`);
+    expect(html).toContain(`title="${t(title)}"`);
+    expect(html).toContain(`<span>${t(label)}</span>`);
+    expect(html).toContain(`aria-label="${t("queue.remove")}"`);
   });
 });

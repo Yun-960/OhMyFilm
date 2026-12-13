@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { AgentManager, compatibleRuntimeModel, conversationItems, lastAssistantError, loadPiSkills, skillBlocksPrompt, type CodingSession, type RuntimeModel } from "../src/daemon/agent.js";
+import { AgentManager, compatibleRuntimeModel, conversationItems, lastAssistantError, loadPiSkills, skillBlocksPrompt, type CodingSession, type CodingSessionEvent, type RuntimeModel } from "../src/daemon/agent.js";
 import * as gameDesignContext from "../src/daemon/canvas-design-context.js";
 import { promptContextBlock } from "../src/daemon/prompt-context.js";
 import type { StoredConversation } from "../src/daemon/conversations.js";
@@ -1297,6 +1297,67 @@ describe("AgentManager", () => {
     await run;
     expect(events.since(project.id).at(-1)).toMatchObject({ type: "prompt.removed", turnId: third.turnId });
     await manager.close();
+  });
+
+  it("promotes native guidance before interrupting and preserves the remaining queue", async () => {
+    const session = Object.assign(new FakeSession(), {
+      runtime: "codex-cli" as const,
+      emitsInitialUserMessage: true,
+      replacePromptQueue: vi.fn<NonNullable<CodingSession["replacePromptQueue"]>>(),
+      interruptForSteering: vi.fn<NonNullable<CodingSession["interruptForSteering"]>>(),
+    });
+    const active = deferred<void>();
+    session.prompt.mockImplementation(() => active.promise);
+    const events = new RuntimeEventBus();
+    const manager = new AgentManager(events, { createSession: async () => session });
+    const project = createProject();
+    const conversation = createConversation(project);
+    const first = manager.prompt(project, conversation, "First");
+    onTestFinished(async () => {
+      active.resolve();
+      await manager.close();
+    });
+    const queued = (prompt: string) => manager.prompt(project, conversation, prompt);
+    const followUp = queued("Follow up");
+    const removed = queued("Remove me");
+    const guidance = queued("Change direction");
+    await Promise.all([followUp.result, removed.result, guidance.result]);
+
+    const startMessage = (content: string) => session.emit({
+      type: "message_start", message: { role: "user", content, timestamp: Date.now() },
+    });
+    startMessage("First");
+    expect(session.interruptForSteering).not.toHaveBeenCalled();
+    session.interruptForSteering.mockImplementation(() => {
+      expect(events.since(project.id).at(-1)).toMatchObject({ type: "prompt.steered", turnId: guidance.turnId });
+      expect(manager.pendingPrompts(project.id, conversation.summary.id).map(({ turnId }) => turnId))
+        .toEqual([guidance.turnId, followUp.turnId, removed.turnId]);
+      session.emit({ type: "native_turn_interrupted_for_steer" });
+    });
+
+    expect(await manager.steerPending(project.id, conversation.summary.id, guidance.turnId)).toBe(true);
+    expect(events.since(project.id).at(-1)).toMatchObject({
+      type: "agent.cancelled", turnId: first.turnId, data: { continuing: true },
+    });
+    expect(manager.agentState(conversation)).toEqual({ status: "running" });
+    expect(session.replacePromptQueue).toHaveBeenLastCalledWith(
+      [{ text: "Change direction" }], [{ text: "Follow up" }, { text: "Remove me" }],
+    );
+
+    expect(await manager.removePending(project.id, conversation.summary.id, removed.turnId)).toBe(true);
+    expect(session.replacePromptQueue).toHaveBeenLastCalledWith([{ text: "Change direction" }], [{ text: "Follow up" }]);
+    expect(session.interruptForSteering).toHaveBeenCalledOnce();
+    expect(session.abort).not.toHaveBeenCalled();
+    expect(session.clearQueue).not.toHaveBeenCalled();
+
+    startMessage("Change direction");
+    expect(manager.pendingPrompts(project.id, conversation.summary.id).map(({ turnId }) => turnId)).toEqual([followUp.turnId]);
+    startMessage("Follow up");
+    expect(manager.pendingPrompts(project.id, conversation.summary.id)).toEqual([]);
+    expect(events.since(project.id).filter((event) => event.type === "agent.started").map(({ turnId }) => turnId))
+      .toEqual([first.turnId, guidance.turnId, followUp.turnId]);
+    active.resolve();
+    await expect(first.result).resolves.toBe("completed");
   });
 
   it("keeps local queue state unchanged when Pi cannot replay a removal", async () => {
@@ -3121,14 +3182,14 @@ class FakeSession implements CodingSession {
     getBranch: () => this.#entries as never,
   };
   #entries: Array<{ type: "custom"; customType: string; data: unknown }> = [];
-  #listener?: (event: AgentSessionEvent) => void;
+  #listener?: (event: CodingSessionEvent) => void;
 
-  subscribe(listener: (event: AgentSessionEvent) => void): () => void {
+  subscribe(listener: (event: CodingSessionEvent) => void): () => void {
     this.#listener = listener;
     return () => { this.#listener = undefined; };
   }
 
-  emit(event: AgentSessionEvent): void {
+  emit(event: CodingSessionEvent): void {
     this.#listener?.(event);
   }
 }

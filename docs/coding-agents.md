@@ -104,6 +104,12 @@ user request, the most recent completed reply, and unfinished steps in the
 last saved plan. If a long message exceeds the handoff budget, the new thread
 sees its beginning and end with the missing middle marked explicitly.
 
+To change direction while a coding agent is running, send the instruction and
+choose **Interrupt and steer** on its queued message. OhMyFilm ends the current
+agent turn and starts the promoted message in the same conversation. The new
+turn has its own workspace checkpoint. Other queued messages stay in order.
+Canvas video jobs already submitted can continue in the background.
+
 ![Agent brand icons in the model picker and composer (sample data)](assets/model-selector-agent-icons.png)
 
 `GET /models` lists Pi's models only, for canvas text and other one-off

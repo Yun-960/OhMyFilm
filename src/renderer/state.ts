@@ -214,8 +214,10 @@ export function reduceRuntimeEvent(state: RendererState, event: RuntimeEvent): R
     }
     case "agent.completed":
       return finishAgent(next, event.turnId, "completed");
-    case "agent.cancelled":
-      return finishAgent(next, event.turnId, "cancelled");
+    case "agent.cancelled": {
+      const finished = finishAgent(next, event.turnId, "cancelled");
+      return event.data.continuing ? { ...finished, agent: next.agent } : finished;
+    }
     case "agent.error":
       return finishAgent(next, event.turnId, "failed", event.data.error);
     case "publish.completed":

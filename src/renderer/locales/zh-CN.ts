@@ -1989,8 +1989,8 @@ const zhCN: typeof en = {
     remove: "移除定时消息",
   },
   queue: {
-    prioritize: "优先执行",
-    prioritizeTitle: "在当前轮结束后优先执行",
+    interruptAndSteer: "暂停并引导",
+    interruptAndSteerTitle: "停止当前回复并开始处理这条排队消息",
     label: "排队中的消息",
     editTitle: "编辑排队中的消息",
     editAttachments: "带附件的消息需要移除后重新发送",
@@ -2411,6 +2411,7 @@ const zhCN: typeof en = {
     pluginSourceDetails: "消息来源详情",
     earlierMessages: "显示更早的消息",
     waitingToSteer: "等待引导",
+    switchingToSteer: "正在切换到引导消息",
     branchChat: "在新聊天中创建分支",
     branchConfirm: "将截至此回复（包含此回复）的消息复制到新聊天？",
     copyResponse: "复制回复",

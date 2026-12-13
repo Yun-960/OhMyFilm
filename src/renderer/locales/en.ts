@@ -2009,8 +2009,8 @@ const en = {
     remove: "Remove scheduled message",
   },
   queue: {
-    prioritize: "Next",
-    prioritizeTitle: "Run next after the current turn finishes",
+    interruptAndSteer: "Interrupt and steer",
+    interruptAndSteerTitle: "Stop the current response and start this queued message",
     label: "Queued messages",
     editTitle: "Edit queued message",
     editAttachments: "Remove and resend messages with attachments",
@@ -2442,6 +2442,7 @@ const en = {
     pluginSourceDetails: "Message source details",
     earlierMessages: "Show earlier messages",
     waitingToSteer: "Waiting to steer",
+    switchingToSteer: "Switching to your guidance",
     branchChat: "Branch in new chat",
     branchConfirm: "Create a new chat with all messages through this response?",
     copyResponse: "Copy response",

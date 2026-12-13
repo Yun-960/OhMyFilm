@@ -279,11 +279,13 @@ immediately before storing/delivering each user message. Pi keeps its extension;
 `AgentManager` is unnecessary if queued deliveries preserve this invariant.
 This is a deliberate adjustment to the review's proposed core refactor.
 
-Every queued native message gets its own snapshot before delivery. Native
-**Next** messages wait for the active turn, then run FIFO before ordinary
-follow-ups. They are not concurrent mid-turn injection. Pi retains its own
-steering behavior. The UI must describe the supported queue behavior instead
-of claiming steering parity across CLIs.
+Every queued native message gets its own snapshot before delivery. Ordinary
+follow-ups wait for the current turn. **Interrupt and steer** settles the active
+native turn, then starts the promoted message before ordinary follow-ups. The
+session keeps its conversation and message queue. The new turn receives guidance
+to continue relevant work from the current workspace. Native interruption uses
+the same bounded driver stop as a manual stop. Pi delivers steering at its next
+tool or model boundary.
 
 A CLI idle for ten minutes is stopped and its replacement resumes the ready
 native session with the next message, so open conversations do not each keep

@@ -1657,7 +1657,7 @@ export interface RuntimeEventData {
   "item.agentMessage.delta": { itemId: string; delta: string };
   "item.reasoning.textDelta": { itemId: string; delta: string };
   "agent.completed": Record<string, never>;
-  "agent.cancelled": Record<string, never>;
+  "agent.cancelled": { continuing?: true };
   "agent.error": { error: string; code?: ThreadItemErrorCode; diagnostics?: AgentErrorDiagnostics };
   "prompt.queued": { prompt: string; mentions?: PluginMention[]; references: PromptReference[]; images?: PromptImage[]; attachments?: ConversationAttachment[] };
   "prompt.steered": { prompt: string; mentions?: PluginMention[]; references: PromptReference[]; images?: PromptImage[]; attachments?: ConversationAttachment[] };

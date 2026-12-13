@@ -55,6 +55,7 @@ import { Button, Switch, Tooltip } from "./ui/index.js";
 import { TurnChangesFooter, TurnChangesViews, type TurnChangesControls } from "./turn-changes.js";
 
 type ToolCallItem = Extract<ThreadItem, { type: "dynamicToolCall" | "mcpToolCall" }>;
+type PendingSteering = "waiting" | "switching";
 
 interface AgentTimelineProps {
   turns: ThreadTurn[];
@@ -72,6 +73,8 @@ interface AgentTimelineProps {
   onBranch?: (entryId: string) => void;
   branchDisabled?: boolean;
   waitingForInput?: boolean;
+  running?: boolean;
+  interruptOnSteer?: boolean;
   /** The installed plugins, for the icons of those a message mentions. */
   plugins?: ConversationCapabilities["plugins"];
   /** The continue after a usage limit, shown on the error card of the turn that failed last. */
@@ -101,7 +104,7 @@ export const AgentTimeline = memo(function AgentTimeline(props: AgentTimelinePro
 
 const HISTORY_PAGE = 40;
 
-function ConversationTimeline({ turns: sourceTurns, projectId = "", workspacePath, onOpenWorkspaceFile, onOpenInBrowser, revisionDisabled, onRevise, changeControls, workspaceRevision, onAddToChat, onBranch, branchDisabled, waitingForInput = false, plugins = NO_PLUGINS, limitResume, onLimitResumeChange }: AgentTimelineProps) {
+function ConversationTimeline({ turns: sourceTurns, projectId = "", workspacePath, onOpenWorkspaceFile, onOpenInBrowser, revisionDisabled, onRevise, changeControls, workspaceRevision, onAddToChat, onBranch, branchDisabled, waitingForInput = false, running = false, interruptOnSteer = false, plugins = NO_PLUGINS, limitResume, onLimitResumeChange }: AgentTimelineProps) {
   const [selectionRoot, setSelectionRoot] = useState<HTMLDivElement | null>(null);
   const [editingItemId, setEditingItemId] = useState<string>();
   const [draft, setDraft] = useState("");
@@ -149,7 +152,9 @@ function ConversationTimeline({ turns: sourceTurns, projectId = "", workspacePat
   const activeIndex = turns.findIndex((turn) => turn.status === "inProgress");
   const lastFailedIndex = turns.findLastIndex((turn) => turn.status === "failed");
   const latestSteeringIndex = turns.findLastIndex((turn) => turn.steering);
-  const steeringPending = activeIndex >= 0 && latestSteeringIndex > activeIndex;
+  const steeringPending: PendingSteering | undefined = latestSteeringIndex > activeIndex && (activeIndex >= 0 || (interruptOnSteer && running))
+    ? interruptOnSteer ? "switching" : "waiting"
+    : undefined;
   const latestUserId = turns.findLast((turn) => turn.items.some((item) => item.type === "userMessage"))?.items.find((item) => item.type === "userMessage")?.id;
   const latestAssistantId = displays
     .filter((display) => display.status !== "inProgress")
@@ -221,7 +226,7 @@ function ConversationTimeline({ turns: sourceTurns, projectId = "", workspacePat
               <Turn
                 turn={turn}
                 waitingForInput={turn.status === "inProgress" && waitingForInput}
-                steeringPending={steeringPending && start + index === latestSteeringIndex}
+                steeringPending={start + index === latestSteeringIndex ? steeringPending : undefined}
                 changeControls={changeControls}
                 assistantControls={{
                   copiedItemId: copiedAssistantId,
@@ -275,10 +280,10 @@ interface AssistantControls {
   onCopy: (id: string, text: string) => void;
 }
 
-const Turn = memo(function Turn({ turn, waitingForInput, steeringPending = false, userControls, assistantControls, changeControls }: {
+const Turn = memo(function Turn({ turn, waitingForInput, steeringPending, userControls, assistantControls, changeControls }: {
   turn: ThreadTurn;
   waitingForInput: boolean;
-  steeringPending?: boolean;
+  steeringPending?: PendingSteering;
   userControls: UserControls;
   assistantControls: AssistantControls;
   changeControls?: TurnChangesControls;
@@ -314,7 +319,7 @@ const Turn = memo(function Turn({ turn, waitingForInput, steeringPending = false
         : null}
       {display.waitingAfterResponse ? <ThinkingActivity /> : null}
       {display.finalMessages.length === 0 ? fileChanges : null}
-      {steeringPending ? <SteeringActivity /> : null}
+      {steeringPending ? <SteeringActivity state={steeringPending} /> : null}
     </article>
   );
 }, (previous, next) => previous.turn === next.turn &&
@@ -326,10 +331,10 @@ function equalControls<T extends object>(previous: T, next: T): boolean {
   return (Object.keys(previous) as (keyof T)[]).every((key) => previous[key] === next[key]);
 }
 
-function SteeringActivity() {
+function SteeringActivity({ state }: { state: PendingSteering }) {
   return (
     <div className="thinking-activity" role="status">
-      <ShimmerText text={t("timeline.waitingToSteer")} />
+      <ShimmerText text={t(state === "switching" ? "timeline.switchingToSteer" : "timeline.waitingToSteer")} />
     </div>
   );
 }
