@@ -14,6 +14,8 @@ In a Film project, `draft_film_storyboard` runs the director, writer, and review
 
 `analyze_film_video` uses FFmpeg on an existing project video and appends editable shots with individual source trims when requested. It takes the current Film revision and the workspace-relative video path. It uses local processing. For a job ID, use `wait_job` to retrieve the new scene and shot IDs.
 
+Use `inspect_film_video` to check the duration, dimensions, and audio of a generated clip. Pass its project-relative `path` or the Canvas output `assetId` to `trim_film_video` or `crop_film_video` to save an edited copy. Use `join_film_clips` for a sequence and `review_film_video` to inspect a contact sheet. Other available [video tools](media-tools.md) cover resizing, area masking, frame extraction and frame composition. When an edit takes longer than the MCP wait window, call `wait_job` for the result.
+
 `search_3d_library` and `search_stage_templates` find built-in models and furnished sets. Request thumbnails or previews to get a numbered contact sheet. Template results include era and set details. Use `matchType` and the matched and unmatched requirements to assess how closely each template fits the brief.
 
 Use `place_library_model` with a model's `assetId`, the target `sceneId`, and the current revision from `get_film`. The tool imports the model into the project, reuses an existing copy when available, and adds a stage object with its own ID. Position is in stage meters, yaw in degrees, and scale is a multiplier of the catalog placement size.

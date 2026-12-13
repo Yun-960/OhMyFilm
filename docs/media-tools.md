@@ -54,7 +54,20 @@ The agent exposes these processing functions:
 | --- | --- | --- |
 | Image processing | `crop_image`, `image_grid_split` | Rectangular crop and row-major grid splitting. |
 | GIF processing | `extract_gif_frames`, `compose_gif` | GIF to numbered PNG frames and ordered frames to GIF. |
-| Video processing | `video_frame_strip`, `video_compose_frames` | Extract selected video frames and encode ordered image frames into a video. |
+| Video inspection | `inspect_film_video`, `review_film_video` | Read video properties or create a contact sheet for review. |
+| Video editing | `trim_film_video`, `crop_film_video`, `join_film_clips`, `resize_film_video`, `mask_film_video_regions` | Save derivatives from a time range, pixel rectangle, ordered sequence, target frame size, or marked areas to cover. |
+| Video frames | `video_frame_strip`, `video_compose_frames` | Extract selected video frames and encode ordered image frames into a video. |
+
+These video tools are available to in-app agents and external MCP clients. For
+`inspect_film_video`, `trim_film_video` and `crop_film_video`, pass either a
+project-relative `path` or the Canvas `assetId` returned for a generated clip.
+`inspect_film_video` reports the source duration, image dimensions and audio
+presence. Use `startSeconds` and `endSeconds` for a trim. For a crop, measure
+`x` and `y` from the top-left of the displayed pixel frame and use even
+`width` and `height` within its bounds. These tools accept clips up to five
+minutes and 1 GiB. Trim and crop save a separate project MP4, preserve the
+first audio track when present, and return the workspace-relative output path.
+Use `attach_film_asset` to attach it to a shot when requested.
 
 The old aggregate `image_edit` and `image_transform` tools and Canvas operations
 have been removed. Agent grid/video extraction returns a ZIP and manifest;
@@ -63,9 +76,9 @@ GIF extraction saves individually numbered image assets.
 Single-image Canvas operations use the first selected image. GIF/video
 composition accepts the complete selection and provides a numbered thumbnail
 strip with left/right controls to reorder inputs before execution.
-The implementations live in `src/daemon/media-tools.ts`; the agent-facing
-wrappers live in `src/daemon/agent-tools.ts`. Image work uses Sharp/libvips,
-and video work invokes `ffmpeg` with argument arrays (without a shell). Input
+Most implementations live in `src/daemon/media-tools.ts`. Clip editing lives
+in `src/daemon/film-edit-tools.ts`. Image work uses Sharp/libvips, and video
+work invokes `ffmpeg` internally with argument arrays. Input
 paths are resolved through the current project workspace, so paths outside the
 workspace and symlinks are rejected.
 

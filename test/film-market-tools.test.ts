@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -7,6 +7,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import yazl from "yazl";
+import { registerCanvasAsset } from "../src/daemon/canvas-assets.js";
 import { createFilmCostTools } from "../src/daemon/film-cost-tools.js";
 import { createFilmEditTools } from "../src/daemon/film-edit-tools.js";
 import { createFilmReviewTools } from "../src/daemon/film-review-tools.js";
@@ -119,6 +120,95 @@ describe("Toonflow marketplace film tools", () => {
     const metadata = await readFilmVideoInfo(path.join(dir, (joined.details as { path: string }).path));
     expect(metadata.duration).toBeCloseTo(1);
     expect(metadata.hasAudio).toBe(true);
+  }), 60_000);
+
+  it("inspects a generated Canvas video, then trims time and crops picture in separate files", async () => withWorkspace(async (project, media) => {
+    const dir = project.workspacePath;
+    const file = path.join(dir, "generated-shot.mp4");
+    const ffmpeg = ffmpegExecutable();
+    const filters = [
+      "drawbox=x=48:y=0:w=48:h=32:color=lime:t=fill",
+      "drawbox=x=48:y=32:w=48:h=32:color=yellow:t=fill",
+      "drawbox=x=48:y=32:w=48:h=32:color=blue:t=fill:enable='gte(t,1)'",
+    ];
+    await execute(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=96x64:d=2:r=30",
+      "-f", "lavfi", "-i", "sine=frequency=700:duration=2", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=2",
+      "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-vf", filters.join(","),
+      "-c:v", "libx264", "-c:a", "aac", "-shortest", file]);
+    const sourceBytes = await readFile(file);
+    const { id: assetId } = await registerCanvasAsset(dir, { name: "Generated shot", path: "generated-shot.mp4" });
+    const tools = createFilmEditTools(project, media);
+    const inspection = await call(tools, "inspect_film_video", { assetId });
+    expect(inspection.details).toMatchObject({ path: "generated-shot.mp4", width: 96, height: 64, hasAudio: true });
+    expect((inspection.details as { durationSeconds: number }).durationSeconds).toBeCloseTo(2, 1);
+
+    const trimmed = await call(tools, "trim_film_video", { assetId, startSeconds: 1.1, endSeconds: 1.7 });
+    const cropped = await call(tools, "crop_film_video", { path: "generated-shot.mp4", x: 52, y: 34, width: 32, height: 24 });
+    const trimPath = (trimmed.details as { path: string }).path;
+    const cropPath = (cropped.details as { path: string }).path;
+    expect(new Set([trimPath, cropPath, "generated-shot.mp4"]).size).toBe(3);
+    expect(trimmed.details).toMatchObject({ sourcePath: "generated-shot.mp4", width: 96, height: 64, hasAudio: true,
+      artifact: { type: "video", path: trimPath, mediaType: "video/mp4" } });
+    expect(cropped.details).toMatchObject({ sourcePath: "generated-shot.mp4", width: 32, height: 24, hasAudio: true,
+      artifact: { type: "video", path: cropPath, mediaType: "video/mp4" } });
+    expect((await readFilmVideoInfo(path.join(dir, trimPath))).duration).toBeCloseTo(0.6, 1);
+    expect((await readFilmVideoInfo(path.join(dir, cropPath))).duration).toBeCloseTo(2, 1);
+
+    const frame = async (input: string) => (await execute(ffmpeg, ["-loglevel", "error", "-i", path.join(dir, input),
+      "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"], { encoding: "buffer" })).stdout;
+    const trimFrame = await frame(trimPath);
+    const trimPixel = await sharp(trimFrame).extract({ left: 68, top: 45, width: 1, height: 1 }).raw().toBuffer();
+    expect(trimPixel[0]).toBeLessThan(35);
+    expect(trimPixel[1]).toBeLessThan(35);
+    expect(trimPixel[2]).toBeGreaterThan(200);
+    const cropFrame = await frame(cropPath);
+    expect(await sharp(cropFrame).metadata()).toMatchObject({ width: 32, height: 24 });
+    const cropPixel = await sharp(cropFrame).extract({ left: 16, top: 12, width: 1, height: 1 }).raw().toBuffer();
+    expect(cropPixel[0]).toBeGreaterThan(200);
+    expect(cropPixel[1]).toBeGreaterThan(200);
+    expect(cropPixel[2]).toBeLessThan(35);
+    for (const output of [trimPath, cropPath]) {
+      const { stdout: pcm } = await execute(ffmpeg, ["-loglevel", "error", "-i", path.join(dir, output),
+        "-map", "0:a:0", "-t", "0.12", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"], { encoding: "buffer" });
+      expect(pcm.length).toBeGreaterThan(1_000);
+      const samples = new Int16Array(Uint8Array.from(pcm).buffer);
+      expect(samples.some((sample) => Math.abs(sample) > 100)).toBe(true);
+    }
+    expect(await readFile(file)).toEqual(sourceBytes);
+
+    await execute(ffmpeg, ["-loglevel", "error", "-display_rotation:v:0", "90", "-i", file, "-map", "0:v:0",
+      "-c", "copy", path.join(dir, "portrait.mp4")]);
+    const portrait = await call(tools, "inspect_film_video", { path: "portrait.mp4" });
+    expect(portrait.details).toMatchObject({ width: 64, height: 96, hasAudio: false });
+    const portraitCrop = await call(tools, "crop_film_video", { path: "portrait.mp4", x: 34, y: 4, width: 20, height: 24 });
+    expect(portraitCrop.details).toMatchObject({ width: 20, height: 24, hasAudio: false });
+    const portraitFrame = await frame((portraitCrop.details as { path: string }).path);
+    const portraitPixel = await sharp(portraitFrame).extract({ left: 10, top: 12, width: 1, height: 1 }).raw().toBuffer();
+    expect(portraitPixel[0]).toBeGreaterThan(200);
+    expect(portraitPixel[1]).toBeGreaterThan(200);
+    expect(portraitPixel[2]).toBeLessThan(35);
+  }), 60_000);
+
+  it("rejects invalid video edits and sources outside the project without saving derivatives", async () => withWorkspace(async (project, media) => {
+    const file = "local-shot.mp4";
+    await execute(ffmpegExecutable(), ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=96x64:d=1:r=30",
+      "-c:v", "libx264", path.join(project.workspacePath, file)]);
+    const tools = createFilmEditTools(project, media);
+    await expect(call(tools, "trim_film_video", { path: file, startSeconds: 0.8, endSeconds: 0.2 })).rejects.toThrow(/time range/i);
+    await expect(call(tools, "trim_film_video", { path: file, startSeconds: 0, endSeconds: 2 })).rejects.toThrow(/time range/i);
+    await expect(call(tools, "crop_film_video", { path: file, x: 80, y: 0, width: 32, height: 32 })).rejects.toThrow(/crop rectangle/i);
+    await expect(call(tools, "crop_film_video", { path: file, x: 0, y: 0, width: 31, height: 32 })).rejects.toThrow(/even/i);
+    await expect(call(tools, "inspect_film_video", {})).rejects.toThrow();
+    await expect(call(tools, "inspect_film_video", { path: file, assetId: "foreign-asset" })).rejects.toThrow();
+    await withWorkspace(async (other) => {
+      const outside = path.join(other.workspacePath, file);
+      await copyFile(path.join(project.workspacePath, file), outside);
+      const { id } = await registerCanvasAsset(other.workspacePath, { name: "Other project's clip", path: file });
+      const outsidePath = path.relative(project.workspacePath, outside).split(path.sep).join("/");
+      await expect(call(tools, "trim_film_video", { path: outsidePath, startSeconds: 0, endSeconds: 0.5 })).rejects.toThrow();
+      await expect(call(tools, "crop_film_video", { assetId: id, x: 0, y: 0, width: 32, height: 32 })).rejects.toThrow();
+    });
+    expect(await readdir(project.workspacePath)).toEqual([file]);
   }), 60_000);
 });
 

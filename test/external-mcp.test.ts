@@ -1,11 +1,14 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { Type } from "typebox";
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "../src/daemon/app.js";
 import { ExternalMcpService } from "../src/daemon/external-mcp.js";
+import { ffmpegExecutable } from "../src/daemon/media-tools.js";
 import type { ProjectState } from "../src/shared/contracts.js";
 import type {
   ExternalMcpCatalog,
@@ -542,6 +545,13 @@ it("serves the public contract from the daemon without the app token", async () 
     "wait_job",
     "cancel_job",
     "web_fetch",
+    "inspect_film_video",
+    "trim_film_video",
+    "crop_film_video",
+    "join_film_clips",
+    "mask_film_video_regions",
+    "resize_film_video",
+    "review_film_video",
     "project_guide",
     "panel_screenshot",
     "asset_search",
@@ -553,6 +563,8 @@ it("serves the public contract from the daemon without the app token", async () 
     "generate_3d_asset",
     "animate_3d_asset",
     "generate_video",
+    "video_frame_strip",
+    "video_compose_frames",
     "generate_audio",
     "canvas_check",
     "canvas_initialize",
@@ -585,7 +597,7 @@ it("serves the public contract from the daemon without the app token", async () 
     payload: { name: "Canvas job history", type: "asset-canvas" },
   });
   expect(created.statusCode).toBe(201);
-  const projectId = created.json<ProjectState>().id;
+  const { id: projectId, workspacePath } = created.json<ProjectState>();
   const call = async (id: number, name: string, args: Record<string, unknown> = {}) => (await post(
     { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
     { "mcp-session-id": session },
@@ -602,6 +614,27 @@ it("serves the public contract from the daemon without the app token", async () 
       content: [{ text: expect.stringContaining("Generation job not found") }],
     });
   }
+
+  const fixtureVideo = "mcp-edit-fixture.mp4";
+  await promisify(execFile)(ffmpegExecutable(), [
+    "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=64x48:d=1:r=30",
+    "-f", "lavfi", "-i", "sine=frequency=700:duration=1", "-c:v", "libx264", "-c:a", "aac", "-shortest",
+    path.join(workspacePath, fixtureVideo),
+  ]);
+  const videoDetails = async (id: number, name: string, args: Record<string, unknown>) => {
+    const response = await call(id, name, args);
+    expect(response.isError, response.content[0]?.text).not.toBe(true);
+    return JSON.parse(response.content[0]!.text) as { path: string; durationSeconds: number; width: number; height: number; hasAudio: boolean };
+  };
+  const inspected = await videoDetails(9, "inspect_film_video", { path: fixtureVideo });
+  expect(inspected).toMatchObject({ path: fixtureVideo, width: 64, height: 48, hasAudio: true });
+  const trimmed = await videoDetails(10, "trim_film_video", { path: fixtureVideo, startSeconds: 0.2, endSeconds: 0.7 });
+  expect(trimmed.path).not.toBe(fixtureVideo);
+  expect(trimmed.durationSeconds).toBeCloseTo(0.5, 1);
+  expect(trimmed.hasAudio).toBe(true);
+  const cropped = await videoDetails(11, "crop_film_video", { path: trimmed.path, x: 8, y: 4, width: 48, height: 32 });
+  expect(cropped).toMatchObject({ width: 48, height: 32, hasAudio: true });
+  expect((await stat(path.resolve(workspacePath, cropped.path))).size).toBeGreaterThan(0);
 
   expect(
     (
