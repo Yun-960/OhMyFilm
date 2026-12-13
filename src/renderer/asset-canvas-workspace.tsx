@@ -526,6 +526,12 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         }
         // Keep unchanged jobs from re-rendering the canvas.
         const nextJobs = Object.fromEntries(latestJobs);
+        // A resumed job retains its original history position. Show it on the
+        // node while it is running, even if a later generation already ended.
+        for (const job of jobs) {
+          const nodeId = job.context?.nodeId;
+          if (nodeId && job.status === "running") nextJobs[nodeId] = job;
+        }
         setCanvasJobs((current) => JSON.stringify(current) === JSON.stringify(nextJobs) ? current : nextJobs);
         const upstream: Record<string, Record<string, string> | undefined> = {};
         for (const job of jobs) if (job.status === "succeeded" && job.context?.nodeId && !Object.hasOwn(upstream, job.context.nodeId)) upstream[job.context.nodeId] = job.upstream;
@@ -2116,6 +2122,31 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     for (const start of starts) void regenerateFrom(start, true);
   }
 
+  async function resumeCanvasJob(nodeId: string, job: ToolJob): Promise<void> {
+    const targetStorage = storageRef.current;
+    if (!targetStorage.resume || startingCanvasNodesRef.current.has(nodeId) || canvasJobsRef.current[nodeId]?.status === "running") return;
+    startingCanvasNodesRef.current.add(nodeId);
+    setStartingCanvasNodes((current) => new Set(current).add(nodeId));
+    setGenerationError(undefined);
+    try {
+      const before = observedGroupJobs.current.get(job.id);
+      const next = await targetStorage.resume(job.id);
+      const observed = observedGroupJobs.current.get(job.id);
+      if (mounted.current && storageRef.current === targetStorage) {
+        setCanvasJobs((current) => ({ ...current, [nodeId]: observed && observed !== before ? observed : next }));
+      }
+    } catch (error) {
+      if (mounted.current && storageRef.current === targetStorage) setGenerationError({ nodeId, message: errorMessage(error) });
+    } finally {
+      startingCanvasNodesRef.current.delete(nodeId);
+      setStartingCanvasNodes((current) => {
+        const next = new Set(current);
+        next.delete(nodeId);
+        return next;
+      });
+    }
+  }
+
   async function cancelCanvasJob(nodeId: string): Promise<void> {
     const job = canvasJobs[nodeId];
     if (!job) return;
@@ -2382,7 +2413,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     const runtime: MediaNodeRuntime = {
       generating: nodeJob?.status === "running",
       busy: nodeJob?.status === "running" || startingCanvasNodes.has(node.id) || Boolean(uploadingNodeId),
-      ...(nodeJob?.status === "failed" || nodeJob?.status === "cancelled" ? { error: nodeJob.error ? errorMessage(nodeJob.error) : undefined } : generationError?.nodeId === node.id ? { error: generationError.message } : {}),
+      error: generationError?.nodeId === node.id ? generationError.message : nodeJob?.error ? errorMessage(nodeJob.error) : undefined,
       onCancel: nodeJob?.status === "running" ? () => void cancelCanvasJob(node.id) : undefined,
       onChange: (data) => {
         rememberSettings(node, data);
@@ -2426,7 +2457,12 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
             : node.data.presetId === "quick-reskin" || isPixelWorkflow || node.data.sourceInput || node.data.presetId === "continuous-sequence" || node.data.presetId === "consistent-sequence" ? imageModels.filter((model) => model.supportsReferenceImage && model.maxReferenceImages !== 0) : imageModels,
           ...(node.data.quickReskinMode === "person-clothing" ? { slotLabels: [t("assetCanvasTemplates.quickReskinPerson"), t("assetCanvasTemplates.quickReskinClothing")] } : {}),
           backgroundRemovalModels, providers: imageProviders, onUploadSourceImage: (file) => void uploadSourceImage(node, file), onSetSourceFile: (file) => void setSourceFile(node, file) } satisfies ImageNodeRuntime }
-        : { ...node.data, videoRuntime: { ...referenceRuntime, models: videoModels, providers: videoProviders } satisfies VideoNodeRuntime },
+        : { ...node.data, videoRuntime: {
+          ...referenceRuntime,
+          models: videoModels,
+          providers: videoProviders,
+          onResume: nodeJob?.resumeAvailable && storage.resume ? () => void resumeCanvasJob(node.id, nodeJob) : undefined,
+        } satisfies VideoNodeRuntime },
     };
   });
 
@@ -2691,7 +2727,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       {folderPrompt ? createPortal(<FolderImportDialog folders={folderPrompt.folders} onAnswer={folderPrompt.answer} />, window.document.body) : null}
       {generationPanel === "queue" ? <CanvasGenerationQueue nodes={queueNodes()} selectedIds={selectedNodes.map((node) => node.id)} active={queueActive} available={!batchExecuting && !closing} progress={queueProgress}
         onClose={() => setGenerationPanel(undefined)} onStart={executeQueue} onStop={() => batchRun.current?.abort()} /> : null}
-      {generationPanel === "history" ? <CanvasSubmissionHistory projectId={project.id} onClose={() => setGenerationPanel(undefined)} /> : null}
+      {generationPanel === "history" ? <CanvasSubmissionHistory key={project.id} projectId={project.id} onClose={() => setGenerationPanel(undefined)} /> : null}
       {batchSourceId ? <MediaPicker title={t("assetCanvas.batchTitle")} projectId={project.id} accept={isBatchImage}
         multiple={{ min: 2, max: 10, action: (count) => t("assetCanvas.batchAction", { count, runs: count * canvasDownstream(boardNodes, batchSourceId).filter(canvasNodeRuns).length }), onSubmit: (picked) => {
           const source = batchSourceId;

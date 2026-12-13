@@ -1,7 +1,8 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { inspectMediaTaskJournal, mediaTaskJournal } from "../src/daemon/media-task-journal.js";
 import { minimaxModel } from "../src/daemon/minimax-models.js";
 import { MinimaxProvider } from "../src/daemon/minimax-provider.js";
 
@@ -91,6 +92,39 @@ describe("Minimax provider", () => {
       .mockResolvedValueOnce(Response.json({ task: { status: "failed", error: { message: "Model is not activated" } } }));
     await expect(new MinimaxProvider("minimax-video-cn", () => "key", failedRequest, 0).generate(model, { prompt: "test", model }))
       .rejects.toMatchObject({ message: "Model is not activated", statusCode: 400 });
+  });
+
+  it("reuses the accepted H3 task after a status connection failure and clears a terminal task", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-minimax-recovery-"));
+    const recoveryId = "h3-recovery";
+    const endpoint = "https://api.minimax.cn/v2";
+    const taskUrl = endpoint + "/query/video_generation/mm-recorded";
+    const model = minimaxModel("minimax-video-cn", "MiniMax-H3")!;
+    const input = { prompt: "A train reaches the platform", model };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ task_id: "mm-recorded" }))
+      .mockImplementationOnce(async () => {
+        expect(await inspectMediaTaskJournal(directory, recoveryId)).toBe("task-recorded");
+        throw new Error("Simulated connection failure");
+      })
+      .mockResolvedValueOnce(Response.json({ task: { status: "failed", error: { message: "Task was rejected" } } }));
+    try {
+      const provider = new MinimaxProvider("minimax-video-cn", () => "mm-key", request, 0);
+      await expect(provider.generate(model, input, undefined, { journal: await mediaTaskJournal(directory, recoveryId) }))
+        .rejects.toMatchObject({ statusCode: 502 });
+      const restarted = new MinimaxProvider("minimax-video-cn", () => "mm-key", request, 0);
+      await expect(restarted.generate(model, input, undefined, {
+        journal: await mediaTaskJournal(directory, recoveryId, { resumeOnly: true }), resumeOnly: true,
+      })).rejects.toMatchObject({ message: "Task was rejected" });
+      expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint + "/video_generation", taskUrl, taskUrl]);
+      expect(await inspectMediaTaskJournal(directory, recoveryId)).toBe("missing");
+      await expect(restarted.generate(model, input, undefined, {
+        journal: await mediaTaskJournal(directory, recoveryId, { resumeOnly: true }), resumeOnly: true,
+      })).rejects.toMatchObject({ statusCode: 409 });
+      expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it.each([

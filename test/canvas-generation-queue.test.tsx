@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAssetCanvasDocument, createAssetGenerationNode } from "../src/shared/asset-canvas.js";
 import type { ProjectState, ToolJob } from "../src/shared/contracts.js";
 import { CanvasBoardEditor } from "../src/renderer/asset-canvas-workspace.js";
-import { listCanvasJobs } from "../src/renderer/canvas-api.js";
+import { listCanvasJobs, resumeCanvasVideo } from "../src/renderer/canvas-api.js";
 import { submissionCsv } from "../src/renderer/canvas-submission-history.js";
 import type { CanvasBoardStorage } from "../src/renderer/canvas-board-storage.js";
 import type { CanvasDocuments } from "../src/renderer/canvas-document-node.js";
@@ -28,10 +28,16 @@ vi.mock("../src/renderer/model-selector.js", async (original) => ({
   ...(await original<typeof import("../src/renderer/model-selector.js")>()),
   useAgentModels: () => ({ models: [], status: "ready" }),
 }));
-vi.mock("../src/renderer/canvas-sync.js", () => ({ followCanvasChanges: () => () => {} }));
+vi.mock("../src/renderer/canvas-sync.js", () => ({
+  followCanvasChanges: (_project: string, _scope: string, refresh: () => Promise<void>) => {
+    void refresh();
+    return () => {};
+  },
+}));
 vi.mock("../src/renderer/canvas-api.js", async (original) => ({
   ...(await original<typeof import("../src/renderer/canvas-api.js")>()),
   listCanvasJobs: vi.fn(async () => []),
+  resumeCanvasVideo: vi.fn(),
 }));
 vi.mock("../src/renderer/api.js", async (original) => ({
   ...(await original<typeof import("../src/renderer/api.js")>()),
@@ -128,4 +134,19 @@ it("shows current project task records and filters them by status", async () => 
   await act(async () => { status.value = "failed"; status.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(document.body.textContent).toContain("Failed cloud render");
   expect(document.body.textContent).not.toContain("Local preview");
+});
+
+it("checks a timed-out video task from submission history without starting a generation", async () => {
+  const expired: ToolJob = { ...job("saved-h3", "failed"), toolId: "generate-video", resumeAvailable: true };
+  const running: ToolJob = { ...job(expired.id, "running"), toolId: "generate-video" };
+  vi.mocked(listCanvasJobs).mockResolvedValueOnce([expired, job("ordinary-failure", "failed")]).mockResolvedValueOnce([running]);
+  vi.mocked(resumeCanvasVideo).mockResolvedValueOnce(running);
+  await click("Submission history");
+  const actions = [...document.body.querySelectorAll("button")].filter((item) => item.textContent === "Check existing video task");
+  expect(actions).toHaveLength(1);
+  await click("Check existing video task");
+  expect(resumeCanvasVideo).toHaveBeenCalledExactlyOnceWith("project", expired.id);
+  expect(generate).not.toHaveBeenCalled();
+  expect(button("Check existing video task")).toBeUndefined();
+  expect(document.querySelector(".canvas-job-history-row")?.textContent).toContain("Running");
 });

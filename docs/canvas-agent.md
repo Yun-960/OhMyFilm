@@ -170,6 +170,14 @@ and a generation answers 409 with `code: "no_text_model"`. A failure the
 person fixes themselves (signed out, quota, rate limit, access, setup) carries
 `errorCode`, the code chat uses (`src/daemon/agent-errors.ts`), and the canvas
 shows chat's wording for it.
+When a video provider returns a task ID, supported adapters save it locally
+before polling. If the local wait expires or OhMyFilm closes, open the video
+node or **Submission history** and select **Check existing video task**
+(`POST /projects/:projectId/canvas/jobs/:jobId/resume`). The action checks the
+original task and downloads its result when ready. It remains available after
+reopening the project as long as a provider receipt exists. Keep the original
+provider connection and account available. **Generate** starts a new job.
+
 Each canvas job records `upstream`, what every node it read gave when it
 started (`asset:<id>`, or a hash of the text). A node whose last finished run
 read something that has changed since, and every node after it that made

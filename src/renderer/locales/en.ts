@@ -4020,6 +4020,8 @@ const en = {
     mute: "Mute {{label}}",
     polys: "{{value}} polys",
     cancelGeneration: "Cancel generation",
+    resumeVideoTask: "Check existing video task",
+    resumeVideoTaskFailed: "Couldn't check the video task",
     addNode: "Add node",
     uploading: "Uploading...",
     upload: "Upload",

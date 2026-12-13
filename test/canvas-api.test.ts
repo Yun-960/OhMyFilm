@@ -1,9 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { generateCanvasDocument, generateCanvasText, generateCanvasTable, getCanvasBoard, runCanvasMedia } from "../src/renderer/canvas-api.js";
+import { generateCanvasDocument, generateCanvasText, generateCanvasTable, getCanvasBoard, resumeCanvasVideo, runCanvasMedia } from "../src/renderer/canvas-api.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("canvas generation API", () => {
+  it("continues a saved video job by ID without sending a generation input", async () => {
+    vi.stubGlobal("window", {});
+    const fetchMock = vi.fn(async (_url: string, _options?: RequestInit) => Response.json({ id: "previous/job", status: "running" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(resumeCanvasVideo("film project", "previous/job")).resolves.toMatchObject({ status: "running" });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/projects/film%20project/canvas/jobs/previous%2Fjob/resume", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBeUndefined();
+  });
+
   it("sends selected reasoning for both text and Markdown generation", async () => {
     vi.stubGlobal("window", {});
     const fetchMock = vi.fn(async () => Response.json({ text: "Rules" }));

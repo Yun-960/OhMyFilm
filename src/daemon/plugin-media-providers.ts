@@ -1229,7 +1229,8 @@ export class PluginMediaProviders {
         // A failed check or local stop does not prove that the remote task ended.
         // Retain ownership even if cancel is missing, fails, or races completion.
         keep = true;
-        if ((stopped.aborted || !journal) && !options.preserveTaskOnStop) {
+        const videoWaitExpired = kind === "video" && journal && deadline.aborted && stopped.reason === deadline.reason;
+        if ((stopped.aborted || !journal) && !options.preserveTaskOnStop && !videoWaitExpired) {
           // Non-journaled operations retain their existing cleanup on failure.
           // Hold the journal lease until this bounded attempt finishes, so a
           // retry cannot race a detached cancellation of the same remote task.

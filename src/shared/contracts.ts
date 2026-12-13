@@ -1585,6 +1585,8 @@ export interface ToolJob {
   context?: ToolJobContext;
   run?: ToolRun;
   error?: string;
+  /** A confirmed remote video task can still be queried after the local wait ended. */
+  resumeAvailable?: true;
   /** A canvas run: what each source node gave when it started, by node id (see `canvas-chains.ts`). */
   upstream?: Record<string, string>;
 }

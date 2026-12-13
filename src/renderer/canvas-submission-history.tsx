@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ToolJob } from "../shared/contracts.js";
-import { listCanvasJobs } from "./canvas-api.js";
+import { listCanvasJobs, resumeCanvasVideo } from "./canvas-api.js";
+import { followCanvasChanges } from "./canvas-sync.js";
 import { t } from "./i18n.js";
 import { downloadAssetBlob } from "./media-assets.js";
 import { Alert, Button, Dialog, Field, Input, Loading } from "./ui/index.js";
@@ -12,18 +13,39 @@ const FILTERS = ["all", "running", "succeeded", "failed", "cancelled"] as const;
 export function CanvasSubmissionHistory({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const [jobs, setJobs] = useState<ToolJob[]>();
   const [error, setError] = useState<string>();
+  const [resumeError, setResumeError] = useState<string>();
+  const [resuming, setResuming] = useState<string>();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<typeof FILTERS[number]>("all");
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
-    setError(undefined);
-    void listCanvasJobs(projectId).then((entries) => {
-      if (active) setJobs([...entries].sort((left, right) => right.createdAt.localeCompare(left.createdAt)));
-    }).catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
-    return () => { active = false; };
+    const stop = followCanvasChanges(projectId, "jobs", async () => {
+      try {
+        const entries = await listCanvasJobs(projectId);
+        if (!active) return;
+        setJobs([...entries].sort((left, right) => right.createdAt.localeCompare(left.createdAt)));
+        setError(undefined);
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    });
+    return () => { active = false; stop(); };
   }, [projectId, revision]);
+
+  async function resume(jobId: string): Promise<void> {
+    setResuming(jobId);
+    setResumeError(undefined);
+    try {
+      await resumeCanvasVideo(projectId, jobId);
+      setRevision((value) => value + 1);
+    } catch (cause) {
+      setResumeError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setResuming(undefined);
+    }
+  }
 
   const needle = query.trim().toLocaleLowerCase();
   const filtered = jobs?.filter((job) => (status === "all" || status === job.status) &&
@@ -43,10 +65,12 @@ export function CanvasSubmissionHistory({ projectId, onClose }: { projectId: str
       </select>}</Field>
     </div>
     {error ? <Alert tone="danger" title={t("assetCanvas.submissionHistory.loadFailed")}>{error}</Alert> : null}
+    {resumeError ? <Alert tone="danger" title={t("assetCanvas.resumeVideoTaskFailed")}>{resumeError}</Alert> : null}
     {!jobs && !error ? <Loading /> : null}
     {filtered.length ? <ul className="canvas-job-list">{filtered.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((job) => <li className="canvas-job-history-row" key={job.id}>
       <div className="canvas-job-node"><span><strong>{job.title}</strong><small>{job.createdAt} · {job.model ? `${job.model.provider}/${job.model.id}` : job.toolId}</small><small>{job.id}</small>{job.error ? <small>{job.error}</small> : null}</span></div>
       <span>{t(`assetCanvas.generationQueue.status.${job.status}`)}</span>
+      {job.resumeAvailable ? <Button size="sm" disabled={Boolean(resuming)} onClick={() => void resume(job.id)}>{t("assetCanvas.resumeVideoTask")}</Button> : null}
     </li>)}</ul> : jobs ? <p>{t("assetCanvas.submissionHistory.empty")}</p> : null}
     {pageCount > 1 ? <div className="canvas-job-controls">
       <Button size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>{t("assetCanvas.submissionHistory.previous")}</Button>

@@ -25,9 +25,12 @@ import { isMinimaxProviderId, MINIMAX_PROVIDER_IDS, MINIMAX_PROVIDERS, minimaxMo
 import type { PluginMediaProviders } from "./plugin-media-providers.js";
 import type { MediaTaskJournal } from "./media-task-journal.js";
 import { DashScopeVideoProvider } from "./dashscope-video-provider.js";
+import { rejectedVideoSubmission, videoTaskId, videoTaskRequestIdentity, videoTaskTicket } from "./video-task-recovery.js";
 
 const MAX_WAIT_MS = 15 * 60_000;
 const POLL_INTERVAL_MS = 5_000;
+type OpenRouterTicket = { id: string; pollingUrl: string };
+type RecoverableVideoOptions = VideoGenerationOptions & { resumeOnly?: boolean };
 
 export class ProviderVideos implements VideoGenerator {
   constructor(
@@ -118,17 +121,30 @@ export class ProviderVideos implements VideoGenerator {
   }
 
   async supportsResume(model: VideoModelRef): Promise<boolean> {
-    if (model.provider.startsWith("plugin.")) return true;
+    if (model.provider.startsWith("plugin.") || this.#isDirectRecoveryProvider(model)) return true;
+    const protocol = await this.#customVideoProtocol(model);
+    return protocol === "dashscope-video" || protocol === "openrouter-videos";
+  }
+
+  async supportsResumeWithoutReferences(model: VideoModelRef): Promise<boolean> {
+    return this.#isDirectRecoveryProvider(model) || await this.#customVideoProtocol(model) === "openrouter-videos";
+  }
+
+  #isDirectRecoveryProvider(model: VideoModelRef): boolean {
+    return model.provider === "openrouter" ||
+      (isMinimaxProviderId(model.provider) && !this.options.minimaxSettingsMigrated && !!minimaxModel(model.provider, model.id));
+  }
+
+  async #customVideoProtocol(model: VideoModelRef) {
     const providers = await this.options.customProviders?.() ?? [];
-    return providers.some((provider) => provider.id === model.provider && provider.models.some((candidate) =>
-      candidate.id === model.id && candidate.usages?.video?.protocol === "dashscope-video"));
+    return providers.find((provider) => provider.id === model.provider)?.models.find(({ id }) => id === model.id)?.usages?.video?.protocol;
   }
 
   async resume(input: VideoGenerationInput, signal: AbortSignal | undefined, journal: MediaTaskJournal): Promise<GeneratedVideo> {
     return this.generate(input, signal, { journal, resumeOnly: true });
   }
 
-  async generate(input: VideoGenerationInput, signal?: AbortSignal, options: VideoGenerationOptions & { resumeOnly?: boolean } = {}): Promise<GeneratedVideo> {
+  async generate(input: VideoGenerationInput, signal?: AbortSignal, options: RecoverableVideoOptions = {}): Promise<GeneratedVideo> {
     input = { ...input, model: input.model ?? this.options.defaultModel?.() };
     if (this.options.seedanceSettingsMigrated && input.model && isSeedanceProviderId(input.model.provider)) throw new VideoGenerationError(SEEDANCE_RETIRED_PROVIDER, 409);
     if (this.options.minimaxSettingsMigrated && input.model && isMinimaxProviderId(input.model.provider)) throw new VideoGenerationError(MINIMAX_RETIRED_PROVIDER, 409);
@@ -140,11 +156,11 @@ export class ProviderVideos implements VideoGenerator {
     }
     const custom = (await this.options.customProviders?.() ?? []).find((provider) => provider.id === input.model?.provider);
     if (custom) {
-      const selected = custom.models.find((model) => model.id === input.model?.id && !custom.hiddenModelIds.includes(model.id));
+      const selected = custom.models.find((model) => model.id === input.model?.id && (options.resumeOnly || !custom.hiddenModelIds.includes(model.id)));
       const model = selected && customVideoModel(custom, selected);
       const config = selected?.usages?.video;
       if (!model || !config) throw new VideoGenerationError("The selected video model is not available", 503);
-      if (options.resumeOnly && config.protocol !== "dashscope-video") throw new VideoGenerationError("This model cannot resume a recorded video task", 409);
+      if (options.resumeOnly && config.protocol === "seedance") throw new VideoGenerationError("This model cannot resume a recorded video task", 409);
       if (input.generateAudio !== undefined && !model.supportsGenerateAudio) throw new VideoGenerationError("The selected video model does not support an audio generation option", 400);
       const runtime = await this.runtime();
       if (!runtime.hasConfiguredAuth(custom.id)) throw new VideoGenerationError("Video generation is not configured", 503);
@@ -152,17 +168,17 @@ export class ProviderVideos implements VideoGenerator {
       if (config.protocol === "dashscope-video") return new DashScopeVideoProvider(this.request).generate(source, model, input, signal, options.journal);
       if (config.protocol === "seedance") return new SeedanceProvider("volcengine-ark", () => source.apiKey, this.request, undefined, undefined,
         { name: custom.name, baseUrl: source.baseUrl, headers: source.headers, authentication: source.authentication }).generate(model, input, signal);
-      return this.#generateOpenRouter({ ...source, headers: source.headers ?? {} }, model, input, signal);
+      return this.#generateOpenRouter({ ...source, headers: source.headers ?? {} }, input, signal, options, model);
     }
-    if (options.resumeOnly) throw new VideoGenerationError("This model cannot resume a recorded video task", 409);
     if (input.generateAudio !== undefined) throw new VideoGenerationError("The selected video model does not support an audio generation option", 400);
     if (input.model && isMinimaxProviderId(input.model.provider)) {
       const providerId = input.model.provider;
       const model = minimaxModel(providerId, input.model.id);
       if (!model) throw new VideoGenerationError("The selected video model is not available", 503);
       return new MinimaxProvider(providerId, () => this.options.minimaxApiKey?.(providerId), this.request)
-        .generate(model, input, signal);
+        .generate(model, input, signal, options);
     }
+    if (options.resumeOnly && input.model?.provider !== "openrouter") throw new VideoGenerationError("This model cannot resume a recorded video task", 409);
     if (input.model && isSeedanceProviderId(input.model.provider)) {
       const providerId = input.model.provider;
       const model = seedanceModel(providerId, input.model.id);
@@ -173,69 +189,132 @@ export class ProviderVideos implements VideoGenerator {
     const runtime = await this.runtime();
     const source = await resolveOpenRouterMediaSource(runtime, signal);
     if (source) {
+      if (options.resumeOnly) return this.#generateOpenRouter(source, input, signal, options);
       const models = await listOpenRouterVideoModels(source, this.request, signal);
       const model = models.find((candidate) => sameModel(candidate, input.model));
-      if (model) return this.#generateOpenRouter(source, model, input, signal);
+      if (model) return this.#generateOpenRouter(source, input, signal, options, model);
     }
     throw new VideoGenerationError("The selected video model is not available", 503);
   }
 
-  async #generateOpenRouter(source: OpenRouterMediaSource, model: VideoModel, input: VideoGenerationInput, signal?: AbortSignal): Promise<GeneratedVideo> {
-    const duration = input.duration ?? model.durations[0]!;
-    const resolution = input.resolution ?? model.resolutions[0]!;
-    const aspectRatio = input.aspectRatio ?? model.aspectRatios[0]!;
-    if (!model.durations.includes(duration)) throw new VideoGenerationError("Video duration is not supported by the selected model", 400);
-    if (!model.resolutions.includes(resolution)) throw new VideoGenerationError("Video resolution is not supported by the selected model", 400);
-    if (!model.aspectRatios.includes(aspectRatio)) throw new VideoGenerationError("Video aspect ratio is not supported by the selected model", 400);
-    const references = input.references ?? [];
-    const mode = input.referenceMode ?? model.imageReferenceMode ?? "reference";
-    if (!(model.referenceModes ?? [model.imageReferenceMode ?? "reference"]).includes(mode)) throw new VideoGenerationError("The selected video model does not support this reference mode", 400);
-    if (references.some((reference) => reference.type !== "image")) {
-      throw new VideoGenerationError("OpenRouter video generation currently supports image references only", 400);
+  async #generateOpenRouter(source: OpenRouterMediaSource, input: VideoGenerationInput, signal: AbortSignal | undefined,
+    { journal, resumeOnly = false }: RecoverableVideoOptions, model?: VideoModel): Promise<GeneratedVideo> {
+    const identity = { adapter: "openrouter-videos", endpoint: source.baseUrl, apiKey: source.apiKey,
+      headers: Object.entries(source.headers).sort(), authentication: source.authentication, request: videoTaskRequestIdentity(input) };
+    try {
+      const ticket = await videoTaskTicket(journal, identity, resumeOnly, openRouterTicket, () => {
+        if (!model) throw new VideoGenerationError("The selected video model is not available", 503);
+        return this.#submitOpenRouter(source, model, input, signal, journal);
+      });
+      return await this.#pollOpenRouter(source, ticket, signal, journal);
+    } finally {
+      journal?.release();
     }
-    const maxReferences = mode === "frame" ? Math.min(2, model.maxImageReferences) : model.maxImageReferences;
-    if (references.length > maxReferences) {
-      throw new VideoGenerationError(`The selected video model supports up to ${maxReferences} reference images`, 400);
+  }
+
+  async #submitOpenRouter(source: OpenRouterMediaSource, model: VideoModel, input: VideoGenerationInput, signal?: AbortSignal,
+    journal?: MediaTaskJournal): Promise<OpenRouterTicket> {
+    let body;
+    try {
+      body = await openRouterVideoBody(model, input);
+      signal?.throwIfAborted();
+    } catch (cause) {
+      // No submission occurred; a user can correct the input and retry.
+      await journal?.clear();
+      throw cause;
     }
-    const referenceItems = await Promise.all(references.map(referenceItem));
-    const referencePayload = mode === "frame" && referenceItems.length
-      ? { frame_images: referenceItems.slice(0, 2).map((reference, index) => ({ ...reference, frame_type: index === 0 ? "first_frame" : "last_frame" })) }
-      : referenceItems.length ? { input_references: referenceItems } : {};
-    const created = await json(await this.request(`${source.baseUrl}/videos`, {
+    const response = await this.request(`${source.baseUrl}/videos`, {
       method: "POST",
       headers: openRouterHeaders(source, true),
-      body: JSON.stringify({
-        model: model.id,
-        prompt: input.prompt,
-        duration,
-        resolution,
-        aspect_ratio: aspectRatio,
-        ...referencePayload,
-      }),
+      body,
       signal,
-    }), "OpenRouter video generation request failed");
-    const requestId = string(created.id);
-    const pollingUrl = httpUrl(created.polling_url) ?? (requestId ? `${source.baseUrl}/videos/${encodeURIComponent(requestId)}` : undefined);
+    });
+    if (rejectedVideoSubmission(response.status)) await journal?.clear();
+    const created = await json(response, "OpenRouter video generation request failed");
+    const requestId = videoTaskId(created.id);
+    const pollingUrl = httpUrl(created.polling_url, `${source.baseUrl.replace(/\/$/, "")}/`)
+      ?? (requestId ? `${source.baseUrl}/videos/${encodeURIComponent(requestId)}` : undefined);
     if (!requestId || !pollingUrl) throw new VideoGenerationError("OpenRouter returned no video job ID");
-
-    const deadline = Date.now() + MAX_WAIT_MS;
-    while (Date.now() < deadline) {
-      signal?.throwIfAborted();
-      const status = await json(await this.request(pollingUrl, { headers: new URL(pollingUrl).origin === new URL(source.baseUrl).origin ? openRouterHeaders(source) : {}, signal }), "OpenRouter video status request failed");
-      const state = string(status.status)?.toLowerCase();
-      if (state === "completed" || state === "succeeded" || state === "success") {
-        const contentUrl = firstHttpUrl(status.unsigned_urls) ?? httpUrl(status.content_url) ?? `${source.baseUrl}/videos/${encodeURIComponent(requestId)}/content`;
-        const content = await this.request(contentUrl, { headers: new URL(contentUrl).origin === new URL(source.baseUrl).origin ? openRouterHeaders(source) : {}, signal });
-        if (!content.ok) throw new VideoGenerationError(`OpenRouter video download failed (${content.status})`, content.status);
-        return { bytes: Buffer.from(await content.arrayBuffer()), mediaType: "video/mp4", requestId };
-      }
-      if (state === "failed" || state === "failure" || state === "error" || state === "expired" || state === "cancelled") {
-        throw new VideoGenerationError(errorMessage(status.error) ?? `OpenRouter video generation ${state}`);
-      }
-      await delay(POLL_INTERVAL_MS, signal);
-    }
-    throw new VideoGenerationError("OpenRouter video generation timed out", 504);
+    return { id: requestId, pollingUrl };
   }
+
+  async #pollOpenRouter(source: OpenRouterMediaSource, { id, pollingUrl }: OpenRouterTicket, signal?: AbortSignal,
+    journal?: MediaTaskJournal): Promise<GeneratedVideo> {
+    const deadline = AbortSignal.timeout(MAX_WAIT_MS);
+    const workSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const get = (url: string) => getOpenRouterVideoResponse(this.request, source, url, workSignal);
+    try {
+      while (true) {
+        workSignal.throwIfAborted();
+        const status = await json(await get(pollingUrl), "OpenRouter video status request failed");
+        const state = string(status.status)?.toLowerCase();
+        if (state === "completed" || state === "succeeded" || state === "success") {
+          const contentUrl = firstHttpUrl(status.unsigned_urls) ?? httpUrl(status.content_url) ?? `${source.baseUrl}/videos/${encodeURIComponent(id)}/content`;
+          const content = await get(contentUrl);
+          if (!content.ok) throw new VideoGenerationError(`OpenRouter video download failed (${content.status})`, content.status);
+          return { bytes: Buffer.from(await content.arrayBuffer()), mediaType: "video/mp4", requestId: id };
+        }
+        if (state && ["failed", "failure", "error", "expired", "cancelled", "canceled", "rejected"].includes(state)) {
+          await journal?.clear();
+          throw new VideoGenerationError(errorMessage(status.error) ?? `OpenRouter video generation ${state}`);
+        }
+        await delay(POLL_INTERVAL_MS, workSignal);
+      }
+    } catch (cause) {
+      signal?.throwIfAborted();
+      if (deadline.aborted) throw new VideoGenerationError("OpenRouter video polling timed out", 504);
+      throw cause;
+    }
+  }
+}
+
+async function getOpenRouterVideoResponse(request: typeof fetch, source: OpenRouterMediaSource, initialUrl: string, signal: AbortSignal): Promise<Response> {
+  const origin = new URL(source.baseUrl).origin;
+  let url = initialUrl;
+  for (let redirects = 0; redirects <= 20; redirects++) {
+    const headers = new URL(url).origin === origin ? openRouterHeaders(source) : undefined;
+    const response = await request(url, { headers, redirect: "manual", signal });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get("location");
+    const destination = location && URL.parse(location, url);
+    const next = destination && httpUrl(destination.href);
+    if (!next) return response;
+    await response.body?.cancel();
+    url = next;
+  }
+  throw new VideoGenerationError("OpenRouter video request has too many redirects");
+}
+
+async function openRouterVideoBody(model: VideoModel, input: VideoGenerationInput): Promise<string> {
+  const duration = input.duration ?? model.durations[0]!;
+  const resolution = input.resolution ?? model.resolutions[0]!;
+  const aspectRatio = input.aspectRatio ?? model.aspectRatios[0]!;
+  if (!model.durations.includes(duration)) throw new VideoGenerationError("Video duration is not supported by the selected model", 400);
+  if (!model.resolutions.includes(resolution)) throw new VideoGenerationError("Video resolution is not supported by the selected model", 400);
+  if (!model.aspectRatios.includes(aspectRatio)) throw new VideoGenerationError("Video aspect ratio is not supported by the selected model", 400);
+  const references = input.references ?? [];
+  const mode = input.referenceMode ?? model.imageReferenceMode ?? "reference";
+  if (!(model.referenceModes ?? [model.imageReferenceMode ?? "reference"]).includes(mode)) throw new VideoGenerationError("The selected video model does not support this reference mode", 400);
+  if (references.some((reference) => reference.type !== "image")) {
+    throw new VideoGenerationError("OpenRouter video generation currently supports image references only", 400);
+  }
+  const maxReferences = mode === "frame" ? Math.min(2, model.maxImageReferences) : model.maxImageReferences;
+  if (references.length > maxReferences) {
+    throw new VideoGenerationError(`The selected video model supports up to ${maxReferences} reference images`, 400);
+  }
+  const referenceItems = await Promise.all(references.map(referenceItem));
+  const referencePayload = mode === "frame" && referenceItems.length
+    ? { frame_images: referenceItems.map((reference, index) => ({ ...reference, frame_type: index === 0 ? "first_frame" : "last_frame" })) }
+    : referenceItems.length ? { input_references: referenceItems } : {};
+  return JSON.stringify({ model: model.id, prompt: input.prompt, duration, resolution, aspect_ratio: aspectRatio, ...referencePayload });
+}
+
+function openRouterTicket(value: unknown): OpenRouterTicket | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { id, pollingUrl } = value as Partial<OpenRouterTicket>;
+  const taskId = videoTaskId(id);
+  const url = httpUrl(pollingUrl);
+  return taskId && url ? { id: taskId, pollingUrl: url } : undefined;
 }
 
 function sameModel(left: VideoModelRef | undefined, right: VideoModelRef | undefined): boolean {
@@ -266,12 +345,15 @@ function errorMessage(value: unknown): string | undefined {
 }
 
 function firstHttpUrl(value: unknown): string | undefined {
-  return Array.isArray(value) ? value.map(httpUrl).find(Boolean) : undefined;
+  return Array.isArray(value) ? value.map(item => httpUrl(item)).find(Boolean) : undefined;
 }
 
-function httpUrl(value: unknown): string | undefined {
+function httpUrl(value: unknown, base?: string): string | undefined {
   const candidate = string(value);
-  return candidate && /^https?:\/\//.test(candidate) ? candidate : undefined;
+  if (!candidate || candidate.length > 8192 || (!base && !/^https?:\/\//.test(candidate))) return undefined;
+  const url = URL.parse(candidate, base);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return undefined;
+  return base ? url.href : candidate;
 }
 
 function string(value: unknown): string | undefined {

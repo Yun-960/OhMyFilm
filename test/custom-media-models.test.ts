@@ -1,5 +1,5 @@
 import { TEST_GLB } from "./model3d-fixture.js";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -8,7 +8,8 @@ import { createApp } from "../src/daemon/app.js";
 import { ProjectManager } from "../src/daemon/projects.js";
 import { ProviderModelSettingsStore } from "../src/daemon/provider-model-settings.js";
 import { defaultImageSettings, defaultModel3DSettings, defaultVideoSettings } from "../src/shared/custom-models.js";
-import type { CustomProviderModel, SaveCustomProviderRequest, ToolId } from "../src/shared/contracts.js";
+import type { CustomProviderModel, ProjectState, SaveCustomProviderRequest, ToolId, ToolJob } from "../src/shared/contracts.js";
+import type { CanvasBoardDetail } from "../src/shared/canvas-workspace.js";
 import { wavFixture } from "./audio-fixtures.js";
 import { canvasReference, generateOnCanvas, TINY_PNG } from "./canvas-generation.js";
 
@@ -30,15 +31,19 @@ async function fixture(request: typeof fetch = vi.fn(async () => Response.json({
   // This suite exercises only its simulated HTTP providers, regardless of local CLI logins.
   await writeFile(path.join(directory, "agent-runtimes.json"), JSON.stringify({ runtimes: { "codex-cli": { binaryPath: path.join(directory, "missing-codex") } } }));
   const runtime = await ModelRuntime.create({ authPath: path.join(directory, "auth.json"), modelsPath: path.join(directory, "models.json"), modelsStorePath: path.join(directory, "catalog.json"), allowModelNetwork: false });
-  const app = createApp({ dataDirectory: directory, piAgentDirectory: directory, createModelRuntime: async () => runtime,
-    imageFetch: request, videoFetch: request, audioFetch: request, model3DFetch: request, modelDiscoveryFetch: request });
-  apps.push(app);
+  const openApp = () => {
+    const app = createApp({ dataDirectory: directory, piAgentDirectory: directory, createModelRuntime: async () => runtime,
+      imageFetch: request, videoFetch: request, audioFetch: request, model3DFetch: request, modelDiscoveryFetch: request });
+    apps.push(app);
+    return app;
+  };
+  const app = openApp();
   const save = async (models: CustomProviderModel[], overrides: Partial<SaveCustomProviderRequest> = {}) => {
     const result = await app.inject({ method: "POST", url: "/settings/models/providers/custom", payload: { ...connection, modelConfigurationVersion: 2, models, ...overrides } });
     expect(result.statusCode, result.body).toBe(201);
     return result.json() as { id: string };
   };
-  return { app, runtime, directory, save };
+  return { app, runtime, directory, save, openApp };
 }
 /** Generates on a canvas node from a tool-shaped request; inline images become references on its canvas. */
 async function start(app: ReturnType<typeof createApp>, tool: ToolId, { projectId, nodeId: _, imageModel, images, ...data }: Record<string, unknown>) {
@@ -181,6 +186,134 @@ describe("unified custom media models", () => {
       ? ["https://videos.test/api/contents/generations/tasks", "https://videos.test/api/contents/generations/tasks/video-job", "https://files.test/output.mp4"]
       : ["https://videos.test/api/videos", "https://videos.test/api/videos/video-job", "https://files.test/output.mp4"]);
     expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body)).model).toBe("custom-video");
+  });
+
+  it("continues a saved video provider task in the same canvas job after restarting", async () => {
+    const endpoint = "https://videos.test/api/videos", taskId = "h3-task-42", outputUrl = "https://files.test/output.mp4";
+    let pollFailures = 2;
+    const request = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url) === outputUrl) return new Response(Buffer.from("video"));
+      if (String(url) === endpoint && init?.method === "POST") return Response.json({ id: taskId });
+      expect(String(url)).toBe(`${endpoint}/${taskId}`);
+      if (pollFailures > 0) { pollFailures -= 1; throw new TypeError("Poll request lost its connection"); }
+      return Response.json({ status: "completed", unsigned_urls: [outputUrl] });
+    });
+    const { app, save, openApp, directory } = await fixture(request);
+    const { id } = await save([model("h3-video", { video: { ...defaultVideoSettings("openrouter-videos"), baseUrl: "https://videos.test/api" } })]);
+    const generation = await start(app, "generate-video", { prompt: "Original take", duration: 6, resolution: "720p", aspectRatio: "16:9", model: { provider: id, id: "h3-video" } });
+    const first = await generation.finished();
+    expect(first).toMatchObject({ status: "failed", resumeAvailable: true });
+    expect(first).not.toHaveProperty("recoveryId");
+    expect(first).not.toHaveProperty("videoRecovery");
+    expect(JSON.stringify(first)).not.toContain(taskId);
+    const journalDirectory = path.join(directory, "tools", "media-tasks");
+    const receipts = await readdir(journalDirectory);
+    expect(receipts).toHaveLength(1);
+    const receipt = await readFile(path.join(journalDirectory, receipts[0]!), "utf8");
+    expect(receipt).toContain(taskId);
+    expect(receipt).not.toContain(connection.apiKey);
+    await app.close();
+
+    const reopened = openApp(), base = `/projects/${generation.projectId}/canvas`;
+    const jobs = async () => (await reopened.inject(`${base}/jobs`)).json<ToolJob[]>();
+    expect(await jobs()).toEqual([first]);
+    const duplicate = await reopened.inject({ method: "POST", url: `/projects/${generation.projectId}/duplicate` });
+    expect(duplicate.statusCode, duplicate.body).toBe(201);
+    const copy = `/projects/${duplicate.json<{ id: string }>().id}/canvas`;
+    expect((await reopened.inject(`${copy}/jobs`)).json<ToolJob[]>()[0]).not.toHaveProperty("resumeAvailable");
+    expect((await reopened.inject({ method: "POST", url: `${copy}/jobs/${first.id}/resume` })).statusCode).toBe(409);
+    const boardUrl = `${base}/boards/${first.context!.boardId}`;
+    const detail = (await reopened.inject(boardUrl)).json<CanvasBoardDetail>();
+    const node = detail.board.nodes.find((item) => item.id === generation.nodeId);
+    if (node?.type !== "video") throw new Error("Expected a video generation node");
+    node.data.prompt = "Edited after submitting the original take";
+    const edited = await reopened.inject({ method: "PUT", url: boardUrl, payload: detail });
+    expect(edited.statusCode, edited.body).toBe(200);
+
+    const resume = () => reopened.inject({ method: "POST", url: `${base}/jobs/${first.id}/resume` });
+    for (const status of ["failed", "succeeded"]) {
+      const resumed = await resume();
+      expect(resumed.statusCode, resumed.body).toBe(202);
+      expect(resumed.json()).toMatchObject({ id: first.id, status: "running" });
+      await expect.poll(async () => (await jobs())[0]?.status).toBe(status);
+    }
+    const history = await jobs();
+    expect(history).toHaveLength(1);
+    expect(history[0]).not.toHaveProperty("resumeAvailable");
+    expect(history[0]?.run?.files[0]?.assetId).toEqual(expect.any(String));
+    const updated = (await reopened.inject(boardUrl)).json<CanvasBoardDetail>().board.nodes.find((item) => item.id === generation.nodeId);
+    expect(updated?.data).toMatchObject({ prompt: node.data.prompt, assetId: history[0]?.run?.files[0]?.assetId });
+    expect((await resume()).statusCode).toBe(409);
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([endpoint, `${endpoint}/${taskId}`, `${endpoint}/${taskId}`, `${endpoint}/${taskId}`, outputUrl]);
+  });
+
+  it("does not resume a provider task after the user explicitly cancels its canvas job", async () => {
+    let polling = false;
+    const request = vi.fn<typeof fetch>(async (_url, init) => {
+      if (init?.method === "POST") return Response.json({ id: "cancelled-h3-task" });
+      polling = true;
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }));
+    });
+    const { app, save, directory } = await fixture(request);
+    const { id } = await save([model("h3-video", { video: { ...defaultVideoSettings("openrouter-videos"), baseUrl: "https://videos.test/api" } })]);
+    const generation = await start(app, "generate-video", { prompt: "Cancel this take", duration: 6, resolution: "720p", aspectRatio: "16:9", model: { provider: id, id: "h3-video" } });
+    expect(generation.response.statusCode, generation.response.body).toBe(202);
+    const task = generation.response.json<ToolJob>();
+    await expect.poll(() => polling).toBe(true);
+    const job = `/projects/${generation.projectId}/canvas/jobs/${task.id}`;
+    const cancelled = await app.inject({ method: "POST", url: `${job}/cancel` });
+    expect(cancelled.statusCode, cancelled.body).toBe(200);
+    expect(cancelled.json()).toMatchObject({ status: "cancelled", error: expect.stringContaining("provider task may still be running") });
+    expect((await generation.finished()).resumeAvailable).toBeUndefined();
+    expect((await app.inject({ method: "POST", url: `${job}/resume` })).statusCode).toBe(409);
+    await expect.poll(async () => readdir(path.join(directory, "tools", "media-tasks"))).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the video receipt after a history write failure and preserves a newer node result", async () => {
+    let jobsFile: string;
+    let submissions = 0, firstDownloads = 0;
+    const outputs = "https://files.test/";
+    const request = vi.fn<typeof fetch>(async (url, init) => {
+      if (init?.method === "POST") return Response.json({ id: `h3-take-${++submissions}` });
+      const name = String(url).split("/").at(-1)!;
+      if (!String(url).startsWith(outputs)) return Response.json({ status: "completed", unsigned_urls: [`${outputs}${name}.mp4`] });
+      if (name === "h3-take-1.mp4" && firstDownloads++ === 0) {
+        await rename(jobsFile, `${jobsFile}.backup`);
+        await mkdir(jobsFile);
+      }
+      return new Response(Buffer.from(name));
+    });
+    const { app, save } = await fixture(request);
+    const { id } = await save([model("h3-video", { video: { ...defaultVideoSettings("openrouter-videos"), baseUrl: "https://videos.test/api" } })]);
+    const project = (await app.inject({ method: "POST", url: "/projects", payload: { name: "Video test", type: "asset-canvas" } })).json<ProjectState>();
+    jobsFile = path.join(project.workspacePath, "canvas", "jobs.json");
+    const generation = await start(app, "generate-video", {
+      projectId: project.id, prompt: "Store one take", duration: 6, resolution: "720p", aspectRatio: "16:9", model: { provider: id, id: "h3-video" },
+    });
+    const interrupted = await generation.finished();
+    expect(interrupted).toMatchObject({ status: "failed", resumeAvailable: true, assetId: expect.any(String) });
+    await rmdir(jobsFile);
+    await rename(`${jobsFile}.backup`, jobsFile);
+
+    const base = `/projects/${project.id}/canvas`;
+    const jobs = `${base}/jobs`;
+    const nodeUrl = `${base}/boards/${interrupted.context!.boardId}/nodes/${generation.nodeId}`;
+    const newer = await app.inject({ method: "POST", url: `${nodeUrl}/generate` });
+    expect(newer.statusCode, newer.body).toBe(202);
+    const newerId = newer.json<ToolJob>().id;
+    const getNewer = async () => (await app.inject(jobs)).json<ToolJob[]>().find((job) => job.id === newerId);
+    await expect.poll(async () => (await getNewer())?.status).toBe("succeeded");
+    const newerAsset = (await getNewer())?.run?.files[0]?.assetId;
+    expect(newerAsset).toEqual(expect.any(String));
+    expect(newerAsset).not.toBe(interrupted.assetId);
+
+    const resumed = await app.inject({ method: "POST", url: `${jobs}/${interrupted.id}/resume` });
+    expect(resumed.statusCode, resumed.body).toBe(202);
+    const stored = await generation.finished();
+    expect(stored).toMatchObject({ status: "succeeded", assetId: newerAsset, run: { files: [{ assetId: interrupted.assetId }] } });
+    expect((await readdir(path.join(project.workspacePath, ".ohmygame", "media"), { recursive: true })).filter((file) => file.endsWith(".mp4"))).toHaveLength(2);
+    expect(submissions).toBe(2);
   });
 
   it.each(["image-to-3d", "multi-image-to-3d"] as const)("runs a custom Meshy alias through %s with its configured polycount", async (operation) => {

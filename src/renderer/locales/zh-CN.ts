@@ -3955,6 +3955,8 @@ const zhCN: typeof en = {
     mute: "静音{{label}}",
     polys: "{{value}} 面",
     cancelGeneration: "取消生成",
+    resumeVideoTask: "继续查询原任务",
+    resumeVideoTaskFailed: "无法继续查询视频任务",
     addNode: "添加节点",
     uploading: "正在上传…",
     upload: "上传",

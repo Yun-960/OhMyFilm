@@ -166,6 +166,7 @@ export interface ImageNodeRuntime extends ReferenceMediaNodeRuntime {
 export interface VideoNodeRuntime extends ReferenceMediaNodeRuntime {
   models: VideoModel[];
   providers: MediaProviderStatus[];
+  onResume?: () => void;
 }
 
 export interface AudioNodeRuntime extends MediaNodeRuntime {

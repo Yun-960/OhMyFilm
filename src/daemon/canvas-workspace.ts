@@ -20,6 +20,7 @@ import { combineAssetCanvasPrompt, createAssetCanvasDocument, effectLibraryPromp
 import { canvasImagePresetPrompt } from "../shared/canvas-image-presets.js";
 import { resolveContinuousActionPrompt } from "../shared/canvas-character-tools.js";
 import { buildModel3DToolRequest } from "../shared/generation-config.js";
+import { isFilmVideoRecoveryInput, type FilmVideoRecoveryInput } from "../shared/film.js";
 import { getWorkspaceMedia } from "./workspace.js";
 import { createCanvasDocument, canvasDocumentPath, type CanvasDocumentDetail, type CanvasMarkdownDocument } from "../shared/canvas-document.js";
 import { isCanvasDocument } from "../shared/canvas-document-schema.js";
@@ -57,7 +58,7 @@ Canvas files are the source of truth in both Design and Asset Canvas. Use normal
 - Read actual image files with read when judging their appearance. A name, description, or generation prompt is not proof of what the image shows.
 - promptSource references a text or document node. Text and document nodes accept references to text, document, image, or image asset nodes as AI source material. images, references, and source declare dependencies; their canvas lines are derived. Do not duplicate these relationships in edges.
 - For background removal, use an image node with data.backgroundRemoval:true, an empty prompt, exactly one image reference, and a model from list_background_removal_models. Keep required resolution/aspectRatio fields for file compatibility; processing ignores them and preserves source dimensions and colors. Do not add a promptSource or image preset. Generate through generate_canvas_media for shared, resumable jobs. This is separate from prompted AI redraw cutout.
-- Resume a failed or cancelled media task through its saved job's Retry action. Calling generate_canvas_media again for a failed node creates new work, so do not use a new call to replace an uncertain paid task. Ordinary image recovery requires a provider that explicitly supports it.
+- Check a saved video job for a recorded provider task when local polling stops. The canvas can continue querying that task from generation history. Starting generation again sends a new request.
 - An audio node makes speech, sound effects or music; its model decides which. A model whose capabilities set readsText speaks the prompt word for word, and one that sets requiresVoice needs a voiceId from its provider's voice list; the others follow the prompt as a description. Options a model doesn't advertise are ignored. Generation metadata is saved beside the audio. Keep provider-specific credentials out of canvas files; select models by provider/id and only use options advertised by that model's capabilities.
 - To add local media, register its workspace-relative path in assets.json and reference its ID from an asset node or an existing generation node.
 - A file node points at any other project file by its project-relative path (data.path), such as a source file, font, archive or editor project; with directory: true it points at a folder whose structure matters, such as an asset pack. Files and folders imported on the canvas live under .ohmygame/media/files/. Read them in place; to use one in the game, copy it into the game's own files as with any media. Update the path if you move them.
@@ -294,11 +295,19 @@ export async function removeCanvasAssetReferences(workspace: string, assetIds: s
     }
   });
 }
-/** A job the app stopped by closing or quitting; the canvas has no retry, so the node is generated again. */
 const INTERRUPTED = "Generation interrupted. Generate again to start a new request.";
-type StoredJob = ToolJob & { recoveryId?: string; inputRevision?: string; pluginOutput?: string };
+const PROVIDER_INTERRUPTED = "Local polling stopped. Continue querying the saved provider task.";
+const STOPPED_LOCALLY = "Stopped waiting locally. The provider task may still be running.";
+const VIDEO_CANCELLED = "Stopped waiting locally and removed the saved video task. The provider task may still be running.";
+const MAX_CANVAS_JOB_HISTORY = 1000;
+type StoredJob = Omit<ToolJob, "resumeAvailable"> & {
+  recoveryId?: string;
+  inputRevision?: string;
+  pluginOutput?: string;
+  videoRecovery?: { projectId: string; request: FilmVideoRecoveryInput };
+};
 /** A job as history files may hold it: earlier versions also kept an unfinished job's input for retry. */
-type HistoricalJob = StoredJob & { input?: RunToolRequest; resuming?: true };
+type HistoricalJob = StoredJob & { input?: RunToolRequest; resuming?: true; resumeAvailable?: true };
 
 /** Read history without creating a canvas, interrupting running jobs or saving it.
  * Without projectId this checks file shape only, not project registration.
@@ -306,7 +315,7 @@ type HistoricalJob = StoredJob & { input?: RunToolRequest; resuming?: true };
 export async function readCanvasJobHistory(workspace: string, projectId?: string): Promise<HistoricalJob[]> {
   try {
     const value: unknown = JSON.parse(await readFile(await canvasPath(workspace, "jobs.json"), "utf8"));
-    if (!Array.isArray(value) || value.length > 1000 || value.some((job) => !job || typeof job.id !== "string" ||
+    if (!Array.isArray(value) || value.length > MAX_CANVAS_JOB_HISTORY || value.some((job) => !job || typeof job.id !== "string" ||
       (projectId === undefined ? typeof job.context?.projectId !== "string" : job.context?.projectId !== projectId) ||
       typeof job.context?.boardId !== "string" || typeof job.context?.nodeId !== "string" ||
       (job.resuming !== undefined && job.resuming !== true) ||
@@ -332,7 +341,7 @@ export interface CanvasPluginRunner {
   /** The package the node would run from now, part of what a reused result must match, and the inputs it declares. */
   describe?(project: ProjectState, node: string): Promise<{ package: string; inputs: string[] } | undefined>;
 }
-const publicJob = ({ recoveryId: _recoveryId, inputRevision: _inputRevision, pluginOutput: _pluginOutput, ...job }: StoredJob): ToolJob => structuredClone(job);
+const publicJob = ({ recoveryId: _recoveryId, inputRevision: _inputRevision, pluginOutput: _pluginOutput, videoRecovery: _videoRecovery, ...job }: StoredJob): ToolJob => structuredClone(job);
 /** How a reusing generation request was satisfied without starting another paid job. */
 export type CanvasGenerationReuse = "running" | "output";
 /** The nodes the daemon runs, and the tool each runs as. */
@@ -539,18 +548,45 @@ export class CanvasStore {
     if (this.#jobs.has(id)) return this.#jobs.get(id)!;
     const project = this.#project(id);
     await ensureCanvasIndex(project.workspacePath);
-    // compat: since beta.5.12, remove from beta.7 and 2026-12-26. History kept each unfinished job's input, reference images inline, for a retry the canvas no longer offers.
-    const stored = (await readCanvasJobHistory(project.workspacePath, id)).map(({ input: _input, resuming: _resuming, ...job }): StoredJob => job);
-    const jobs = stored.map(migrateLegacyAudioJob).map((job) => job.status === "running" ? { ...job, status: "cancelled" as const, error: INTERRUPTED } : job);
+    // compat: since beta.5.12, remove from beta.7 and 2026-12-26. The old generic retry stored inline inputs.
+    const stored = (await readCanvasJobHistory(project.workspacePath, id)).map(({ input: _input, resuming: _resuming, resumeAvailable: _resumeAvailable, ...job }) => migrateLegacyAudioJob(job));
+    const jobs = await Promise.all(stored.map(async (job): Promise<StoredJob> => {
+      if (!this.#recoveryInput(id, job)) delete job.videoRecovery;
+      if (job.status !== "running") return job;
+      const resumable = await this.#hasVideoRecovery(id, job);
+      if (!resumable) delete job.videoRecovery;
+      return { ...job, status: "cancelled", error: resumable ? PROVIDER_INTERRUPTED : INTERRUPTED };
+    }));
     this.#jobs.set(id, jobs); await this.#saveJobs(id); return jobs;
   }
   #saveJobs(id: string) { return writeJson(this.#project(id).workspacePath, "jobs.json", this.#jobs.get(id) ?? []); }
   /** Adds a job to the history. One that can't be saved is dropped: its run never starts, so left as running it would never finish. */
   async #record(id: string, jobs: StoredJob[], job: StoredJob): Promise<void> {
-    this.#jobs.set(id, [job, ...jobs.filter((candidate) => candidate.status === "running"), ...jobs.filter((candidate) => candidate.status !== "running").slice(0, 80)]);
+    const pending = jobs.filter((candidate) => candidate.status === "running" || candidate.videoRecovery).length;
+    if (pending >= MAX_CANVAS_JOB_HISTORY) throw new CanvasError("Too many pending generation jobs", 409);
+    const settledLimit = Math.min(80, MAX_CANVAS_JOB_HISTORY - pending - 1);
+    let settled = 0;
+    const retained = jobs.filter((candidate) => candidate.status === "running" || candidate.videoRecovery || settled++ < settledLimit);
+    this.#jobs.set(id, [job, ...retained]);
     try { await this.#saveJobs(id); } catch (cause) { this.#jobs.set(id, jobs); throw cause; }
   }
-  async jobs(id: string): Promise<ToolJob[]> { return withCanvasLock(this.#project(id).workspacePath, async () => (await this.#loadJobs(id)).map(job => publicJob(mediaJobNotice(job, this.mediaMigrations)))); }
+  #recoveryInput(id: string, job: StoredJob): FilmVideoRecoveryInput | undefined {
+    const recovery = job.videoRecovery;
+    return job.toolId === "generate-video" && job.recoveryId && recovery?.projectId === id && isFilmVideoRecoveryInput(recovery.request)
+      ? recovery.request : undefined;
+  }
+
+  async #hasVideoRecovery(id: string, job: StoredJob): Promise<boolean> {
+    return Boolean(this.#recoveryInput(id, job) && await this.tools.hasVideoRecovery(job.recoveryId!));
+  }
+
+  async jobs(id: string): Promise<ToolJob[]> {
+    return withCanvasLock(this.#project(id).workspacePath, async () => Promise.all((await this.#loadJobs(id)).map(async (job): Promise<ToolJob> => {
+      const view = publicJob(mediaJobNotice(job, this.mediaMigrations));
+      if ((job.status === "failed" || job.status === "cancelled") && await this.#hasVideoRecovery(id, job)) view.resumeAvailable = true;
+      return view;
+    })));
+  }
   async start(id: string, boardId: string, nodeId: string, toolId: ToolId, input: RunToolRequest, expectedReads?: string, reuse = false): Promise<ToolJob & { reused?: CanvasGenerationReuse }> {
     const workspace = this.#project(id).workspacePath;
     const read = await this.board(id, boardId), reading = read.board.nodes.find((node) => node.id === nodeId);
@@ -575,15 +611,46 @@ export class CanvasStore {
       if (reuse && latest?.status === "succeeded" && latest.inputRevision === inputRevision && currentAssetId && latest.run?.files[0]?.assetId === currentAssetId) return { reused: "output" as const, job: await this.#reused(id, latest, upstream) };
       const prepared = structuredClone(resolved);
       const model = "imageModel" in resolved ? resolved.imageModel : "model" in resolved ? resolved.model : undefined;
-      const job: StoredJob = { recoveryId: randomUUID(), inputRevision, id: randomUUID(), toolId, createdAt: new Date().toISOString(), status: "running", title: "prompt" in input ? (input.prompt ?? "Model 3D").slice(0, 200) : "Model 3D", context: { projectId: id, boardId, nodeId }, upstream, ...(model ? { model } : {}) };
+      const videoRecovery = toolId === "generate-video" && isFilmVideoRecoveryInput(prepared) && await this.tools.supportsVideoRecovery(prepared.model)
+        ? { projectId: id, request: prepared } : undefined;
+      const job: StoredJob = { recoveryId: randomUUID(), inputRevision, id: randomUUID(), toolId, createdAt: new Date().toISOString(), status: "running", title: "prompt" in input ? (input.prompt ?? "Model 3D").slice(0, 200) : "Model 3D", context: { projectId: id, boardId, nodeId }, upstream,
+        ...(model ? { model } : {}), ...(videoRecovery ? { videoRecovery } : {}) };
       if (jobs.filter((job) => job.status === "running").length >= 20) throw new CanvasError("Too many active generation jobs", 409);
-      await this.#record(id, jobs, job); return { job, prepared };
+      await this.#record(id, jobs, job);
+      const controller = new AbortController();
+      this.#controllers.set(job.id, controller);
+      this.#track(id, this.#execute(id, job, prepared, controller, videoRecovery ? "retain" : undefined));
+      return { job };
     });
     if ("reused" in started) return { ...publicJob(started.job), reused: started.reused };
-    const { job, prepared } = started;
-    const controller = new AbortController(); this.#controllers.set(job.id, controller);
-    this.#track(id, this.#execute(id, job, prepared, controller));
-    return publicJob(job);
+    return publicJob(started.job);
+  }
+
+  async resume(id: string, jobId: string): Promise<ToolJob> {
+    return withCanvasLock(this.#project(id).workspacePath, async () => {
+      if (this.#closed) throw new CanvasError("Generation is shutting down", 503);
+      const jobs = await this.#loadJobs(id);
+      const index = jobs.findIndex((job) => job.id === jobId);
+      const job = jobs[index];
+      if (!job) throw new CanvasError("Generation job not found", 404);
+      const input = this.#recoveryInput(id, job);
+      if ((job.status !== "failed" && job.status !== "cancelled") || !input || !await this.#hasVideoRecovery(id, job)) {
+        throw new CanvasError("There is no recorded provider task or result to resume.", 409);
+      }
+      const running = jobs.filter((item) => item.status === "running");
+      if (running.some(({ context }) => context?.boardId === job.context?.boardId && context?.nodeId === job.context?.nodeId)) {
+        throw new CanvasError("This node is already generating", 409);
+      }
+      if (running.length >= 20) throw new CanvasError("Too many active generation jobs", 409);
+      const { error: _error, ...rest } = job;
+      const pending: StoredJob = { ...rest, status: "running" };
+      jobs[index] = pending;
+      try { await this.#saveJobs(id); } catch (cause) { jobs[index] = job; throw cause; }
+      const controller = new AbortController();
+      this.#controllers.set(jobId, controller);
+      this.#track(id, this.#execute(id, pending, input, controller, "resume"));
+      return publicJob(pending);
+    });
   }
   /** With `reuse`, an agent request follows a run already in progress, or returns the node's current output when it came from identical settings, instead of paying for another generation. */
   async generateNode(id: string, boardId: string, nodeId: string, reuse = false): Promise<ToolJob & { reused?: CanvasGenerationReuse }> {
@@ -839,11 +906,14 @@ export class CanvasStore {
       if (!executions.size) this.#executions.delete(id);
     });
   }
-  async #execute(id: string, job: StoredJob, prepared: RunToolRequest, controller: AbortController) {
+  async #execute(id: string, job: StoredJob, prepared: RunToolRequest, controller: AbortController, videoRecovery?: "retain" | "resume") {
+    const recoveryId = job.recoveryId ?? job.id;
+    let outputCommitted = false;
     try {
       const toolId = job.toolId;
       if (toolId === "plugin-node") throw new CanvasError("Plugin nodes run with their own execution");
-      const run = await this.tools.runPrepared(toolId, prepared, controller.signal, { recoveryId: job.recoveryId ?? job.id, projectId: id }); controller.signal.throwIfAborted();
+      const run = await this.tools.runPrepared(toolId, prepared, controller.signal, { recoveryId, projectId: id, ...(videoRecovery ? { videoRecovery } : {}) });
+      controller.signal.throwIfAborted();
       const output = run.files.find((file) => file.role === "audio") ?? run.files[0];
       const content = output && await this.tools.file(run.id, output.name);
       if (!output || !content) throw new CanvasError("Generation returned no file", 502);
@@ -853,26 +923,69 @@ export class CanvasStore {
         const prompt = "prompt" in prepared && typeof prepared.prompt === "string" ? prepared.prompt.trim() : "";
         output.assetId = (await addCanvasAsset(project, this.projects, output.title ?? output.name, { bytes: content.bytes }, {
           origin: "generated", ...(prompt ? { prompt } : {}), ...(output.audio ? { audio: output.audio } : {}), ...(output.model3d ? { model3d: output.model3d } : {}),
+          ...(videoRecovery ? { sourceKey: `canvas/video:job#${job.id}` } : {}),
         })).id;
-        if ((await readCanvasIndex(workspace))?.boards.some((board) => board.id === boardId)) {
+        const history = this.#jobs.get(id) ?? [];
+        const superseded = videoRecovery === "resume" && history.some((newer) => newer.createdAt > job.createdAt &&
+          newer.status === "succeeded" && newer.context?.boardId === boardId && newer.context?.nodeId === job.context!.nodeId);
+        if (!superseded && (await readCanvasIndex(workspace))?.boards.some((board) => board.id === boardId)) {
           const detail = await readCanvasBoard(workspace, boardId), node = detail?.board.nodes.find((node) => node.id === job.context!.nodeId);
           const expectedType = ({ "generate-image": "image", "remove-image-background": "image", "generate-video": "video", "image-to-3d": "model-3d", "animate-3d": "animate-3d", "generate-audio": "audio" } as Partial<Record<ToolId, string>>)[toolId];
           if (detail && node && expectedType && node.type === expectedType) { Object.assign(node.data, { assetId: output.assetId }); await writeCanvasBoard(workspace, detail.board); }
         }
-        job.run = run; job.status = "succeeded"; await this.#saveJobs(id);
+        const receipt = job.videoRecovery;
+        job.run = run;
+        job.status = "succeeded";
+        delete job.videoRecovery;
+        try {
+          await this.#saveJobs(id);
+          outputCommitted = true;
+        } catch (cause) {
+          if (receipt) {
+            delete job.run;
+            job.status = "running";
+            job.videoRecovery = receipt;
+          }
+          throw cause;
+        }
       });
       await this.tools.removeRun(run.id).catch(() => {});
     } catch (cause) {
-      // Output already saved to the node stays a success when only the history couldn't be written.
-      if (job.status !== "succeeded") { job.status = controller.signal.aborted ? "cancelled" : "failed"; job.error = controller.signal.reason instanceof GenerationShutdown ? INTERRUPTED : cause instanceof Error ? cause.message : String(cause); }
-      try { await withCanvasLock(this.#project(id).workspacePath, () => this.#saveJobs(id)); } catch { /* Removed projects have no history to update. */ }
-    } finally { this.#controllers.delete(job.id); }
+      try {
+        await withCanvasLock(this.#project(id).workspacePath, async () => {
+          // An ordinary saved output stays successful, and a stop keeps the error recorded by cancel().
+          if (job.status !== "succeeded" && job.status !== "cancelled") {
+            const resumable = await this.#hasVideoRecovery(id, job);
+            if (!resumable) delete job.videoRecovery;
+            job.status = controller.signal.aborted ? "cancelled" : "failed";
+            job.error = controller.signal.reason instanceof GenerationShutdown ? (resumable ? PROVIDER_INTERRUPTED : INTERRUPTED)
+              : cause instanceof Error ? cause.message : String(cause);
+          }
+          await this.#saveJobs(id);
+        });
+      } catch { /* Removed projects have no history to update. */ }
+    } finally {
+      const stopped = controller.signal.aborted && !(controller.signal.reason instanceof GenerationShutdown);
+      if (videoRecovery && (outputCommitted || stopped)) await this.tools.clearVideoRecovery(recoveryId).catch(() => {});
+      if (this.#controllers.get(job.id) === controller) this.#controllers.delete(job.id);
+    }
   }
   async cancel(id: string, jobId: string): Promise<ToolJob> {
     return withCanvasLock(this.#project(id).workspacePath, async () => {
       const job = (await this.#loadJobs(id)).find((job) => job.id === jobId);
       if (!job) throw new CanvasError("Generation job not found", 404);
-      if (job.status === "running") { job.status = "cancelled"; job.error = job.toolId === "image-to-3d" || job.toolId === "animate-3d" || job.toolId === "remove-image-background" ? "Stopped waiting locally. The provider task may still be running." : "Generation cancelled"; this.#controllers.get(job.id)?.abort(); await this.#saveJobs(id); }
+      const videoRecovery = this.#recoveryInput(id, job);
+      if (job.status === "running" || (videoRecovery && job.status !== "succeeded")) {
+        const controller = this.#controllers.get(job.id);
+        const previous = { status: job.status, error: job.error, videoRecovery: job.videoRecovery };
+        job.status = "cancelled";
+        job.error = videoRecovery ? VIDEO_CANCELLED : job.toolId === "image-to-3d" || job.toolId === "animate-3d" || job.toolId === "remove-image-background"
+          ? STOPPED_LOCALLY : "Generation cancelled";
+        delete job.videoRecovery;
+        try { await this.#saveJobs(id); } catch (cause) { Object.assign(job, previous); throw cause; }
+        controller?.abort();
+        if (videoRecovery && !controller) await this.tools.clearVideoRecovery(job.recoveryId!).catch(() => {});
+      }
       return publicJob(job);
     });
   }

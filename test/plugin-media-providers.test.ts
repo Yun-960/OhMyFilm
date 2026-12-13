@@ -834,6 +834,27 @@ describe("plugin media providers: video", () => {
     expect(requests.filter((r) => r.url.endsWith("/videos"))).toHaveLength(1);
   });
 
+  it("keeps polling available after the local video deadline without cancelling the provider task", async () => {
+    const { media, requests } = await setup(VIDEO_TASK, { media: VIDEO_MEDIA });
+    const model = await firstVideo(media);
+    const deadline = new AbortController();
+    const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => ms === 15 * 60_000 ? deadline.signal : originalTimeout(ms));
+    const first = media.generateVideo(model, { prompt: "fox" }, undefined, await journalAt());
+    const expired = expect(first).rejects.toMatchObject({ statusCode: 504 });
+    try {
+      await expect.poll(() => inspectMediaTaskJournal(path.join(root, "media-tasks"), "job-1")).toBe("task-recorded");
+    } finally {
+      deadline.abort(new DOMException("Timed out", "TimeoutError"));
+      timeout.mockRestore();
+      await expired;
+    }
+    const resumed = await mediaTaskJournal(path.join(root, "media-tasks"), "job-1", { resumeOnly: true });
+    expect((await media.generateVideo(model, { prompt: "fox" }, undefined, resumed)).bytes).toEqual(MP4);
+    expect(requests.filter((r) => r.url.endsWith("/videos"))).toHaveLength(1);
+    expect(requests.filter((r) => r.url.endsWith("/cancel"))).toHaveLength(0);
+  });
+
   it("waits for the cancellation attempt and checks the retained task on retry", async () => {
     let releaseCancel!: () => void;
     const cancel = new Promise<void>((resolve) => { releaseCancel = resolve; });

@@ -5,9 +5,12 @@ import {
   VideoGenerationError,
   type GeneratedVideo,
   type VideoGenerationInput,
+  type VideoGenerationOptions,
   type VideoReferenceAsset,
 } from "./video-generation.js";
 import { MINIMAX_PROVIDERS, type MinimaxProviderId } from "./minimax-models.js";
+import type { MediaTaskJournal } from "./media-task-journal.js";
+import { rejectedVideoSubmission, videoTaskId, videoTaskRequestIdentity, videoTaskTicket } from "./video-task-recovery.js";
 
 const DEFAULT_MAX_WAIT_MS = 15 * 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -21,65 +24,75 @@ export class MinimaxProvider {
     private readonly maxWaitMs = DEFAULT_MAX_WAIT_MS,
   ) {}
 
-  async generate(model: VideoModel, input: VideoGenerationInput, signal?: AbortSignal): Promise<GeneratedVideo> {
+  async generate(model: VideoModel, input: VideoGenerationInput, signal?: AbortSignal,
+    { journal, resumeOnly = false }: VideoGenerationOptions & { resumeOnly?: boolean } = {}): Promise<GeneratedVideo> {
     const key = this.apiKey();
     if (!key) throw new VideoGenerationError(`${this.definition.name} API key is not configured`, 503);
-    const duration = input.duration ?? model.durations[0]!;
-    const resolution = input.resolution ?? model.resolutions[0]!;
-    const references = input.references ?? [];
-    const referenceMode = input.referenceMode ?? (model.referenceModes?.includes("frame") ? "frame" : model.referenceModes?.[0] ?? "frame");
-    if (referenceMode !== "frame" && referenceMode !== "reference") throw new VideoGenerationError("Unsupported video reference mode", 400);
-    if (model.referenceModes && !model.referenceModes.includes(referenceMode)) throw new VideoGenerationError("The selected video model does not support this reference mode", 400);
-    const availableRatios = videoReferenceAspectRatios(model, references.length, referenceMode);
-    const aspectRatio = input.aspectRatio ?? availableRatios[0]!;
-    validateInput(model, references, duration, resolution, aspectRatio, referenceMode === "frame" ? Math.min(2, model.maxImageReferences) : model.maxImageReferences, availableRatios);
+    const identity = { adapter: "minimax-video", endpoint: this.definition.baseUrl, apiKey: key,
+      provider: this.providerId, model: model.id, request: videoTaskRequestIdentity(input) };
+    try {
+      const id = await videoTaskTicket(journal, identity, resumeOnly, videoTaskId, () => this.#submit(model, input, key, signal, journal));
+      return await this.#poll(id, key, signal, journal);
+    } finally {
+      journal?.release();
+    }
+  }
 
-    const content = await Promise.all([
-      Promise.resolve({ type: "text" as const, text: input.prompt }),
-      ...references.map((reference, index) => imageContent(reference, referenceMode === "reference" ? "reference_image" : index === 0 ? "first_frame" : "last_frame")),
-    ]);
+  async #submit(model: VideoModel, input: VideoGenerationInput, key: string, signal?: AbortSignal, journal?: MediaTaskJournal) {
+    let body;
+    try {
+      body = await minimaxVideoBody(model, input);
+      signal?.throwIfAborted();
+    } catch (cause) {
+      await journal?.clear();
+      throw cause;
+    }
     const created = await this.#json(`${this.definition.baseUrl}/v2/video_generation`, {
       method: "POST",
       headers: this.#headers(key, true),
-      body: JSON.stringify({
-        model: model.id,
-        content,
-        resolution: resolution.toUpperCase(),
-        ratio: aspectRatio,
-        duration,
-      }),
+      body,
       signal,
-    }, "video generation request failed");
-    const requestId = string(created.task_id);
-    if (!requestId) throw new VideoGenerationError(`${this.definition.name} returned no video task ID`);
+    }, "video generation request failed", journal);
+    const id = videoTaskId(created.task_id);
+    if (!id) throw new VideoGenerationError(`${this.definition.name} returned no video task ID`);
+    return id;
+  }
 
-    const deadline = Date.now() + this.maxWaitMs;
+  async #poll(requestId: string, key: string, signal?: AbortSignal, journal?: MediaTaskJournal): Promise<GeneratedVideo> {
+    const deadline = AbortSignal.timeout(this.maxWaitMs);
+    const workSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const taskUrl = `${this.definition.baseUrl}/v2/query/video_generation/${encodeURIComponent(requestId)}`;
-    while (Date.now() < deadline) {
+    try {
+      while (true) {
+        workSignal.throwIfAborted();
+        const polled = await this.#json(taskUrl, { headers: this.#headers(key), signal: workSignal }, "video status request failed");
+        const task = record(polled.task);
+        const state = string(task.status)?.toLowerCase();
+        if (state === "succeeded") {
+          const videoUrl = httpUrl(record(task.content).url);
+          if (!videoUrl) throw new VideoGenerationError(`${this.definition.name} completed without a video URL`);
+          const response = await this.request(videoUrl, { signal: workSignal });
+          if (!response.ok) throw new VideoGenerationError(`${this.definition.name} video download failed (${response.status})`, response.status);
+          return { bytes: Buffer.from(await response.arrayBuffer()), mediaType: "video/mp4", requestId };
+        }
+        if (state === "failed" || state === "expired" || state === "cancelled" || state === "canceled") {
+          await journal?.clear();
+          throw new VideoGenerationError(errorMessage(task.error) ?? `${this.definition.name} video generation ${state}`, 400);
+        }
+        await delay(this.pollIntervalMs, workSignal);
+      }
+    } catch (cause) {
       signal?.throwIfAborted();
-      const polled = await this.#json(taskUrl, { headers: this.#headers(key), signal }, "video status request failed");
-      const task = record(polled.task);
-      const state = string(task.status)?.toLowerCase();
-      if (state === "succeeded") {
-        const videoUrl = httpUrl(record(task.content).url);
-        if (!videoUrl) throw new VideoGenerationError(`${this.definition.name} completed without a video URL`);
-        const response = await this.request(videoUrl, { signal });
-        if (!response.ok) throw new VideoGenerationError(`${this.definition.name} video download failed (${response.status})`, response.status);
-        return { bytes: Buffer.from(await response.arrayBuffer()), mediaType: "video/mp4", requestId };
-      }
-      if (state === "failed" || state === "expired" || state === "cancelled") {
-        throw new VideoGenerationError(errorMessage(task.error) ?? `${this.definition.name} video generation ${state}`, 400);
-      }
-      await delay(this.pollIntervalMs, signal);
+      if (deadline.aborted) throw new VideoGenerationError(`${this.definition.name} video polling timed out`, 504);
+      throw cause;
     }
-    throw new VideoGenerationError(`${this.definition.name} video generation timed out`, 504);
   }
 
   get definition() {
     return MINIMAX_PROVIDERS[this.providerId];
   }
 
-  async #json(url: string, init: RequestInit, operation: string): Promise<Record<string, unknown>> {
+  async #json(url: string, init: RequestInit, operation: string, submission?: MediaTaskJournal): Promise<Record<string, unknown>> {
     let response: Response;
     try {
       response = await this.request(url, init);
@@ -87,6 +100,7 @@ export class MinimaxProvider {
       if (cause instanceof Error && cause.name === "AbortError") throw cause;
       throw new VideoGenerationError(`Could not reach ${this.definition.name}`, 502);
     }
+    if (rejectedVideoSubmission(response.status)) await submission?.clear();
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (response.ok) return body;
     const detail = errorMessage(body.error) ?? string(body.message);
@@ -101,6 +115,24 @@ export class MinimaxProvider {
       ...(json ? { "content-type": "application/json" } : {}),
     };
   }
+}
+
+async function minimaxVideoBody(model: VideoModel, input: VideoGenerationInput): Promise<string> {
+  const duration = input.duration ?? model.durations[0]!;
+  const resolution = input.resolution ?? model.resolutions[0]!;
+  const references = input.references ?? [];
+  const referenceMode = input.referenceMode ?? (model.referenceModes?.includes("frame") ? "frame" : model.referenceModes?.[0] ?? "frame");
+  if (referenceMode !== "frame" && referenceMode !== "reference") throw new VideoGenerationError("Unsupported video reference mode", 400);
+  if (model.referenceModes && !model.referenceModes.includes(referenceMode)) throw new VideoGenerationError("The selected video model does not support this reference mode", 400);
+  const availableRatios = videoReferenceAspectRatios(model, references.length, referenceMode);
+  const aspectRatio = input.aspectRatio ?? availableRatios[0]!;
+  validateInput(model, references, duration, resolution, aspectRatio, referenceMode === "frame" ? Math.min(2, model.maxImageReferences) : model.maxImageReferences, availableRatios);
+
+  const content = await Promise.all([
+    Promise.resolve({ type: "text" as const, text: input.prompt }),
+    ...references.map((reference, index) => imageContent(reference, referenceMode === "reference" ? "reference_image" : index === 0 ? "first_frame" : "last_frame")),
+  ]);
+  return JSON.stringify({ model: model.id, content, resolution: resolution.toUpperCase(), ratio: aspectRatio, duration });
 }
 
 function validateInput(

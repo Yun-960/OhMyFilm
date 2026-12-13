@@ -1,6 +1,11 @@
+import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import { inspectMediaTaskJournal, mediaTaskJournal } from "../src/daemon/media-task-journal.js";
 import { ProviderVideos } from "../src/daemon/provider-videos.js";
+import type { VideoGenerationInput } from "../src/daemon/video-generation.js";
 
 describe("ProviderVideos", () => {
   it.each([false, true])("gates built-in MiniMax catalog and submission on committed cutover: %s", async (committed) => {
@@ -75,6 +80,67 @@ describe("ProviderVideos", () => {
     await expect((await unavailable.catalog()).models).toEqual([]);
   });
 
+  it.each(["/api/v1/videos/jobs/saved-task", "videos/jobs/saved-task"])("resumes a timed out OpenRouter task at %s without the image or another submission", async (pollingPath) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-video-recovery-"));
+    const recoveryId = "video-recovery";
+    const firstFrame = path.join(directory, "reference.png");
+    const endpoint = "https://openrouter.ai/api/v1/videos";
+    const pollingUrl = endpoint + "/jobs/saved-task";
+    const cdnUrl = "https://files.example/resumed.mp4";
+    const deadline = new AbortController();
+    const input: VideoGenerationInput = {
+      prompt: "A cinematic shot",
+      model: { provider: "openrouter", id: "bytedance/seedance-2.0-mini" },
+      duration: 6,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      references: [{ type: "image", name: "reference.png", mediaType: "image/png", absolutePath: firstFrame }],
+    };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: [videoModel()] }))
+      .mockResolvedValueOnce(Response.json({ id: "saved-task", polling_url: pollingPath }))
+      .mockImplementationOnce(async (url, options) => {
+        expect(url).toBe(pollingUrl);
+        expect(await inspectMediaTaskJournal(directory, recoveryId)).toBe("task-recorded");
+        deadline.abort(new DOMException("Polling timeout", "TimeoutError"));
+        options?.signal?.throwIfAborted();
+        throw new Error("The polling timeout did not stop the request");
+      })
+      .mockResolvedValueOnce(Response.json({ status: "completed" }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: cdnUrl } }))
+      .mockResolvedValueOnce(new Response(Uint8Array.of(1, 2, 3)));
+    try {
+      await writeFile(firstFrame, Uint8Array.of(1));
+      const videos = new ProviderVideos(async () => runtime(), request);
+      const journal = await mediaTaskJournal(directory, recoveryId);
+      const originalTimeout = AbortSignal.timeout;
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 15 * 60_000 ? deadline.signal : originalTimeout(ms));
+      try {
+        await expect(videos.generate(input, undefined, { journal })).rejects.toMatchObject({ statusCode: 504 });
+      } finally { timeout.mockRestore(); }
+      expect(await readFile(path.join(directory, recoveryId + ".json"), "utf8")).not.toContain("sk-or");
+      await unlink(firstFrame);
+
+      const changed = new ProviderVideos(async () => runtime(true, "other-fixture-key"), request);
+      await expect(changed.resume({ ...input, references: [] }, undefined, await mediaTaskJournal(directory, recoveryId, { resumeOnly: true })))
+        .rejects.toMatchObject({ statusCode: 409 });
+      expect(request).toHaveBeenCalledTimes(3);
+
+      const restarted = new ProviderVideos(async () => runtime(), request);
+      await expect(restarted.supportsResumeWithoutReferences(input.model!)).resolves.toBe(true);
+      await expect(restarted.resume({ ...input, references: [] }, undefined, await mediaTaskJournal(directory, recoveryId, { resumeOnly: true })))
+        .resolves.toMatchObject({ requestId: "saved-task", bytes: Buffer.from([1, 2, 3]) });
+      expect(request.mock.calls.map(([url]) => url)).toEqual([
+        endpoint + "/models", endpoint, pollingUrl, pollingUrl, endpoint + "/saved-task/content", cdnUrl,
+      ]);
+      expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+      expect(new Headers(request.mock.calls[4]?.[1]?.headers).get("authorization")).toBe("Bearer sk-or");
+      expect(new Headers(request.mock.calls[5]?.[1]?.headers).has("authorization")).toBe(false);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("lists configured official providers even when OpenRouter is unavailable", async () => {
     const keys = (providerId: string) => providerId === "volcengine-ark" ? "volc-key" : undefined;
     const videos = new ProviderVideos(async () => { throw new Error("Pi unavailable"); }, vi.fn<typeof fetch>(), keys);
@@ -119,10 +185,10 @@ function videoModel() {
   };
 }
 
-function runtime(configured = true): ModelRuntime {
+function runtime(configured = true, apiKey = "sk-or"): ModelRuntime {
   return {
     getProvider: (id: string) => id === "openrouter" ? { id, name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" } : undefined,
     hasConfiguredAuth: (id: string) => id === "openrouter" && configured,
-    getAuth: async () => configured ? { auth: { apiKey: "sk-or" }, source: "test" } : undefined,
+    getAuth: async () => configured ? { auth: { apiKey }, source: "test" } : undefined,
   } as unknown as ModelRuntime;
 }

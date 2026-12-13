@@ -190,6 +190,9 @@ export function registerCanvasRoutes(app: FastifyInstance, options: {
   app.post<{ Params: { projectId: string; jobId: string } }>(`${base}/jobs/:jobId/cancel`, async (request, reply) => {
     try { return await store.cancel(request.params.projectId, request.params.jobId); } catch (cause) { return failure(cause, reply); }
   });
+  app.post<{ Params: { projectId: string; jobId: string } }>(`${base}/jobs/:jobId/resume`, async (request, reply) => {
+    try { return reply.code(202).send(await store.resume(request.params.projectId, request.params.jobId)); } catch (cause) { return failure(cause, reply); }
+  });
   return store;
 }
 

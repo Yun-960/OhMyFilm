@@ -324,6 +324,7 @@ export function VideoNode({ data, selected }: Pick<NodeProps<AssetCanvasFlowNode
       />
       {referenceError ? <p role="alert">{referenceError}</p> : null}
       {runtime?.error ? <p role="alert">{runtime.error}</p> : null}
+      {runtime?.onResume ? <Button size="sm" disabled={runtime.busy} onClick={runtime.onResume}>{t("assetCanvas.resumeVideoTask")}</Button> : null}
       <div className="canvas-media-controls">
         <CanvasChipSelect
           label={t("assetCanvas.videoModel")}

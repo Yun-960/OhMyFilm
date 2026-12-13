@@ -489,7 +489,9 @@ export class ToolRunner {
       if (!model || !model.provider.trim() || !model.id.trim() || model.provider.length > 100 || model.id.length > 200) throw new ToolRunError("A valid video model is required", 400);
       if (!VIDEO_ASPECT_RATIOS.includes(aspectRatio as VideoAspectRatio)) throw new ToolRunError("Unsupported video aspect ratio", 400);
       if (!VIDEO_RESOLUTIONS.includes(resolution as VideoResolution)) throw new ToolRunError("Unsupported video resolution", 400);
-      const resolvedReferences = await this.#videoReferences(projectId, references);
+      const resumeWithoutReferences = videoRecovery === "resume" &&
+        await this.videoGenerator.supportsResumeWithoutReferences?.(model);
+      const resolvedReferences = resumeWithoutReferences ? [] : await this.#videoReferences(projectId, references);
       const generation = { prompt, model, references: resolvedReferences, duration, aspectRatio, resolution,
         ...(input.referenceMode ? { referenceMode: input.referenceMode } : {}),
         ...(input.generateAudio !== undefined ? { generateAudio: input.generateAudio } : {}) };
@@ -518,7 +520,7 @@ export class ToolRunner {
       await writeFile(path.join(temporary, "output.mp4"), generated.bytes);
       await writeFile(path.join(temporary, "run.json"), `${JSON.stringify(run, null, 2)}\n`, "utf8");
       await rename(temporary, destination);
-      // Film generation also commits the result as a shot candidate.
+      // Film and canvas generation keep the receipt until their result is committed.
       if (!videoRecovery) await journal.clear().catch(() => undefined);
       return publicRun(run);
     } catch (cause) {

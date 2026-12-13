@@ -5,7 +5,7 @@ import { normalizeLegacyCharacterModes } from "../shared/canvas-character-tools.
 import { migrateLegacyAudioNodes } from "../shared/audio-legacy.js";
 import { mergeCanvasDocument, type CanvasBoardDetail } from "../shared/canvas-workspace.js";
 import { sameJson } from "../shared/same-json.js";
-import { cancelCanvasJob, generateCanvasMedia, regenerateCanvasFrom, getCanvasBoard, listCanvasJobs, saveCanvasBoard } from "./canvas-api.js";
+import { cancelCanvasJob, generateCanvasMedia, regenerateCanvasFrom, getCanvasBoard, listCanvasJobs, resumeCanvasVideo, saveCanvasBoard } from "./canvas-api.js";
 import { t } from "./i18n.js";
 
 export interface CanvasBoardStorage {
@@ -20,6 +20,7 @@ export interface CanvasBoardStorage {
   generate(nodeId: string): Promise<ToolJob>;
   /** Runs a node and the nodes after it; storage without it can't. */
   regenerate?(nodeId: string): Promise<{ nodes: string[]; job: ToolJob }>;
+  resume?(jobId: string): Promise<ToolJob>;
   cancel(jobId: string): Promise<ToolJob>;
 }
 export interface CanvasBoardConflict { local: AssetCanvasDocument; remote: CanvasBoardDetail }
@@ -169,6 +170,7 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
       assertWritable();
       return regenerateCanvasFrom(projectId, boardId, nodeId, version);
     },
+    resume: (jobId) => resumeCanvasVideo(projectId, jobId, version),
     cancel: (jobId) => cancelCanvasJob(projectId, jobId),
   };
 }

@@ -44,13 +44,16 @@ export function requireCanvasAssets(manifest: CanvasAssetManifest, ids: readonly
 /** Adds a media file to the project and to the canvas, returning its canvas id. */
 export async function addCanvasAsset(
   project: ProjectState,
-  projects: Pick<ProjectManager, "addMedia">,
+  projects: Pick<ProjectManager, "addMedia" | "sourcedMedia">,
   name: string,
   source: { file: string } | { bytes: Uint8Array },
-  details: Omit<CanvasAsset, "name" | "path" | "libraryAssetId"> & { origin?: "generated" | "imported" } = {},
+  details: Omit<CanvasAsset, "name" | "path" | "libraryAssetId"> & { origin?: "generated" | "imported"; sourceKey?: string } = {},
 ): Promise<{ id: string; asset: CanvasAsset }> {
-  const { origin, ...described } = details;
-  const file = await projects.addMedia(project.id, name, source, { origin, ...(described.prompt ? { prompt: described.prompt } : {}), ...(described.audio ? { audio: described.audio as AudioAssetData } : {}) });
+  const { origin, sourceKey, ...described } = details;
+  const kept = sourceKey ? await projects.sourcedMedia(project.id, sourceKey) : undefined;
+  const file = kept ?? await projects.addMedia(project.id, name, source, {
+    origin, source: sourceKey, ...(described.prompt ? { prompt: described.prompt } : {}), ...(described.audio ? { audio: described.audio as AudioAssetData } : {}),
+  });
   return registerCanvasAsset(project.workspacePath, { ...described, name: path.basename(file), path: file });
 }
 

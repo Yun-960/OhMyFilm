@@ -41,7 +41,7 @@ describe("Alibaba DashScope video", () => {
     const videos = await setup(request);
     const catalog = await videos.catalog();
     expect(await videos.supportsResume(model)).toBe(true);
-    expect(await videos.supportsResume({ provider: "openrouter", id: model.id })).toBe(false);
+    expect(await videos.supportsResume({ provider: "custom.unknown", id: model.id })).toBe(false);
     expect(catalog.models.map(({ id, durations, maxImageReferences, referenceModes, supportsGenerateAudio }) => ({
       id, first: durations[0], last: durations.at(-1), maxImageReferences, referenceModes, supportsGenerateAudio,
     }))).toEqual([
