@@ -11,7 +11,7 @@ import { filmStoryboardFits, type FilmStoryboardDraft, type FilmStoryboardReques
 import { mediaFileInfo } from "../shared/media-files.js";
 import { videoReferenceAspectRatios, videoReferenceLimit, videoReferenceMode } from "../shared/video-references.js";
 import { getWorkspaceAsset, listAudioModelCatalog, listImageModelCatalog, listVideoModelCatalog, listWorkspaceFiles, MODELS_CHANGED_EVENT, uploadProjectMedia } from "./api.js";
-import { analyzeFilmVideo, applyFilmStageTemplate, attachFilmMedia, draftFilmStoryboard, exportFilm, exportFilmSubtitles, generateFilmMedia, getFilm, placeFilmLibraryModel, resumeFilmMedia, saveFilm, type GenerateFilmMedia } from "./film-api.js";
+import { analyzeFilmVideo, applyFilmStageTemplate, attachFilmMedia, deleteFilmCandidate, draftFilmStoryboard, exportFilm, exportFilmSubtitles, generateFilmMedia, getFilm, placeFilmLibraryModel, resumeFilmMedia, saveFilm, type GenerateFilmMedia } from "./film-api.js";
 import { filmErrorMessage, useFilmDocument } from "./film-document.js";
 import { FilmPlayback } from "./film-playback.js";
 import { FilmPrevis, FilmPrevisBoard } from "./film-previs.js";
@@ -254,6 +254,14 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
         assetsChanged();
       }
       apply(await attachFilmMedia(projectId, current.revision, shot.id, address));
+    }, false);
+  }
+
+  function removeCandidate(candidate: FilmCandidate) {
+    if (!shot || activeOperation.current || !window.confirm(t("filmWorkspace.removeCandidateConfirm", { name: candidate.name }))) return;
+    void run(t("filmWorkspace.removeCandidate"), async (current, signal) => {
+      const updated = await deleteFilmCandidate(projectId, { revision: current.revision, shotId: shot.id, candidateId: candidate.id });
+      if (!signal.aborted) apply(updated);
     }, false);
   }
 
@@ -566,8 +574,8 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
             <GenerationControls shot={shot} projectVideoModel={projectVideoModel} draft={generationDrafts[shot.id]} onGenerate={generate} onEdit={(patch) => {
               setGenerationDrafts((current) => ({ ...current, [shot.id]: { ...current[shot.id], ...patch } }));
             }} />
-            <FilmAssets key={shot.id} projectId={projectId} shot={shot} files={assetFiles} error={assetsError}
-              refresh={() => void refreshAssets()} onAttach={attach} onEdit={editShot} />
+            <FilmAssets key={`assets-${shot.id}`} projectId={projectId} shot={shot} files={assetFiles} error={assetsError}
+              refresh={() => void refreshAssets()} onAttach={attach} onEdit={editShot} onRemove={removeCandidate} />
             <FilmPrevis key={shot.id} projectId={projectId} files={assetFiles} error={assetsError} refresh={refreshAssets}
               atCapacity={shot.candidates.length >= FILM_MAX_CANDIDATES}
               openStage={previs?.open} onCapture={capturePrevis} />
@@ -803,7 +811,7 @@ function GenerationControls({ shot, projectVideoModel, draft, onEdit, onGenerate
   </div>;
 }
 
-function FilmAssets({ projectId, shot, files, error, refresh, onAttach, onEdit }: {
+function FilmAssets({ projectId, shot, files, error, refresh, onAttach, onEdit, onRemove }: {
   projectId: string;
   shot: FilmShot;
   files: WorkspaceFile[];
@@ -811,6 +819,7 @@ function FilmAssets({ projectId, shot, files, error, refresh, onAttach, onEdit }
   refresh: () => void;
   onAttach: (path: string, file?: File) => void;
   onEdit: (patch: Partial<FilmShot>) => void;
+  onRemove: (candidate: FilmCandidate) => void;
 }) {
   const [filePath, setFilePath] = useState("");
   const [reviewId, setReviewId] = useState<string | undefined>();
@@ -828,16 +837,6 @@ function FilmAssets({ projectId, shot, files, error, refresh, onAttach, onEdit }
       ...(candidate.kind === "video" ? { trimStartSeconds: undefined, trimEndSeconds: undefined } : {}),
     });
     setReviewId(candidate.id);
-  }
-
-  function remove(candidate: FilmCandidate) {
-    if (!window.confirm(t("filmWorkspace.removeCandidateConfirm", { name: candidate.name }))) return;
-    const selected = shot[SELECTED_CANDIDATE[candidate.kind]] === candidate.id;
-    onEdit({
-      candidates: shot.candidates.filter(({ id }) => id !== candidate.id),
-      ...(selected ? { [SELECTED_CANDIDATE[candidate.kind]]: undefined } : {}),
-      ...(selected && candidate.kind === "video" ? { trimStartSeconds: undefined, trimEndSeconds: undefined } : {}),
-    });
   }
 
   return <div className="film-generation">
@@ -877,7 +876,7 @@ function FilmAssets({ projectId, shot, files, error, refresh, onAttach, onEdit }
           onClick={() => setReviewId(candidate.id)}>{t(`filmWorkspace.${candidate.kind}`)} · {candidate.name}</Button>
         {shot[SELECTED_CANDIDATE[candidate.kind]] === candidate.id ? <span>{t("filmWorkspace.selected")}</span>
           : <Button size="sm" onClick={() => select(candidate)}>{t("filmWorkspace.select")}</Button>}
-        <IconButton size="sm" label={t("filmWorkspace.removeCandidate")} onClick={() => remove(candidate)}><Trash2 size="sm" /></IconButton>
+        <IconButton size="sm" label={t("filmWorkspace.removeCandidate")} onClick={() => onRemove(candidate)}><Trash2 size="sm" /></IconButton>
       </li>)}
     </ul> : <p>{t("filmWorkspace.noCandidates")}</p>}
     {review ? <CandidatePreview key={review.id} projectId={projectId} candidate={review} /> : null}

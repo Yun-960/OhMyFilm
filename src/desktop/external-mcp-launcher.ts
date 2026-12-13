@@ -483,7 +483,7 @@ export function appStartCommand(
     if (bundle.endsWith(".app"))
       return { command: "/usr/bin/open", args: [bundle] };
   }
-  return { command: executable, args: appPath ? [appPath] : [] };
+  return { command: executable, args: appPath ? [appPath, "--built-renderer"] : [] };
 }
 
 const TURNED_OFF =

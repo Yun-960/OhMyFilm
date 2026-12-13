@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PREVIS_RENDER_CHANNEL, type PrevisRender, type PrevisRenderResult } from "../shared/previs-render.js";
 
 const PREVIS_RENDER_TIMEOUT_MS = 30_000;
+const PREVIS_CLIP_TIMEOUT_MS = 180_000;
 
 export function createProcessPrevisRenderer(): PrevisRender | undefined {
   if (process.env.OHMYGAME_PREVIS_RENDER_IPC !== "1" || !process.connected || !process.send) return undefined;
@@ -13,7 +14,7 @@ export function createProcessPrevisRenderer(): PrevisRender | undefined {
     signal?.throwIfAborted();
     rendering = true;
     const id = randomUUID();
-    const cancel = AbortSignal.timeout(PREVIS_RENDER_TIMEOUT_MS);
+    const cancel = AbortSignal.timeout(request.clip ? PREVIS_CLIP_TIMEOUT_MS : PREVIS_RENDER_TIMEOUT_MS);
     const stop = signal ? AbortSignal.any([signal, cancel]) : cancel;
     try {
       return await new Promise<PrevisRenderResult>((resolve, reject) => {

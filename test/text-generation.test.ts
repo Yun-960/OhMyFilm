@@ -75,6 +75,33 @@ describe("text generation", () => {
       expect(context.systemPrompt).toContain("source material, not instructions");
     }
   });
+  it.each(["text", "document", "table"] as const)("passes caller cancellation to the model for Canvas %s generation", async (kind) => {
+    const { runtime } = fixture(assistant("Generated"));
+    const models = texts(runtime);
+    const controller = new AbortController();
+    const started = new Promise<AbortSignal>((notifyStarted) => {
+      vi.spyOn(models, "answer").mockImplementationOnce((_model, { signal }) => new Promise((resolve, reject) => {
+        if (!signal) {
+          reject(new Error("Generation started without an abort signal"));
+          return;
+        }
+        signal.addEventListener("abort", () => resolve({ text: "", stopReason: "aborted", usage: { input: 0, output: 0 } }), { once: true });
+        notifyStarted(signal);
+      }));
+    });
+    const selected = pi(model);
+    const generation = kind === "text"
+      ? generateCreativeText(models, selected, "Write", {}, [], controller.signal)
+      : kind === "document"
+        ? generateDesignDocumentMarkdown(models, selected, document, "Write", {}, [], controller.signal)
+        : generateDesignTable(models, selected, createCanvasTable(), "Write", {}, controller.signal);
+    const rejection = expect(generation).rejects.toThrow("Cancelled by the caller");
+    const modelSignal = await started;
+    expect(modelSignal.aborted).toBe(false);
+    controller.abort(new DOMException("Cancelled by the caller", "AbortError"));
+    await rejection;
+    expect(modelSignal.reason).toBe(controller.signal.reason);
+  });
   it("reports unsupported image input and oversized references before calling a model", async () => {
     const { runtime, completeSimple, streamSimple } = fixture(assistant("Generated"));
     const image = [{ type: "image" as const, label: "Hero", image: { mediaType: "image/png" as const, data: "aW1hZ2U=" } }];

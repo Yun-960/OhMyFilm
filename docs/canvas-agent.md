@@ -352,6 +352,27 @@ Canvas tools supplement ordinary file editing:
   preserving existing content. It is unavailable in planning mode.
 - `canvas_check` validates schemas, document/table references, asset paths and media
   types. It is read-only and available in planning mode.
+- `get_canvas_workspace` lists boards, documents and tables. Set
+  `includeAssets: true` to discover registered media. `get_canvas_board` reads
+  node settings, connections, layout and the current revision.
+- `manage_canvas_boards` creates, renames, reorders and removes boards.
+  `save_canvas_board` edits nodes and connections. Board saves and removals
+  require the revision from `get_canvas_board`. Keep unrelated nodes, links and
+  layout entries when saving an edit.
+- `get_canvas_document`, `create_canvas_document` and `save_canvas_document`
+  manage Markdown documents. `get_canvas_table`, `create_canvas_table` and
+  `save_canvas_table` manage shared tables, including column types and cell
+  values. Saves require the current document or table revision.
+- `generate_canvas_text` returns generated text or a candidate document or table
+  edit using the same models and reference settings as the Canvas editor.
+  Apply a candidate with the corresponding save tool after reviewing the result.
+- `register_canvas_asset` registers an existing project media path for reuse as
+  a Canvas asset. `insert_canvas_image` appends a registered image to a
+  Markdown document.
+- `regenerate_canvas_from` starts a new generation at the selected board node
+  and follows dependent media nodes when their inputs change. Use the returned
+  job ID with `get_canvas_job`, and handle text generation separately with
+  `generate_canvas_text`.
 - `generate_canvas_media(boardId, nodeIds)` executes the saved settings of up
   to eight nodes when generation is requested, including necessary media for a
   game-creation request unless the user limits its scope. Listed nodes generate

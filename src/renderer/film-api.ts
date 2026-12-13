@@ -1,4 +1,4 @@
-import type { FilmDocument, FilmExportResult, FilmGenerateRequest, FilmSubtitleExportResult } from "../shared/film.js";
+import type { FilmDeleteCandidateRequest, FilmDocument, FilmExportResult, FilmGenerateRequest, FilmSubtitleExportResult } from "../shared/film.js";
 import type { FilmStoryboardDraft, FilmStoryboardRequest } from "../shared/film-storyboard.js";
 import type { FilmStageTemplateInput, FilmStageTemplateResult, PlaceLibraryModelInput, PlaceLibraryModelResult } from "../shared/film-stage-operation.js";
 import { request } from "./api.js";
@@ -27,6 +27,10 @@ export function placeFilmLibraryModel(projectId: string, input: PlaceLibraryMode
 
 export function attachFilmMedia(projectId: string, revision: number, shotId: string, path: string): Promise<FilmDocument> {
   return request(`${filmRoute(projectId)}/attach`, { method: "POST", body: JSON.stringify({ revision, shotId, path }) });
+}
+
+export function deleteFilmCandidate(projectId: string, input: FilmDeleteCandidateRequest): Promise<FilmDocument> {
+  return request(`${filmRoute(projectId)}/delete-candidate`, { method: "POST", body: JSON.stringify(input) });
 }
 
 export function analyzeFilmVideo(projectId: string, revision: number, path: string, signal: AbortSignal): Promise<FilmDocument> {

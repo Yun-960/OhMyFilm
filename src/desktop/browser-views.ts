@@ -7,6 +7,7 @@ import {
   type BaseWindow,
   type BrowserWindow,
   type ContextMenuParams,
+  type DownloadItem,
   type Input,
   type MenuItemConstructorOptions,
   type Session,
@@ -22,6 +23,7 @@ import {
   type ProjectBrowser,
 } from "../shared/browser.js";
 import type { BrowserViewLayout } from "../shared/browser.js";
+import type { BrowserDownload } from "../shared/browser-use.js";
 import { installZoomShortcuts } from "./application-menu.js";
 
 /** Pages share this session, separate from the app's session, and keep it across restarts. */
@@ -33,6 +35,8 @@ const ALLOWED_PERMISSIONS = new Set([
   "fullscreen",
   "pointerLock",
 ]);
+const DOWNLOAD_HISTORY_LIMIT = 100;
+type TrackedDownload = { state: BrowserDownload; item?: DownloadItem };
 
 interface Tab {
   id: string;
@@ -76,6 +80,7 @@ export interface BrowserViewsOptions {
  */
 export class BrowserViews {
   readonly #projects = new Map<string, Project>();
+  readonly #downloads = new Map<string, Map<string, TrackedDownload>>();
   #session?: Session;
 
   constructor(private readonly options: BrowserViewsOptions) {}
@@ -115,6 +120,22 @@ export class BrowserViews {
       tabs: project?.tabs.map((tab) => this.#tabState(tab)) ?? [],
       ...(project?.active ? { active: project.active } : {}),
     };
+  }
+
+  downloads(projectId: string): BrowserDownload[] {
+    return Array.from(this.#downloads.get(projectId)?.values() ?? [], ({ state }) => state).reverse();
+  }
+
+  manageDownload(projectId: string, id: string, operation: "pause-download" | "resume-download" | "cancel-download"): void {
+    const download = this.#downloads.get(projectId)?.get(id);
+    if (!download?.item) throw new Error("Active download not found in this project.");
+    const item = download.item;
+    if (operation === "cancel-download") item.cancel();
+    else if (operation === "pause-download") {
+      if (!item.isPaused()) item.pause();
+    } else if (item.canResume()) item.resume();
+    else if (item.isPaused() || item.getState() === "interrupted") throw new Error("This download cannot resume.");
+    if (download.item) download.state = browserDownloadState(id, item);
   }
 
   attach(
@@ -319,8 +340,32 @@ export class BrowserViews {
     browser.setPermissionCheckHandler((_contents, permission) =>
       ALLOWED_PERMISSIONS.has(permission),
     );
+    browser.on("will-download", (_event, item, contents) => this.#trackDownload(item, contents));
     this.#session = browser;
     return browser;
+  }
+
+  #trackDownload(item: DownloadItem, contents: WebContents): void {
+    for (const [projectId, project] of this.#projects) {
+      if (!project.tabs.some((tab) => tab.view?.webContents === contents) &&
+        ![...project.popups].some((popup) => popup.webContents === contents)) continue;
+      let downloads = this.#downloads.get(projectId);
+      if (!downloads) this.#downloads.set(projectId, downloads = new Map());
+      if (downloads.size >= DOWNLOAD_HISTORY_LIMIT) {
+        const oldest = [...downloads].find(([, download]) => !download.item);
+        if (oldest) downloads.delete(oldest[0]);
+        else return;
+      }
+      const id = randomUUID();
+      const tracked: TrackedDownload = { state: browserDownloadState(id, item), item };
+      downloads.set(id, tracked);
+      item.on("updated", () => { tracked.state = browserDownloadState(id, item); });
+      item.once("done", (_event, state) => {
+        tracked.state = { ...browserDownloadState(id, item), state, paused: false, canResume: false };
+        delete tracked.item;
+      });
+      return;
+    }
   }
 
   #createView(projectId: string, project: Project, tab: Tab): void {
@@ -555,6 +600,18 @@ export class BrowserViews {
 }
 
 type Shortcut = BrowserCommand | "reload" | "back" | "forward" | "close-tab";
+
+function browserDownloadState(id: string, item: DownloadItem): BrowserDownload {
+  return {
+    id,
+    name: item.getFilename().slice(0, 255),
+    state: item.getState(),
+    receivedBytes: item.getReceivedBytes(),
+    totalBytes: item.getTotalBytes(),
+    paused: item.isPaused(),
+    canResume: item.canResume(),
+  };
+}
 
 /** The browser keys a page with focus doesn't get: reload, back and forward, new and close tab, the address. */
 export function browserShortcut(

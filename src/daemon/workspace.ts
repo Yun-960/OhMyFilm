@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mapConcurrent } from "./map-concurrent.js";
 import type { Dirent } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
@@ -8,7 +9,11 @@ import { CONVERSATION_REFERENCES_DIRECTORY, PROJECT_DATA_DIRECTORY, PROJECT_MEDI
 import { readAssetMetadata } from "./asset-metadata.js";
 
 const IGNORED_DIRECTORIES = new Set([".git", PROJECT_DATA_DIRECTORY, "build", "dist", "node_modules", "out"]);
-const MAX_FILE_BYTES = 256 * 1024;
+export const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
+
+export function workspaceTextRevision(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
 
 export class WorkspaceError extends Error {
   constructor(message: string, readonly code?: string) { super(message); }
@@ -44,11 +49,11 @@ export async function readWorkspaceFile(workspacePath: string, requestedPath: st
 
   const handle = await open(absolutePath, "r");
   try {
-    const length = Math.min(fileStat.size, MAX_FILE_BYTES);
+    const length = Math.min(fileStat.size, MAX_WORKSPACE_FILE_BYTES);
     const bytes = Buffer.alloc(length);
     const { bytesRead } = await handle.read(bytes, 0, length, 0);
     const content = bytes.subarray(0, bytesRead);
-    const truncated = fileStat.size > MAX_FILE_BYTES;
+    const truncated = fileStat.size > MAX_WORKSPACE_FILE_BYTES;
     let text: string | undefined;
     if (!content.includes(0)) {
       try {

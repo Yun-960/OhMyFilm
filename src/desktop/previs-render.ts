@@ -1,9 +1,10 @@
 import { BrowserWindow } from "electron";
+import { VIDEO_MAX_DURATION_SECONDS } from "../shared/contracts.js";
 import type { DaemonRuntime } from "../shared/desktop-runtime.js";
 import { isFilmMediaPath } from "../shared/film.js";
-import { isFilmStage } from "../shared/film-stage.js";
+import { isFilmStage, isStageCameraTrack } from "../shared/film-stage.js";
 import {
-  PREVIS_RENDER_MAX_HEIGHT, PREVIS_RENDER_MAX_IMAGE_CHARS, PREVIS_RENDER_MAX_PIXELS, PREVIS_RENDER_MAX_VIEWS, PREVIS_RENDER_MAX_WIDTH,
+  isPrevisRenderClip, PREVIS_RENDER_MAX_HEIGHT, PREVIS_RENDER_MAX_IMAGE_CHARS, PREVIS_RENDER_MAX_PIXELS, PREVIS_RENDER_MAX_VIEWS, PREVIS_RENDER_MAX_WIDTH,
   type PrevisRender, type PrevisRenderRequest, type PrevisRenderResult, type PrevisWorkerReply,
 } from "../shared/previs-render.js";
 
@@ -51,10 +52,10 @@ export function createDesktopPrevisRenderer(options: DesktopPrevisRendererOption
           if (!isWorker(event)) return;
           if (reply && typeof reply === "object" && "error" in reply && typeof reply.error === "string") {
             reject(new Error(reply.error.slice(0, 1000)));
-          } else if (isRenderResult(reply, request.views.length)) {
+          } else if (isRenderResult(reply, request)) {
             resolve(reply);
           } else {
-            reject(new Error("The whitebox renderer returned an invalid preview."));
+            reject(new Error("The whitebox renderer returned an invalid result."));
           }
         });
         contents.once("render-process-gone", (_event, details) => reject(new Error(`The whitebox renderer stopped (${details.reason}).`)));
@@ -69,15 +70,24 @@ export function createDesktopPrevisRenderer(options: DesktopPrevisRendererOption
 }
 
 function validateRequest(request: PrevisRenderRequest): void {
-  const { projectId, stage, width, height, views, builtinModelIds } = request;
+  const { projectId, stage, width, height, views, builtinModelIds, clip } = request;
   if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(projectId) || !isFilmStage(stage, isFilmMediaPath)) {
     throw new Error("Invalid whitebox project or stage.");
   }
   if (!Number.isInteger(width) || width < 1 || width > PREVIS_RENDER_MAX_WIDTH ||
       !Number.isInteger(height) || height < 1 || height > PREVIS_RENDER_MAX_HEIGHT ||
-      !Array.isArray(views) || !views.length || views.length > PREVIS_RENDER_MAX_VIEWS ||
+      !Array.isArray(views) || views.length > PREVIS_RENDER_MAX_VIEWS ||
       width * height * views.length > PREVIS_RENDER_MAX_PIXELS) {
     throw new Error("Invalid whitebox preview size or view count.");
+  }
+  if (clip) {
+    if (views.length || width !== PREVIS_RENDER_MAX_WIDTH || height !== PREVIS_RENDER_MAX_HEIGHT ||
+        !isStageCameraTrack(clip.cameraTrack) || !clip.cameraTrack.length ||
+        !Number.isFinite(clip.durationSeconds) || clip.durationSeconds < 1 || clip.durationSeconds > VIDEO_MAX_DURATION_SECONDS) {
+      throw new Error("Invalid whitebox clip or camera track.");
+    }
+  } else if (!views.length) {
+    throw new Error("Request at least one whitebox preview view.");
   }
   if (builtinModelIds && (!Array.isArray(builtinModelIds) || builtinModelIds.length > stage.objects.length ||
       !builtinModelIds.every((id) => typeof id === "string" && /^[a-z0-9-]{1,100}$/.test(id)))) {
@@ -85,9 +95,12 @@ function validateRequest(request: PrevisRenderRequest): void {
   }
 }
 
-function isRenderResult(value: unknown, count: number): value is PrevisRenderResult {
-  const images = (value as Partial<PrevisRenderResult> | null)?.images;
-  return Array.isArray(images) && images.length === count &&
+function isRenderResult(value: unknown, request: PrevisRenderRequest): value is PrevisRenderResult {
+  const result = value as Partial<PrevisRenderResult> | null;
+  const images = result?.images;
+  if (!Array.isArray(images) || images.length !== request.views.length) return false;
+  if (request.clip) return isPrevisRenderClip(result?.clip);
+  return result?.clip === undefined &&
     images.every((image) => typeof image === "string" && image.startsWith("/9j/")) &&
     images.reduce((total, image) => total + image.length, 0) <= PREVIS_RENDER_MAX_IMAGE_CHARS;
 }

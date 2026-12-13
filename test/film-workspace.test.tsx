@@ -3,7 +3,7 @@ import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ModelRef, VideoModel, WorkspaceFile } from "../src/shared/contracts.js";
-import type { FilmDocument, FilmGenerateRequest, FilmShot } from "../src/shared/film.js";
+import type { FilmDeleteCandidateRequest, FilmDocument, FilmGenerateRequest, FilmShot } from "../src/shared/film.js";
 import { DEFAULT_STAGE_CAMERA, type StageCameraPose } from "../src/shared/film-stage.js";
 import type { FilmStoryboardDraft, FilmStoryboardRequest } from "../src/shared/film-storyboard.js";
 import type { FilmStageTemplateInput, PlaceLibraryModelInput, PlaceLibraryModelResult } from "../src/shared/film-stage-operation.js";
@@ -48,6 +48,7 @@ let previsHost: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let saved: FilmDocument;
 let generation: FilmGenerateRequest | undefined;
+let deletedCandidate: FilmDeleteCandidateRequest | undefined;
 let exportedRevision: number | undefined;
 let subtitlesRevision: number | undefined;
 let resumed: { revision: number; jobId: string } | undefined;
@@ -74,6 +75,7 @@ beforeEach(() => {
     shots: [shot("First", true), shot("Second", false)],
   };
   generation = undefined;
+  deletedCandidate = undefined;
   exportedRevision = undefined;
   subtitlesRevision = undefined;
   resumed = undefined;
@@ -176,6 +178,17 @@ beforeEach(() => {
         id: kind === "image" ? "framing-still" : "framing-clip", kind, path: request.path,
         name: request.path.split("/").at(-1), createdAt: "2026-12-02",
       });
+      return Response.json(saved);
+    }
+    if (path === "/projects/project/film/delete-candidate" && init?.method === "POST") {
+      const input = JSON.parse(String(init.body)) as FilmDeleteCandidateRequest;
+      deletedCandidate = input;
+      if (input.revision !== saved.revision) return Response.json({ error: "Revision changed" }, { status: 409 });
+      saved = { ...saved, revision: saved.revision + 1, shots: saved.shots.map((item) => item.id !== input.shotId ? item : {
+        ...item,
+        candidates: item.candidates.filter(({ id }) => id !== input.candidateId),
+        ...(item.selectedVideoId === input.candidateId ? { selectedVideoId: undefined, trimStartSeconds: undefined, trimEndSeconds: undefined } : {}),
+      }) };
       return Response.json(saved);
     }
     if (path === "/projects/project/film/resume") {
@@ -368,6 +381,36 @@ it("selects filmed versions, reorders shots, and saves the cut before exporting"
   expect(saved.shots[0].selectedVideoId).toBe("Second-clip");
   expect(exportedRevision).toBe(saved.revision);
   expect(button(t("filmWorkspace.download")).disabled).toBe(false);
+});
+
+it("saves the current draft before removing a confirmed candidate and keeps it in project assets", async () => {
+  const first = saved.shots[0]!;
+  first.trimStartSeconds = 1;
+  first.trimEndSeconds = 2;
+  first.candidates.push(shot("Alternate", false).candidates[0]!);
+  projectFiles = [{ path: "assets/First.mp4", mediaType: "video", size: 4 }];
+  const confirmed = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await open(1);
+  const controls = () => [...host.querySelectorAll(".film-candidates li")].find((row) => row.textContent?.includes("First.mp4"))!;
+  await click(t("filmWorkspace.removeCandidate"), controls());
+  expect(deletedCandidate).toBeUndefined();
+
+  const script = field<HTMLTextAreaElement>(t("filmWorkspace.script"));
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(script, "Updated screenplay draft");
+    script.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(t("filmWorkspace.removeCandidate"), controls());
+  expect(confirmed).toHaveBeenLastCalledWith(t("filmWorkspace.removeCandidateConfirm", { name: "First.mp4" }));
+  expect(deletedCandidate).toEqual({ revision: 2, shotId: "First", candidateId: "First-clip" });
+  expect(saved.script).toBe("Updated screenplay draft");
+  expect(saved.shots[0]).toMatchObject({ candidates: [{ id: "Alternate-clip" }], selectedVideoId: undefined, trimStartSeconds: undefined, trimEndSeconds: undefined });
+  expect(saved.shots[1]).toEqual(shot("Second", false));
+  expect(controls()).toBeUndefined();
+
+  await expandFilmDetails(t("filmWorkspace.projectAssets"));
+  const picker = host.querySelector<HTMLSelectElement>(".film-attach select")!;
+  expect([...picker.options].map(({ value }) => value)).toContain("assets/First.mp4");
 });
 
 it("adds detected shots from a selected project video and opens the result for editing", async () => {

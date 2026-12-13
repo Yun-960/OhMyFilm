@@ -54,6 +54,34 @@ export const EXTERNAL_PROJECT_TOOLS = [
   "review_film_video",
   "video_frame_strip",
   "video_compose_frames",
+  "get_canvas_workspace",
+  "get_canvas_board",
+  "save_canvas_board",
+  "manage_canvas_boards",
+  "get_canvas_document",
+  "create_canvas_document",
+  "save_canvas_document",
+  "set_canvas_main_document",
+  "get_canvas_table",
+  "create_canvas_table",
+  "save_canvas_table",
+  "generate_canvas_text",
+  "register_canvas_asset",
+  "insert_canvas_image",
+  "regenerate_canvas_from",
+  "list_project_media",
+  "inspect_project_media",
+  "import_project_media",
+  "rename_project_media",
+  "delete_project_media",
+  "list_project_files",
+  "read_project_file",
+  "write_project_file",
+  "create_project_entry",
+  "rename_project_entry",
+  "delete_project_entry",
+  "get_project_git_changes",
+  "get_project_git_file",
   "get_film",
   "analyze_film_video",
   "draft_film_storyboard",
@@ -69,11 +97,14 @@ export const EXTERNAL_PROJECT_TOOLS = [
   "split_stage_model",
   "apply_stage_template",
   "render_previs_preview",
+  "export_previs_clip",
   "attach_film_asset",
   "generate_film_shot",
   "resume_film_shot",
   "select_film_take",
+  "delete_film_candidate",
   "export_film",
+  "export_film_subtitles",
   "browser_use",
   "panel_screenshot",
   "web_fetch",
@@ -89,6 +120,7 @@ const JOB_TOOLS = new Set<string>([
   "animate_3d_asset",
   "generate_audio",
   "generate_canvas_media",
+  "generate_canvas_text",
   "inspect_film_video",
   "trim_film_video",
   "crop_film_video",
@@ -103,11 +135,13 @@ const JOB_TOOLS = new Set<string>([
   "generate_film_shot",
   "resume_film_shot",
   "export_film",
+  "export_previs_clip",
 ]);
 
 /** Why a public tool can be missing from a project's tools. */
 const UNAVAILABLE_HINTS: Record<string, string> = {
   browser_use: "It needs this project open in the OhMyFilm desktop app.",
+  export_previs_clip: "It needs the 3D renderer in the OhMyFilm desktop app.",
 };
 
 /** Below Codex's default 60-second MCP tool timeout. */
@@ -121,6 +155,7 @@ const INSTRUCTIONS = [
   `Call ${MEDIA_MODEL_QUERY} when you need to know the selected project’s effective model or its capabilities.`,
   "Long-running MCP calls return their result if ready within about 45 seconds. When the MCP server returns a jobId for the call, use wait_job with that ID.",
   "Use list_canvas_jobs to discover saved Canvas jobs, including work started in the desktop. Get the status, errors, or result of one with get_canvas_job and its Canvas job ID. When asked to continue a video with resumeAvailable: true, call resume_canvas_job, then follow its original ID with get_canvas_job. Use cancel_canvas_job when asked to stop a Canvas job.",
+  "Use get_canvas_workspace and get_canvas_board before editing a board. Use the Canvas save tools with the current revision. Use list_project_media and inspect_project_media to locate files, and the project file tools for code. Open the selected project in the desktop app to operate tabs with browser_use.",
   "Use inspect_film_video for source duration and dimensions, then trim_film_video for a time range or crop_film_video for a pixel rectangle. These accept a project video path or a Canvas asset ID. Use join_film_clips, resize_film_video, mask_film_video_regions and the frame tools for the corresponding video edits.",
   "Generated files are saved in the project workspace; results name each file's workspace-relative path. Read them with your own file tools.",
 ].join("\n");
@@ -684,7 +719,7 @@ export class ExternalMcpService {
       case "get_job":
       case "wait_job":
       case "cancel_job":
-        return this.#jobCall(name, input);
+        return this.#jobCall(session, name, input);
     }
     if (isPluginToolName(name) && this.#options.pluginTools) {
       const project = this.#project(session);
@@ -730,14 +765,17 @@ export class ExternalMcpService {
   }
 
   async #jobCall(
+    session: Session,
     name: "get_job" | "wait_job" | "cancel_job",
     input: Record<string, unknown>,
   ) {
     const job =
       typeof input.jobId === "string" ? this.#jobs.get(input.jobId) : undefined;
-    if (!job)
+    const project = this.#project(session);
+    if (!project) return failure(noProject());
+    if (!job || job.projectId !== project.id)
       return failure(
-        "Generation job not found. Jobs end when OhMyFilm Studio closes.",
+        "Job not found in the current project. Jobs end when OhMyFilm Studio closes.",
       );
     if (name === "cancel_job" && job.status === "running") {
       job.status = "cancelled";

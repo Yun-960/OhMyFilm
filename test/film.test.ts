@@ -291,6 +291,58 @@ describe("film projects", () => {
     expect(await store.read("film")).toEqual(current);
   });
 
+  it("exports a local whitebox clip from the saved shot and rejects stale renders before saving", async () => {
+    const draft = plan();
+    const object = { id: "jug", kind: "block", name: "Jug", color: "#b9c3d1", position: { x: 0, y: 0, z: 0 }, scale: 1, yaw: 0 } as const;
+    draft.scenes[0]!.stage = { version: 1, objects: [object, { ...object, id: "bowl" }] };
+    const take = { id: "existing", kind: "video", path: "existing.mp4", name: "Existing take", createdAt: "2026-12-02" } as const;
+    const cameraTrack = [{ ...DEFAULT_STAGE_CAMERA, at: 0 }, { ...DEFAULT_STAGE_CAMERA, at: 1, focalLength: 55 }];
+    const position = { x: 2, y: 0, z: 1 };
+    draft.shots[0] = {
+      ...draft.shots[0]!, cameraTrack, candidates: [take], selectedVideoId: take.id,
+      objectOverrides: [{ objectId: "jug", position }, { objectId: "bowl", visible: false }],
+    };
+    const saved = await store.save("film", draft);
+    const bytes = Buffer.from("Mock WebM payload");
+    const rendered = { images: [], clip: { data: bytes.toString("base64"), mediaType: "video/webm" } } satisfies Awaited<ReturnType<PrevisRender>>;
+    const render = vi.fn<PrevisRender>().mockResolvedValue(rendered);
+    const tool = createFilmStageTools("film", store, stageLibrary, render).find(({ name }) => name === "export_previs_clip")!;
+    const exportClip = (revision: number, attachToShot?: boolean) =>
+      tool.execute("render", { revision, sceneId: "scene-one", shotId: "shot-one", attachToShot }, undefined, undefined, {} as never);
+
+    await expect(exportClip(saved.revision - 1)).rejects.toMatchObject({ statusCode: 409 });
+    expect(render).not.toHaveBeenCalled();
+    const exported = await exportClip(saved.revision);
+    const result = { revision: saved.revision + 1, sceneId: "scene-one", shotId: "shot-one", path: "media/shot-1-previs.webm", mediaType: "video/webm" };
+    expect(exported.details).toEqual({ artifact: { type: "video", path: result.path, mediaType: result.mediaType } });
+    const response = exported.content[0];
+    expect(response?.type === "text" && JSON.parse(response.text)).toMatchObject(result);
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "film", views: [], showGrid: false, width: 1280, height: 720,
+      clip: { cameraTrack, durationSeconds: 2 },
+      stage: { version: 1, objects: [{ ...object, position }] },
+    }), expect.any(AbortSignal));
+    expect(await readFile(path.join(workspace, result.path))).toEqual(bytes);
+    const current = await store.read("film");
+    expect(current.shots[0]).toMatchObject({
+      selectedVideoId: take.id, candidates: [take, expect.objectContaining({ path: result.path, kind: "video" })],
+    });
+    expect(current.scenes).toEqual(saved.scenes);
+
+    render.mockResolvedValueOnce({ images: [], clip: { ...rendered.clip, mediaType: "video/mp4" } });
+    await exportClip(current.revision, false);
+    expect(await store.read("film")).toEqual(current);
+    expect((await readdir(path.join(workspace, "media"))).sort()).toEqual(["shot-1-previs.mp4", "shot-1-previs.webm"]);
+
+    render.mockImplementationOnce(async () => {
+      await store.save("film", { ...current, script: "Edited during encoding." });
+      return { ...rendered, clip: { ...rendered.clip, data: Buffer.from("stale").toString("base64") } };
+    });
+    await expect(exportClip(current.revision)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await readFile(path.join(workspace, result.path))).toEqual(bytes);
+    expect((await store.read("film")).shots).toEqual(current.shots);
+  });
+
   it("persists isolated shot object states and renders them with identical cameras", async () => {
     const draft = plan();
     const jug = { id: "jug", kind: "block", name: "Jug", color: "#b9c3d1", position: { x: 0, y: 0, z: 0 }, scale: 1, yaw: 0 } as const;
@@ -788,19 +840,78 @@ describe("film projects", () => {
     expect(generated.shots[0]).toMatchObject({ selectedVideoId: "reference", trimStartSeconds: 12, trimEndSeconds: 14 });
     const replacement = generated.shots[0]!.candidates.find(({ id }) => id !== "reference")!;
     const tool = createFilmAgentTools("film", store, workspace).find(({ name }) => name === "select_film_take")!;
-    const select = async (revision: number, selection: { videoId: string; trimEndSeconds?: number }) => {
+    const select = async (revision: number, selection: { videoId?: string; trimEndSeconds?: number; videoVolume?: number; audioVolume?: number }) => {
       await tool.execute("select", { revision, shotId: "shot-one", ...selection }, undefined, undefined, {} as never);
       return store.read("film");
     };
-    const same = await select(generated.revision, { videoId: "reference" });
-    expect(same.shots[0]).toMatchObject({ trimStartSeconds: 12, trimEndSeconds: 14 });
+    const same = await select(generated.revision, { videoVolume: 0, audioVolume: 0.75 });
+    expect(same.shots[0]).toMatchObject({ selectedVideoId: "reference", trimStartSeconds: 12, trimEndSeconds: 14, videoVolume: 0, audioVolume: 0.75 });
     const switched = await select(same.revision, { videoId: replacement.id });
     expect(switched.shots[0]?.selectedVideoId).toBe(replacement.id);
     expect(switched.shots[0]!.trimStartSeconds).toBeUndefined();
     expect(switched.shots[0]!.trimEndSeconds).toBeUndefined();
     expect(await store.export("film", switched.revision)).toMatchObject({ name: "Film export.mp4" });
     const trimmed = await select(switched.revision, { videoId: "reference", trimEndSeconds: 14 });
-    expect(trimmed.shots[0]).toMatchObject({ selectedVideoId: "reference", trimEndSeconds: 14 });
+    expect(trimmed.shots[0]).toMatchObject({ selectedVideoId: "reference", trimEndSeconds: 14, videoVolume: 0, audioVolume: 0.75 });
+  });
+
+  it("deletes a shot candidate through the Film endpoint and agent tool while keeping its media", async () => {
+    const body = plan();
+    const createdAt = "2026-12-02";
+    const selected = { id: "selected", kind: "video", path: "shared.mp4", name: "Shared take", createdAt } as const;
+    const alternate = { id: "alternate", kind: "video", path: "alternate.mp4", name: "Alternate take", createdAt } as const;
+    const image = { id: "image", kind: "image", path: "still.png", name: "Still", createdAt } as const;
+    const audio = { id: "audio", kind: "audio", path: "voice.wav", name: "Voice", createdAt } as const;
+    body.shots[0] = {
+      ...body.shots[0]!, candidates: [image, selected, alternate, audio],
+      selectedImageId: image.id, selectedVideoId: selected.id, selectedAudioId: audio.id,
+      trimStartSeconds: 0.2, trimEndSeconds: 1.2, videoVolume: 0.3, audioVolume: 0.8,
+    };
+    body.shots.push({ ...plan().shots[0]!, id: "shot-two", candidates: [selected], selectedVideoId: selected.id });
+    await writeFile(path.join(workspace, selected.path), "shared video");
+    await writeFile(path.join(workspace, alternate.path), "alternate video");
+    const saved = await store.save("film", body);
+
+    const response = await app.inject({ method: "POST", url: "/projects/film/film/delete-candidate",
+      payload: { revision: saved.revision, shotId: "shot-one", candidateId: alternate.id } });
+    expect(response.statusCode, response.body).toBe(200);
+    const updated = response.json() as FilmDocument;
+    expect(updated.revision).toBe(saved.revision + 1);
+    expect(updated.shots).toEqual([{ ...saved.shots[0], candidates: [image, selected, audio] }, saved.shots[1]]);
+
+    const tool = createFilmAgentTools("film", store, workspace).find(({ name }) => name === "delete_film_candidate")!;
+    const result = await tool.execute("delete-take", { revision: updated.revision, shotId: "shot-one", candidateId: selected.id },
+      undefined, undefined, {} as never);
+    const final = await store.read("film");
+    const [content] = result.content;
+    if (content?.type !== "text") throw new Error("Expected the updated shot after deleting a candidate.");
+    expect(JSON.parse(content.text)).toEqual({ revision: final.revision, shot: final.shots[0], removedCandidateId: selected.id });
+    expect(final.revision).toBe(updated.revision + 1);
+    expect(final.shots[0]).toMatchObject({ candidates: [image, audio], selectedImageId: image.id, selectedAudioId: audio.id, videoVolume: 0.3, audioVolume: 0.8 });
+    expect(final.shots[0]!.selectedVideoId).toBeUndefined();
+    expect(final.shots[0]!.trimStartSeconds).toBeUndefined();
+    expect(final.shots[0]!.trimEndSeconds).toBeUndefined();
+    expect(final.shots[1]).toEqual(saved.shots[1]);
+    expect(await readFile(path.join(workspace, selected.path), "utf8")).toBe("shared video");
+    expect(await readFile(path.join(workspace, alternate.path), "utf8")).toBe("alternate video");
+  });
+
+  it("rejects stale, invalid and unknown candidate deletions without modifying the film", async () => {
+    const body = plan();
+    const candidate = { id: "take", kind: "video", path: "take.mp4", name: "Take", createdAt: "2026-12-02" } as const;
+    body.shots[0] = { ...body.shots[0]!, candidates: [candidate], selectedVideoId: candidate.id };
+    const saved = await store.save("film", body);
+    const stored = await readFile(path.join(workspace, FILM_FILE), "utf8");
+    const remove = (overrides: Record<string, unknown>) => app.inject({ method: "POST", url: "/projects/film/film/delete-candidate",
+      payload: { revision: saved.revision, shotId: "shot-one", candidateId: candidate.id, ...overrides } });
+
+    expect((await remove({ revision: saved.revision - 1 })).statusCode).toBe(409);
+    expect((await remove({ revision: "invalid" })).statusCode).toBe(400);
+    expect((await remove({ candidateId: "../take" })).statusCode).toBe(400);
+    expect((await remove({ candidateId: "unknown" })).statusCode).toBe(404);
+    expect((await remove({ shotId: "unknown" })).statusCode).toBe(404);
+    expect(await readFile(path.join(workspace, FILM_FILE), "utf8")).toBe(stored);
+    expect(await store.read("film")).toEqual(saved);
   });
 
   it("exports local clips with trims, mixed sound and timed subtitles", async () => {
@@ -825,6 +936,10 @@ describe("film projects", () => {
       name: "Film export.srt",
       text: "1\n00:00:00,000 --> 00:00:00,800\nAnd we are off.\n\n2\n00:00:00,800 --> 00:00:01,900\nArriving now.\n",
     });
+    const subtitleTool = createFilmAgentTools("film", store, workspace).find(({ name }) => name === "export_film_subtitles")!;
+    const subtitles = await subtitleTool.execute("subtitles", { revision: voiced.revision }, undefined, undefined, {} as never);
+    const subtitleContent = subtitles.content[0];
+    expect(subtitleContent?.type === "text" && JSON.parse(subtitleContent.text)).toEqual(sidecar.json());
     const rendered = await store.export("film", voiced.revision);
     const result = path.join(workspace, rendered.path);
     const input = new Input({ formats: ALL_FORMATS, source: new FilePathSource(result) });

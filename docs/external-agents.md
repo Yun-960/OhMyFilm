@@ -8,9 +8,22 @@ The desktop app can offer film projects, the Asset Canvas, and configured media 
 
 The client registers the server as `ohmyfilm-studio`. The desktop provides the local launcher and shows recent connections. The daemon restricts operations to the selected project and configured provider capabilities. Keep the local application profile accessible only to your account. Disable the MCP Server in Settings to stop accepting connections.
 
-Call `list_canvas_jobs` to find saved Canvas jobs in the selected project, including jobs started in the desktop. Pass a saved ID to `get_canvas_job` to see the job's latest status, error, or output. A video job marked `resumeAvailable` can be continued with `resume_canvas_job`. Use `get_canvas_job` to follow that same ID, and `cancel_canvas_job` to stop a Canvas job when requested. `get_job` and `wait_job` take the separate IDs for long-running MCP calls.
+For a source checkout, build and start the desktop before copying the setup command. A launcher for the source checkout can start its built desktop renderer on demand. After registering in Codex, restart the client to load the MCP server. In a client outside the project folder, call `list_projects` and `open_project` first.
+
+| Panel | Common operations |
+| --- | --- |
+| Film | Read and save the storyboard, generate shots, select or remove candidates, adjust the video and separate audio levels with `select_film_take`, and export the saved cut or timed SRT with `export_film_subtitles`. |
+| 3D previs | Search and place assets, edit sets and cameras, render framing stills, and run `export_previs_clip` for a shot's saved camera path and object state. The desktop renderer writes a project MP4. The clip also becomes a shot candidate by default. |
+| Canvas | Use `get_canvas_workspace` to find the boards, documents and tables. Read each item for its revision, then apply edits with the corresponding save tool. `manage_canvas_boards` creates, renames, moves and deletes boards. `generate_canvas_text` returns a draft for review. |
+| Assets | Search project media with `list_project_media`, inspect metadata and thumbnails with `inspect_project_media`, or use `import_project_media` to bring a project file into the managed library. Media used by a shot, stage or Canvas is protected against deletion and renaming. |
+| Code | List, read and edit text files with `list_project_files`, `read_project_file` and `write_project_file`. Create, rename and delete entries through the corresponding tools. `get_project_git_changes` and `get_project_git_file` show current changes and diffs. |
+| Browser | Open the selected project in the desktop app. Use `browser_use` to read, interact with, select, navigate and capture project tabs. Use `downloads` to monitor transfers and their IDs after a `download` request, and use those IDs to pause, resume or cancel them. Downloads use the desktop save flow. |
+
+Call `list_canvas_jobs` to find saved Canvas jobs in the selected project, including jobs started in the desktop. Pass a saved ID to `get_canvas_job` to see the job's latest status, error, or output. A video job marked `resumeAvailable` can be continued with `resume_canvas_job`. Use `get_canvas_job` to follow that same ID, and `cancel_canvas_job` to stop a Canvas job when requested. `get_job` and `wait_job` take the separate IDs for long-running MCP calls. Select the same project to resume monitoring an MCP job after reconnecting.
 
 In a Film project, `draft_film_storyboard` runs the director, writer, and reviewer against the saved script through the configured language model. If it returns a job ID, use `wait_job` to receive the draft. Apply reviewed changes with `save_film_storyboard` and the current revision. `sample_film_shot` returns stills within the selected take's trim range for a client that can inspect images.
+
+Use `delete_film_candidate` with the shot ID, candidate ID, and current revision to remove a take from the shot. It returns the updated shot and revision. The source file stays in the project and remains available to other shots.
 
 `analyze_film_video` uses FFmpeg on an existing project video and appends editable shots with individual source trims when requested. It takes the current Film revision and the workspace-relative video path. It uses local processing. For a job ID, use `wait_job` to retrieve the new scene and shot IDs.
 

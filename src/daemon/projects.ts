@@ -3,7 +3,7 @@ import { mapConcurrent } from "./map-concurrent.js";
 import { PREVIEW_SETTING_KEYS, previewSettings, validPreviewSettings, validatePreviewSettings, type ProjectPreviewSettings } from "../shared/preview-settings.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isPreviewViewport, MEDIA_MODEL_USAGES } from "../shared/contracts.js";
 import { hasGamePage, withRename, type GameRename } from "../shared/publish-v1.js";
@@ -12,7 +12,8 @@ import type { MediaModelDefaults, ProjectAppearance, PreviewViewport, ProjectCov
 import { defaultProjectName } from "../shared/project-names.js";
 import { buildsWebPreview, isProjectType, isWebRuntimeProjectType, PLUGIN_PROJECT_KINDS, projectEngaged, supportsWebPreview } from "../shared/project-runtime.js";
 import { deleteAssetMetadata, readAssetMetadata, renameAssetMetadata, writeAssetMetadata } from "./asset-metadata.js";
-import { getWorkspaceMedia, resolveWorkspaceDirectory, resolveWorkspaceEntry } from "./workspace.js";
+import { getWorkspaceMedia, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, resolveWorkspaceDirectory, resolveWorkspaceEntry, workspaceTextRevision } from "./workspace.js";
+import { replaceFile } from "./replace-file.js";
 import { legacyLibrary, type LegacyLibrary } from "./legacy-story-assets.js";
 import { isProjectPackageManager } from "./package-manager.js";
 import { removeCanvasAssetReferences, renameCanvasAssetPaths } from "./canvas-workspace.js";
@@ -107,6 +108,8 @@ function assertEditableWorkspacePath(value: string): void {
   if (parts.some((part) => [".git", ".data", PROJECT_DATA_DIRECTORY].includes(part))) throw new ProjectAssetError("Internal project files cannot be changed here", 400);
   if (!plugin && parts[0] === "canvas") throw new ProjectAssetError("Manage Canvas documents and boards in Design", 409);
 }
+
+type WorkspaceEntryPrecondition = (entry: { absolutePath: string; relativePath: string }) => Promise<void>;
 
 export class ProjectManager {
   readonly #projects = new Map<string, ProjectState>();
@@ -872,7 +875,37 @@ export class ProjectManager {
     });
   }
 
-  async renameWorkspaceEntry(id: string, entryPath: string, name: string): Promise<string> {
+  async writeWorkspaceText(id: string, entryPath: string, content: string, revision: string): Promise<{ path: string; revision: string }> {
+    const project = this.#projects.get(id);
+    if (!project) throw new ProjectAssetError("Project not found", 404);
+    assertEditableWorkspacePath(entryPath);
+    const bytes = Buffer.from(content);
+    if (content.includes("\0") || bytes.length > MAX_WORKSPACE_FILE_BYTES || bytes.toString() !== content) {
+      throw new ProjectAssetError("Write valid UTF-8 text up to 256 KiB", 400);
+    }
+    return this.#mutateWorkspace(id, async () => {
+      const source = await resolveWorkspaceEntry(project.workspacePath, entryPath);
+      assertEditableWorkspacePath(source.relativePath);
+      const temporary = path.join(path.dirname(source.absolutePath), `.ohmyfilm-write-${randomUUID()}.tmp`);
+      try {
+        await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+        const current = await readWorkspaceFile(project.workspacePath, source.relativePath);
+        if (current.content === undefined || current.truncated || workspaceTextRevision(current.content) !== revision) {
+          throw new ProjectAssetError("File changed since it was read. Read it again before writing", 409);
+        }
+        if (current.content !== content) {
+          await chmod(temporary, (await lstat(source.absolutePath)).mode & 0o777);
+          await replaceFile(temporary, source.absolutePath);
+          await this.touch(id);
+        }
+        return { path: source.relativePath, revision: workspaceTextRevision(content) };
+      } finally {
+        await rm(temporary, { force: true });
+      }
+    });
+  }
+
+  async renameWorkspaceEntry(id: string, entryPath: string, name: string, precondition?: WorkspaceEntryPrecondition): Promise<string> {
     const project = this.#projects.get(id);
     if (!project) throw new ProjectAssetError("Project not found", 404);
     const normalizedName = workspaceEntryName(name);
@@ -884,6 +917,7 @@ export class ProjectManager {
       assertEditableWorkspacePath(renamedPath);
       const destination = path.join(path.dirname(source.absolutePath), normalizedName);
       if (source.absolutePath === destination) return source.relativePath;
+      await precondition?.(source);
       try {
         const existing = await lstat(destination);
         // realpath may alias hard links on some runtimes. Only a case change
@@ -907,13 +941,14 @@ export class ProjectManager {
     });
   }
 
-  async deleteWorkspaceEntry(id: string, entryPath: string): Promise<void> {
+  async deleteWorkspaceEntry(id: string, entryPath: string, precondition?: WorkspaceEntryPrecondition): Promise<void> {
     const project = this.#projects.get(id);
     if (!project) throw new ProjectAssetError("Project not found", 404);
     assertEditableWorkspacePath(entryPath);
     await this.#mutateWorkspace(id, async () => {
       const source = await resolveWorkspaceEntry(project.workspacePath, entryPath);
       assertEditableWorkspacePath(source.relativePath);
+      await precondition?.(source);
       const manifest = await readCanvasAssets(project.workspacePath);
       const canvasIds = Object.entries(manifest.assets).filter(([, asset]) => asset.path === source.relativePath || asset.path.startsWith(`${source.relativePath}/`)).map(([assetId]) => assetId);
       const removed = `${source.absolutePath}.${randomUUID()}.removed`;

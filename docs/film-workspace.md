@@ -9,9 +9,13 @@ OhMyFilm brings scripts, storyboards, production assets, AI generation, and a ti
 3. Click a shot in the timeline to edit its prompt, choose ordered references and provider options, review prior takes, and adjust its trim and mix. Confirm the selected shot before submitting a video job. Further candidates leave the current selection in place.
 4. Export once every shot has a selected video. The 1920×1080 MP4 includes a selectable subtitle track when the storyboard has captions. The Film panel can also export an `.srt` file with the same cut timings.
 
+Agents can adjust a shot's sound mix with `select_film_take` and retrieve the timed SRT with `export_film_subtitles`. Both use the current Film revision.
+
 In the **Film** panel, choose **Expand script** for a larger reading and editing area that shares the panel’s autosave. Press **Escape** to close it.
 
 Your configured providers generate media. Model capabilities determine supported durations, reference images, and resolutions. Keep a reference attached to the project if it is needed for later takes. A failed or cancelled request stays in the shot history. If an interrupted video job has a verified provider record, use **Resume** to check and continue the original request.
+
+Use **Remove version** to remove a candidate from a shot. The media file remains in the project and can be attached again. Removing a selected version clears that selection. For a selected video, it clears the trim points as well. Agents can do the same with `delete_film_candidate` using the shot ID, candidate ID, and current revision from `get_film`.
 
 With a saved script or brief, open **Storyboard team** in the Film planning panel. Set an optional focus and target runtime. The director, writer, and continuity reviewer make three requests through the configured language model. Review the proposed scenes, running time, and shot-specific findings. **Add draft scenes and shots** appends the selected draft to the editable film. Chat can run the same workflow through `$film-storyboard`.
 
@@ -48,6 +52,8 @@ Apply a template directly to an empty scene. For a populated stage, the dialog d
 Use **Model library** (`3D 模型库`) to browse built-in architecture, furniture, props, nature, transport and actor models, or switch to the project's GLBs. Search by name or keyword, filter by category, and select a thumbnail to orbit the model and see its attribution. **Place on stage** copies a built-in model to the project the first time and reuses the same file for subsequent placements. A model already in the project is linked directly. Models travel with the project and work offline. Download the MIT license, notice and asset provenance from the library. [Asset provenance](../src/renderer/assets/previs-library/source-map.json)
 
 For a camera move, set the playhead, orbit to compose the view, and save a camera key. Each shot keeps its own positions, aim points and focal lengths. Scrub or play the track, then use **Save stage frame to shot** to add a 1920×1080 PNG to the current shot's image candidates. **Render camera track to shot** (`渲染运镜为镜头视频`) adds a silent 1280×720, 24 fps clip to the same shot's video candidates. It uses the shot duration and the device's available MP4 or WebM encoder. The board and Film panel share the same selected shot and save the same project data. Stage editing and capture work locally without configuring a model provider.
+
+An Agent can use `export_previs_clip` with the saved scene, shot, and Film revision to render that camera track and the shot's object overrides. The clip is added to the shot's video candidates by default. Set `attachToShot: false` to save it in project assets only.
 
 With the 3D Previsualization board active, Chat shows a context chip for the selected scene and shot. Ask the Agent to compare built-in sets, preview a template before committing it, or render stills from the saved shot cameras. The desktop renders these previews locally in the background. [3D tools for external agents](external-agents.md)
 

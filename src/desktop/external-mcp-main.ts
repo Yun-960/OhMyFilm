@@ -35,7 +35,7 @@ async function main(): Promise<void> {
     dataDirectory,
     write: (message) => process.stdout.write(`${JSON.stringify(message)}\n`),
     startApp: () => {
-      const environment = { ...process.env };
+      const environment: NodeJS.ProcessEnv = { ...process.env, OHMYGAME_DATA_DIR: dataDirectory };
       delete environment.ELECTRON_RUN_AS_NODE;
       // The app's executable is the one running this script as Node.
       const { command, args } = appStartCommand(process.execPath, appPath);

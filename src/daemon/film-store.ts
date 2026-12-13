@@ -6,16 +6,17 @@ import { AUDIO_KINDS } from "../shared/audio.js";
 import type { RunToolRequest, ToolRunFile, VideoGenerationReference, WorkspaceFile } from "../shared/contracts.js";
 import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../shared/film-stage-operation.js";
 import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
-import { FILM_STAGE_AXES, FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack, type FilmStage, type StageObject } from "../shared/film-stage.js";
+import { composeShotStage, FILM_STAGE_AXES, FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack, type FilmStage, type StageObject } from "../shared/film-stage.js";
 import type { FilmStoryboardDraft } from "../shared/film-storyboard.js";
 import {
   emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, filmObject,
   isFilmDocument, isFilmId, isFilmMediaKind, isFilmMediaPath, isFilmModel, isFilmRevision, isFilmVideoOptions, isFilmVideoRecoveryInput, pruneShotObjectOverrides,
-  type FilmAttachRequest, type FilmCandidate, type FilmDocument, type FilmExportResult,
+  type FilmAttachRequest, type FilmCandidate, type FilmDeleteCandidateRequest, type FilmDocument, type FilmExportResult,
   type FilmGenerateRequest, type FilmGenerationJob, type FilmMediaKind, type FilmResumeRequest, type FilmShot,
   type FilmSubtitleExportResult,
 } from "../shared/film.js";
 import { PROJECT_DATA_DIRECTORY } from "../shared/project-layout.js";
+import { isPrevisRenderClip, PREVIS_RENDER_MAX_CLIP_BYTES, PREVIS_RENDER_MAX_HEIGHT, PREVIS_RENDER_MAX_WIDTH, type PrevisRender } from "../shared/previs-render.js";
 import { detectFilmShots } from "./film-analysis.js";
 import { exportFilm, exportFilmSubtitles } from "./film-export.js";
 import { editStageObjectsInput, filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput, shotObjectOverridesInput } from "./film-previs-input.js";
@@ -381,6 +382,26 @@ export class FilmStore {
     });
   }
 
+  async deleteCandidate(projectId: string, body: unknown, signal?: AbortSignal): Promise<FilmDocument> {
+    const { revision, shotId, candidateId } = readDeleteCandidateRequest(body);
+    return this.#mutate(projectId, async () => {
+      signal?.throwIfAborted();
+      const document = await this.#atRevision(projectId, revision);
+      const shot = filmShot(document, shotId);
+      if (!shot.candidates.some(({ id }) => id === candidateId)) throw new FilmError("Shot candidate not found.", 404);
+      const updated = { ...shot, candidates: shot.candidates.filter(({ id }) => id !== candidateId) };
+      if (updated.selectedImageId === candidateId) delete updated.selectedImageId;
+      if (updated.selectedAudioId === candidateId) delete updated.selectedAudioId;
+      if (updated.selectedVideoId === candidateId) {
+        delete updated.selectedVideoId;
+        delete updated.trimStartSeconds;
+        delete updated.trimEndSeconds;
+      }
+      signal?.throwIfAborted();
+      return this.#write(projectId, replaceShot(document, updated));
+    });
+  }
+
   async savePrevisImages(projectId: string, revision: number, images: readonly { name: string; bytes: Uint8Array }[], signal?: AbortSignal): Promise<string[]> {
     return this.#mutate(projectId, async () => {
       await this.#atRevision(projectId, revision);
@@ -396,6 +417,57 @@ export class FilmStore {
         await this.#discardImportedAssets(projectId, added);
         throw cause;
       }
+    });
+  }
+
+  async exportPrevisClip(
+    projectId: string,
+    input: { revision: number; sceneId: string; shotId: string; attachToShot?: boolean },
+    render: PrevisRender,
+    externalSignal?: AbortSignal,
+  ) {
+    const { revision, sceneId, shotId, attachToShot = true } = input;
+    return this.#operateAtRevision(projectId, revision, externalSignal, async (_workspace, document, signal) => {
+      const scene = document.scenes.find(({ id }) => id === sceneId);
+      if (!scene?.stage?.objects.length) throw new FilmError("Choose a scene with a saved 3D stage.", 404);
+      const shot = filmShot(document, shotId);
+      if (shot.sceneId !== sceneId) throw new FilmError(`Shot ${shotId} does not belong to this scene.`, 404);
+      if (!shot.cameraTrack?.length) throw new FilmError("Save the shot's camera track before exporting its whitebox clip.");
+      if (attachToShot) candidateSpace(shot);
+
+      const { clip } = await render({
+        projectId,
+        stage: composeShotStage(scene.stage, shot.objectOverrides),
+        views: [],
+        width: PREVIS_RENDER_MAX_WIDTH,
+        height: PREVIS_RENDER_MAX_HEIGHT,
+        showGrid: false,
+        clip: { cameraTrack: shot.cameraTrack, durationSeconds: shot.durationSeconds },
+      }, signal);
+      if (!isPrevisRenderClip(clip)) throw new FilmError("The whitebox renderer returned an invalid clip.", 502);
+      const bytes = Buffer.from(clip.data, "base64");
+      if (!bytes.length || bytes.length > PREVIS_RENDER_MAX_CLIP_BYTES) throw new FilmError("The whitebox clip has an invalid size.", 502);
+      const extension = clip.mediaType === "video/mp4" ? "mp4" : "webm";
+      const filename = `shot-${document.shots.indexOf(shot) + 1}-previs.${extension}`;
+
+      return this.#mutate(projectId, async () => {
+        signal.throwIfAborted();
+        const latest = await this.#atRevision(projectId, revision);
+        signal.throwIfAborted();
+        const assetPath = await this.options.projects.addMedia(projectId, filename, { bytes }, { origin: "generated" });
+        const name = path.posix.basename(assetPath);
+        try {
+          signal.throwIfAborted();
+          const candidate: FilmCandidate | undefined = attachToShot ? {
+            id: randomUUID(), kind: "video", path: assetPath, name, createdAt: new Date().toISOString(),
+          } : undefined;
+          const updated = candidate ? await this.#write(projectId, replaceShot(latest, addCandidate(shot, candidate))) : latest;
+          return { revision: updated.revision, sceneId, shotId, name, path: assetPath, mediaType: clip.mediaType, ...(candidate ? { candidate } : {}) };
+        } catch (cause) {
+          await this.#discardImportedAssets(projectId, [assetPath]);
+          throw cause;
+        }
+      });
     });
   }
 
@@ -697,7 +769,7 @@ export class FilmStore {
   }
 }
 
-async function readFilm(workspace: string): Promise<FilmDocument> {
+export async function readFilm(workspace: string): Promise<FilmDocument> {
   if (!(await realFolders(workspace, PROJECT_DATA_DIRECTORY))) throw new FilmError("Invalid project data directory.", 409);
   const file = path.join(workspace, FILM_FILE);
   const info = await lstat(file).catch((cause: NodeJS.ErrnoException) => {
@@ -760,6 +832,13 @@ function readAttachRequest(value: unknown): FilmAttachRequest {
     throw new FilmError("Invalid shot attachment request.");
   }
   return { revision: value.revision, shotId: value.shotId, path: value.path };
+}
+
+function readDeleteCandidateRequest(value: unknown): FilmDeleteCandidateRequest {
+  if (!filmObject(value) || !isFilmRevision(value.revision) || !isFilmId(value.shotId) || !isFilmId(value.candidateId)) {
+    throw new FilmError("Invalid shot candidate removal request.");
+  }
+  return { revision: value.revision, shotId: value.shotId, candidateId: value.candidateId };
 }
 
 function readResumeRequest(value: unknown): FilmResumeRequest {

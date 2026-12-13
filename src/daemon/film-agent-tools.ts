@@ -11,6 +11,7 @@ const revision = Type.Integer({ minimum: 0, description: "Current revision retur
 const id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,100}$" });
 const optionalText = Type.Optional(Type.String());
 const seconds = Type.Number({ minimum: 0 });
+const volume = Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Mix level, from 0 (mute) to 1 (full volume)." }));
 const model = Type.Object({ provider: Type.String(), id: Type.String() });
 const result = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], details: {} });
 
@@ -170,7 +171,7 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
     defineTool({
       name: "select_film_take",
       label: "Select film take",
-      description: "Select an approved image, video, or audio candidate for a shot. Changing its video clears old trim points unless you provide new ones for that take. Pass null to clear a choice or trim.",
+      description: "Select an image, video, or audio take, adjust its cut, or set the shot's video and separate audio mix levels. Changing the video clears old trim points unless you provide new ones. Pass null to clear a choice or trim. Omitted mix levels are preserved.",
       parameters: Type.Object({
         revision,
         shotId: id,
@@ -179,6 +180,8 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
         audioId: Type.Optional(Type.Union([id, Type.Null()])),
         trimStartSeconds: Type.Optional(Type.Union([seconds, Type.Null()])),
         trimEndSeconds: Type.Optional(Type.Union([seconds, Type.Null()])),
+        videoVolume: volume,
+        audioVolume: volume,
       }),
       execute: async (_callId, input) => {
         const document = await current(input.revision);
@@ -193,6 +196,8 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
           selectedAudioId: input.audioId === undefined ? shot.selectedAudioId : input.audioId ?? undefined,
           trimStartSeconds: input.trimStartSeconds === undefined && sameVideo ? shot.trimStartSeconds : input.trimStartSeconds ?? undefined,
           trimEndSeconds: input.trimEndSeconds === undefined && sameVideo ? shot.trimEndSeconds : input.trimEndSeconds ?? undefined,
+          videoVolume: input.videoVolume ?? shot.videoVolume,
+          audioVolume: input.audioVolume ?? shot.audioVolume,
         };
         const updated = await film.save(projectId, {
           ...document,
@@ -202,11 +207,29 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
       },
     }),
     defineTool({
+      name: "delete_film_candidate",
+      label: "Remove shot candidate",
+      description: "Remove one image, video, or audio candidate from its shot when requested. Use get_film for the shot ID, candidate ID, and current revision. If it was selected, clear that selection and, for a video, its trim. The media file remains in the project.",
+      parameters: Type.Object({ revision, shotId: id, candidateId: id }, { additionalProperties: false }),
+      execute: async (_callId, input, signal) => {
+        const document = await film.deleteCandidate(projectId, input, signal);
+        const shot = document.shots.find(({ id }) => id === input.shotId);
+        return result({ revision: document.revision, shot, removedCandidateId: input.candidateId });
+      },
+    }),
+    defineTool({
       name: "export_film",
       label: "Export film",
       description: "Render the saved cut as an MP4 in this Film project's assets. Every shot needs a selected video candidate.",
       parameters: Type.Object({ revision }),
       execute: async (_callId, input, signal) => result(await film.export(projectId, input.revision, signal)),
+    }),
+    defineTool({
+      name: "export_film_subtitles",
+      label: "Export film subtitles",
+      description: "Return an SRT filename and content for this Film project's saved cut, with timing based on selected videos and trim points.",
+      parameters: Type.Object({ revision }, { additionalProperties: false }),
+      execute: async (_callId, input, signal) => result(await film.exportSubtitles(projectId, input.revision, signal)),
     }),
   ];
 }

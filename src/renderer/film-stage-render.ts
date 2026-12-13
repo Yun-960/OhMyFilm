@@ -1,5 +1,5 @@
 import { composeShotStage } from "../shared/film-stage.js";
-import { PREVIS_RENDER_MAX_IMAGE_CHARS, type PrevisWorkerReply, type PrevisWorkerRequest } from "../shared/previs-render.js";
+import { isPrevisRenderClipMediaType, PREVIS_RENDER_MAX_CLIP_BYTES, PREVIS_RENDER_MAX_IMAGE_CHARS, type PrevisWorkerReply, type PrevisWorkerRequest } from "../shared/previs-render.js";
 import { createFilmStageView } from "./film-stage-webgl.js";
 
 const MAX_MODEL_BYTES = 64 * 1024 * 1024;
@@ -19,12 +19,12 @@ if (previsWorker) {
 }
 
 async function render({ request, daemonUrl, token }: PrevisWorkerRequest): Promise<PrevisWorkerReply> {
-  const { projectId, stage, views, width, height, showGrid, builtinModelIds = [] } = request;
+  const { projectId, stage, views, width, height, showGrid, builtinModelIds = [], clip } = request;
   const host = document.querySelector<HTMLDivElement>("#stage");
   if (!host) throw new Error("The whitebox renderer is missing its viewport.");
   const objectsByView = views.map((view) => composeShotStage(stage, view.kind === "shot" ? view.objectOverrides : undefined).objects);
   const shownIds = new Set(objectsByView.flatMap((objects) => objects.map(({ id }) => id)));
-  const objects = stage.objects.filter(({ id }) => shownIds.has(id));
+  const objects = clip ? stage.objects : stage.objects.filter(({ id }) => shownIds.has(id));
   const models = objects.filter(({ kind }) => kind === "model");
   const modelPaths = new Map<string, number>();
   for (const { path } of models) modelPaths.set(path!, (modelPaths.get(path!) ?? 0) + 1);
@@ -67,6 +67,13 @@ async function render({ request, daemonUrl, token }: PrevisWorkerRequest): Promi
     try {
       scene.setObjects(objects, sources);
       await ready;
+      if (clip) {
+        const blob = await scene.encodeClip(clip.cameraTrack, clip.durationSeconds, new AbortController().signal);
+        if (!isPrevisRenderClipMediaType(blob.type) || !blob.size || blob.size > PREVIS_RENDER_MAX_CLIP_BYTES) {
+          throw new Error("The rendered whitebox clip has an unsupported format or exceeds its size limit.");
+        }
+        return { images: [], clip: { mediaType: blob.type, data: await readBase64(blob) } };
+      }
       const images = scene.capturePreviews(views.map((view) => view.kind === "overview"
         ? { ...view, pose: view.pose ?? stage.overview }
         : view), width, height, showGrid, objectsByView);
@@ -80,4 +87,19 @@ async function render({ request, daemonUrl, token }: PrevisWorkerRequest): Promi
   } finally {
     for (const url of sources.values()) URL.revokeObjectURL(url);
   }
+}
+
+function readBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read the whitebox clip."));
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error("Could not read the whitebox clip."));
+        return;
+      }
+      resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+    };
+    reader.readAsDataURL(blob);
+  });
 }

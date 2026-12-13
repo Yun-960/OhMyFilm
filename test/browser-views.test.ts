@@ -20,18 +20,20 @@ const electron = vi.hoisted(() => {
     zoomLevel = 0;
     loading = false;
     back = false;
+    forward = false;
     openHandler?: (details: { url: string; disposition: string }) => {
       action: string;
     };
     navigationHistory = {
       canGoBack: () => this.back,
-      canGoForward: () => false,
+      canGoForward: () => this.forward,
       goBack: vi.fn(),
       goForward: vi.fn(),
     };
     loadURL = vi.fn(async (_url: string) => {});
     reload = vi.fn();
     stop = vi.fn();
+    downloadURL = vi.fn();
     isLoading = () => this.loading;
     isLoadingMainFrame = () => this.loading;
     executeJavaScript = vi.fn(async () => ({ url: "https://example.com/", title: "Example", viewport: { width: 600, height: 500 }, text: "Hello", elements: [] }));
@@ -82,7 +84,23 @@ const electron = vi.hoisted(() => {
     isVisible = () => true;
   }
   const views: View[] = [];
-  const browserSession = {
+  class Download extends Events {
+    paused = false;
+    state: "progressing" | "completed" | "cancelled" | "interrupted" = "progressing";
+    getFilename = () => "reference.mp4";
+    getState = () => this.state;
+    getReceivedBytes = () => 48;
+    getTotalBytes = () => 96;
+    isPaused = () => this.paused;
+    canResume = () => this.paused;
+    pause = vi.fn(() => { this.paused = true; });
+    resume = vi.fn(() => { this.paused = false; });
+    cancel = vi.fn(() => {
+      this.state = "cancelled";
+      this.emit("done", {}, this.state);
+    });
+  }
+  const browserSession = Object.assign(new Events(), {
     getUserAgent: () =>
       "Mozilla/5.0 Chrome/140.0 Electron/43.3.0 ohmyfilm/0.1.0 Safari/537.36",
     setUserAgent: vi.fn(),
@@ -91,10 +109,11 @@ const electron = vi.hoisted(() => {
     clearStorageData: vi.fn(async () => {}),
     clearCache: vi.fn(async () => {}),
     clearAuthCache: vi.fn(async () => {}),
-  };
+  });
   return {
     View,
     Window,
+    Download,
     views,
     browserSession,
     fromPartition: vi.fn(() => browserSession),
@@ -156,6 +175,7 @@ function create() {
 
 beforeEach(() => {
   electron.views.length = 0;
+  electron.browserSession.handlers.clear();
   vi.clearAllMocks();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -464,6 +484,50 @@ describe("the Browser panel's pages", () => {
 
 
 describe("the agent's shared browser", () => {
+  it("selects, navigates backward and forward, reloads and stops an existing tab", async () => {
+    const { views, editor } = create();
+    views.attach("p1", "panel", editor, layout, saved, labels);
+    views.ready("p1", "panel");
+    const driver = new ElectronBrowserDriver(views, () => {});
+    try {
+      expect((await driver.request({ projectId: "p1", operation: "select", tabId: "b" })).state.active).toBe("b");
+      const contents = electron.views[1]!.webContents;
+      contents.back = true;
+      contents.forward = true;
+      for (const operation of ["back", "forward", "reload", "stop"] as const)
+        await driver.request({ projectId: "p1", operation, tabId: "b" });
+      expect(contents.navigationHistory.goBack).toHaveBeenCalledOnce();
+      expect(contents.navigationHistory.goForward).toHaveBeenCalledOnce();
+      expect(contents.reload).toHaveBeenCalledOnce();
+      expect(contents.stop).toHaveBeenCalledOnce();
+    } finally { driver.close(); }
+  });
+
+  it("tracks and controls only the downloads of the selected project", async () => {
+    const { views, editor } = create();
+    views.attach("p1", "panel", editor, layout, saved, labels);
+    views.ready("p1", "panel");
+    views.attach("p2", "panel2", editor, layout, { ...saved, tabs: [saved.tabs[0]!] }, labels);
+    views.ready("p2", "panel2");
+    const contents = electron.views[0]!.webContents;
+    const item = new electron.Download();
+    contents.downloadURL.mockImplementation(() => {
+      electron.browserSession.emit("will-download", {}, item, contents);
+    });
+    const driver = new ElectronBrowserDriver(views, () => {});
+    try {
+      const result = await driver.request({ projectId: "p1", operation: "download", tabId: "a", url: "https://example.com/reference.mp4" });
+      expect(result.downloads).toMatchObject([{ name: "reference.mp4", receivedBytes: 48, state: "progressing" }]);
+      const downloadId = result.downloads![0]!.id;
+      expect((await driver.request({ projectId: "p2", operation: "downloads" })).downloads).toEqual([]);
+      await expect(driver.request({ projectId: "p2", operation: "cancel-download", downloadId })).rejects.toThrow("this project");
+      expect((await driver.request({ projectId: "p1", downloadId, operation: "pause-download" })).downloads?.[0]?.paused).toBe(true);
+      expect((await driver.request({ projectId: "p1", downloadId, operation: "resume-download" })).downloads?.[0]?.paused).toBe(false);
+      expect((await driver.request({ projectId: "p1", downloadId, operation: "cancel-download" })).downloads?.[0]?.state).toBe("cancelled");
+      expect(item.cancel).toHaveBeenCalledOnce();
+    } finally { driver.close(); }
+  });
+
   it("reveals and reads the person's existing tab without another window", async () => {
     const { views, editor } = create();
     const reveal = vi.fn(() => { views.attach("p1", "panel", editor, layout, saved, labels); views.ready("p1", "panel"); });

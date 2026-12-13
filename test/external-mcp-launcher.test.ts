@@ -333,7 +333,7 @@ it("opens the packaged macOS app through LaunchServices so it does not inherit t
   ).toEqual({
     command:
       "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
-    args: ["/repo"],
+    args: ["/repo", "--built-renderer"],
   });
   expect(
     appStartCommand("C:\\OhMyFilm\\OhMyFilm.exe", undefined, "win32"),

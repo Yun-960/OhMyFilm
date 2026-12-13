@@ -30,6 +30,7 @@ import { createFilmCostTools } from "./film-cost-tools.js";
 import { createFilmEditTools } from "./film-edit-tools.js";
 import { createFilmReviewTools } from "./film-review-tools.js";
 import { createFilmScriptTools } from "./film-script-tools.js";
+import { PROJECT_PANEL_READ_TOOLS } from "./project-panel-tools.js";
 
 const PI_TOOL_NAMES: Record<ToolId, string> = {
   "generate-image": "generate_image",
@@ -64,7 +65,8 @@ export function projectPiToolNames(
 ): string[] {
   return mode === "planning"
     ? [...planningPiToolNames(webSearchEnabled), ...["canvas_check", "project_guide", "panel_screenshot", MEDIA_MODEL_QUERY, "asset_search",
-      "search_3d_library", "search_stage_templates", "inspect_stage_model", "list_canvas_jobs", "get_canvas_job", "inspect_film_video"].filter((name) => registeredToolNames.includes(name))]
+      "search_3d_library", "search_stage_templates", "inspect_stage_model", "list_canvas_jobs", "get_canvas_job", "inspect_film_video",
+      "get_film", "get_canvas_workspace", "get_canvas_board", "get_canvas_document", "get_canvas_table", ...PROJECT_PANEL_READ_TOOLS].filter((name) => registeredToolNames.includes(name))]
     : activePiToolNames(enabledTools, registeredToolNames, webSearchEnabled);
 }
 

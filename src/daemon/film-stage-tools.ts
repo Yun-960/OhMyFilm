@@ -189,6 +189,23 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
       return { content: [text({ sceneId: scene.id, revision: document.revision, width, height, frames: requested.map(({ view, custom, shotId, seconds }, index) =>
         ({ view: custom ? "custom" : view.kind, shotId, seconds, path: paths[index] })) }), ...images.map((data) => image(data))], details: {} };
     },
+  }), defineTool({
+    name: "export_previs_clip",
+    label: "Export a shot's whitebox clip",
+    description: "Render the saved 3D camera track and shot object overrides as a local 720p video in project assets. The clip is added as a shot video candidate by default. Set attachToShot to false to save it only in project assets. Requires the latest film revision and the desktop renderer.",
+    parameters: Type.Object({
+      revision: Type.Integer({ minimum: 0 }),
+      sceneId: id,
+      shotId: id,
+      attachToShot: Type.Optional(Type.Boolean({ default: true })),
+    }, exact),
+    execute: async (_callId, input, signal) => {
+      const result = await film.exportPrevisClip(projectId, input, render, signal);
+      return {
+        content: [text(result)],
+        details: { artifact: { type: "video", path: result.path, mediaType: result.mediaType } },
+      };
+    },
   }));
   tools.push(
     defineTool({

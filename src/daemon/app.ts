@@ -71,6 +71,8 @@ import { resolveCanvasTextReferences } from "./canvas-text-references.js";
 import type { CanvasDocumentGenerationRequest, CanvasDocumentDetail } from "../shared/canvas-document.js";
 import type { CanvasTableDetail, CanvasTableGenerationRequest } from "../shared/canvas-table.js";
 import { registerCanvasRoutes } from "./canvas-routes.js";
+import { createCanvasAgentTools } from "./canvas-agent-tools.js";
+import { createProjectPanelTools } from "./project-panel-tools.js";
 import { createFilmAgentTools } from "./film-agent-tools.js";
 import { registerFilmRoutes } from "./film-routes.js";
 import { FilmStageLibrary } from "./film-stage-library.js";
@@ -1046,6 +1048,25 @@ export function createApp(options: AppOptions = {}) {
       return project ? (await pagePanels(project)).map(({ plugin, id, title }) => ({ plugin, id, title })) : [];
     },
   });
+  const projectPanelTools = (project: ProjectState) => [
+    ...createCanvasAgentTools(project.id, canvasStore, projectWrites, ({ target, ...input }, signal) =>
+      projectWrites.write(project.id, async () => {
+        const current = projects.get(project.id);
+        if (current && await checkpoints.unfinished(current)) {
+          throw new CanvasError("Recover the interrupted file restore before changing this workspace.", 409);
+        }
+        const resource = target && (target.type === "document" ? { documentId: target.id } : { tableId: target.id });
+        const outcome = await generateCanvasDraft(project.id, { ...input, revision: target?.revision }, resource, signal);
+        if (!outcome.ok) throw new CanvasError(outcome.body.error, outcome.statusCode);
+        return outcome.body;
+      }, signal),
+    ),
+    ...createProjectPanelTools(project, projects, {
+      writes: projectWrites,
+      onChanged: (paths) => events.publish(project.id, "project.files.changed", { paths }),
+    }),
+    ...filmAgentTools(project),
+  ];
   /** OhMyGame's own tools for a conversation, the same for Pi and for a coding agent. */
   const projectAgentTools = async (project: ProjectState, conversation: StoredConversation) => {
     const sources = await hasAssetSources();
@@ -1075,7 +1096,7 @@ export function createApp(options: AppOptions = {}) {
       panelScreenshots,
       // Within the turn, whose snapshots Undo uses.
       (id) => pluginServices.forkPlugin(project.workspacePath, id),
-    ), ...filmAgentTools(project), ...await pluginSetup.agentTools(project)];
+    ), ...projectPanelTools(project), ...await pluginSetup.agentTools(project)];
   };
   const externalMcp = new ExternalMcpService({
     dataDirectory,
@@ -1090,7 +1111,7 @@ export function createApp(options: AppOptions = {}) {
       // Not part of an OhMyGame turn, so a change of its own.
       async (id) => (await pluginWrites.run(project, { plugin: id, action: "fork", title: "Copy the plugin into the project" },
         () => pluginServices.forkPlugin(project.workspacePath, id))).result,
-    ), ...filmAgentTools(project)],
+    ), ...projectPanelTools(project)],
     // An outside agent's call isn't part of an OhMyGame turn, so it is a change of its own.
     pluginTools: async (project) => (await pluginServices.agentTools(project.workspacePath)).map((tool) => ({
       ...tool,
@@ -1105,7 +1126,7 @@ export function createApp(options: AppOptions = {}) {
       const placeholder: ProjectState = { id: "", name: "", type: "film", updatedAt: "", workspacePath: "", preview: { status: "stopped" } };
       return [
         ...createAgentTools(placeholder, tools, projects, undefined, undefined, undefined, canvasStore, options.browserDriver, mediaModelsFor(placeholder.id), (input, signal) => assetSearch.search("catalog", input, signal), undefined, panelScreenshots, () => Promise.reject(new Error("No project"))),
-        ...filmAgentTools(placeholder),
+        ...projectPanelTools(placeholder),
       ];
     },
   });
@@ -3593,56 +3614,69 @@ export function createApp(options: AppOptions = {}) {
     bodyLimit: 32_000,
   };
 
-  const generateText = async (request: FastifyRequest<{ Params: { projectId: string; documentId?: string; tableId?: string }; Body: AssetCanvasTextGenerationRequest & { revision?: string } }>, reply: FastifyReply) => {
-    const project = projects.get(request.params.projectId);
-    if (!project) return reply.code(404).send({ error: "Project not found" });
+  type CanvasDraftResource = { documentId?: string; tableId?: string };
+  type CanvasDraftInput = AssetCanvasTextGenerationRequest & { revision?: string };
+  async function generateCanvasDraft(projectId: string, input: CanvasDraftInput, resource?: CanvasDraftResource, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const failure = (statusCode: number, error: string, details?: { code?: string; errorCode?: string }) => ({ ok: false as const, statusCode, body: { error, ...details } });
+    const project = projects.get(projectId);
+    if (!project) return failure(404, "Project not found");
     let document: CanvasDocumentDetail | undefined;
     let table: CanvasTableDetail | undefined;
-    if (request.params.documentId) {
-      try { document = await canvasStore.read(project.id, request.params.documentId); }
-      catch (cause) { return reply.code(400).send({ error: cause instanceof Error ? cause.message : String(cause) }); }
-      if (!document) return reply.code(404).send({ error: "Document not found" });
-      if (document.revision !== request.body.revision) return reply.code(409).send({ error: "The document changed. Retry with the latest version." });
+    if (resource?.documentId) {
+      try { document = await canvasStore.read(project.id, resource.documentId); }
+      catch (cause) { return failure(400, cause instanceof Error ? cause.message : String(cause)); }
+      if (!document) return failure(404, "Document not found");
+      if (document.revision !== input.revision) return failure(409, "The document changed. Retry with the latest version.");
     }
-    if (request.params.tableId) {
-      try { table = await canvasStore.table(project.id, request.params.tableId); }
-      catch (cause) { return reply.code(cause instanceof CanvasError ? cause.statusCode : 500).send({ error: cause instanceof Error ? cause.message : String(cause) }); }
-      if (table.revision !== request.body.revision) return reply.code(409).send({ error: "The table changed. Retry with the latest version." });
+    if (resource?.tableId) {
+      try { table = await canvasStore.table(project.id, resource.tableId); }
+      catch (cause) { return failure(cause instanceof CanvasError ? cause.statusCode : 500, cause instanceof Error ? cause.message : String(cause)); }
+      if (table.revision !== input.revision) return failure(409, "The table changed. Retry with the latest version.");
     }
-    if (request.body.model && !isAgentRuntimeId(request.body.model.provider) && !providerEnabled(request.body.model.provider))
-      return reply.code(409).send({ error: "The selected provider is disabled. Enable it in Settings to continue." });
-    const model = await textModels.choose(request.body.model, project.workspacePath);
-    if (!model) return reply.code(409).send(request.body.model ? { error: "The selected language model is not available" } : { error: "No language model is set up. Connect a provider in Settings → Providers, or turn on a coding agent in Settings → Agents.", code: NO_TEXT_MODEL });
+    if (input.model && !isAgentRuntimeId(input.model.provider) && !providerEnabled(input.model.provider))
+      return failure(409, "The selected provider is disabled. Enable it in Settings to continue.");
+    const model = await textModels.choose(input.model, project.workspacePath);
+    signal?.throwIfAborted();
+    if (!model) return input.model
+      ? failure(409, "The selected language model is not available")
+      : failure(409, "No language model is set up. Connect a provider in Settings → Providers, or turn on a coding agent in Settings → Agents.", { code: NO_TEXT_MODEL });
     const selected = model.ref;
     let effort: { reasoningLevel?: AgentReasoningLevel; nativeReasoningLevel?: string };
     if (model.kind === "pi") {
-      if (request.body.nativeReasoningLevel !== undefined) return reply.code(400).send({ error: "Native reasoning is only available for coding agents" });
-      if (request.body.reasoningLevel && !supportedReasoningLevels(model.model).includes(request.body.reasoningLevel)) {
-        return reply.code(400).send({ error: "The selected language model does not support this reasoning level" });
+      if (input.nativeReasoningLevel !== undefined) return failure(400, "Native reasoning is only available for coding agents");
+      if (input.reasoningLevel && !supportedReasoningLevels(model.model).includes(input.reasoningLevel)) {
+        return failure(400, "The selected language model does not support this reasoning level");
       }
-      effort = { reasoningLevel: effectiveReasoningLevel(model.model, request.body.reasoningLevel, defaultReasoningLevel(project.workspacePath, piAgentDirectory)) };
+      effort = { reasoningLevel: effectiveReasoningLevel(model.model, input.reasoningLevel, defaultReasoningLevel(project.workspacePath, piAgentDirectory)) };
     } else {
-      if (request.body.reasoningLevel !== undefined) return reply.code(400).send({ error: "Use nativeReasoningLevel for a coding agent's model" });
-      const level = request.body.nativeReasoningLevel;
-      if (level && !model.model.nativeReasoningLevels?.includes(level)) return reply.code(400).send({ error: "The selected language model does not support this reasoning level" });
+      if (input.reasoningLevel !== undefined) return failure(400, "Use nativeReasoningLevel for a coding agent's model");
+      const level = input.nativeReasoningLevel;
+      if (level && !model.model.nativeReasoningLevels?.includes(level)) return failure(400, "The selected language model does not support this reasoning level");
       effort = level ? { nativeReasoningLevel: level } : {};
     }
     try {
-      const references = request.body.referenceSource ? await resolveCanvasTextReferences(project.workspacePath, request.body.referenceSource, request.params.documentId) : [];
+      const references = input.referenceSource ? await resolveCanvasTextReferences(project.workspacePath, input.referenceSource, resource?.documentId) : [];
       if (document) {
-        const result = await generateDesignDocumentMarkdown(textModels, model, document.document, request.body.instruction, effort, references);
-        return { ...result, model: selected, revision: document.revision };
+        const result = await generateDesignDocumentMarkdown(textModels, model, document.document, input.instruction, effort, references, signal);
+        return { ok: true as const, body: { ...result, model: selected, revision: document.revision } };
       }
       if (table) {
-        const result = await generateDesignTable(textModels, model, table.table, request.body.instruction, effort);
-        return { ...result, model: selected, revision: table.revision };
+        const result = await generateDesignTable(textModels, model, table.table, input.instruction, effort, signal);
+        return { ok: true as const, body: { ...result, model: selected, revision: table.revision } };
       }
-      const text = await generateCreativeText(textModels, model, request.body.instruction, effort, references);
-      if (!text) return reply.code(502).send({ error: "The language model returned no text" });
-      return { text, model: selected };
+      const text = await generateCreativeText(textModels, model, input.instruction, effort, references, signal);
+      if (!text) return failure(502, "The language model returned no text");
+      return { ok: true as const, body: { text, model: selected } };
     } catch (cause) {
-      return reply.code(cause instanceof CanvasError ? cause.statusCode : 502).send({ error: cause instanceof Error ? cause.message : String(cause), ...(cause instanceof ModelAnswerError && cause.code ? { errorCode: cause.code } : {}) });
+      signal?.throwIfAborted();
+      return failure(cause instanceof CanvasError ? cause.statusCode : 502, cause instanceof Error ? cause.message : String(cause), cause instanceof ModelAnswerError && cause.code ? { errorCode: cause.code } : undefined);
     }
+  }
+
+  const generateText = async (request: FastifyRequest<{ Params: { projectId: string } & CanvasDraftResource; Body: CanvasDraftInput }>, reply: FastifyReply) => {
+    const outcome = await generateCanvasDraft(request.params.projectId, request.body, request.params, request.signal);
+    return outcome.ok ? outcome.body : reply.code(outcome.statusCode).send(outcome.body);
   };
 
   app.post<{ Params: { projectId: string }; Body: AssetCanvasTextGenerationRequest }>(

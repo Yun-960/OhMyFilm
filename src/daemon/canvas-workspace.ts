@@ -407,6 +407,16 @@ export class CanvasStore {
       return registerCanvasAsset(workspace, { name: path.basename(media.relativePath), path: media.relativePath });
     });
   }
+  async overview(id: string, includeAssets = false) {
+    const { workspacePath: workspace } = this.#project(id);
+    return withCanvasLock(workspace, async () => {
+      const index = await readCanvasIndex(workspace);
+      if (!index) return { initialized: false as const };
+      const assets = includeAssets ? Object.entries((await readCanvasAssets(workspace)).assets)
+        .map(([id, { name, path }]) => ({ id, name, path })) : undefined;
+      return { initialized: true as const, ...index, ...(assets ? { assets } : {}) };
+    });
+  }
   async workspace(id: string): Promise<CanvasWorkspaceDetail> {
     const project = this.#project(id), workspace = project.workspacePath;
     return withCanvasLock(workspace, async () => {
@@ -473,13 +483,13 @@ export class CanvasStore {
       await writeJson(workspace, "index.json", index);
     });
   }
-  async board(id: string, boardId: string): Promise<CanvasBoardDetail> {
-    return withCanvasLock(this.#project(id).workspacePath, () => this.#board(id, boardId));
+  async board(id: string, boardId: string, options?: { migrateMedia?: boolean }): Promise<CanvasBoardDetail> {
+    return withCanvasLock(this.#project(id).workspacePath, () => this.#board(id, boardId, options?.migrateMedia));
   }
-  async #board(id: string, boardId: string): Promise<CanvasBoardDetail> {
+  async #board(id: string, boardId: string, migrateMedia = true): Promise<CanvasBoardDetail> {
     const workspace = this.#project(id).workspacePath;
     if (!(await readCanvasIndex(workspace))?.boards.some((board) => board.id === boardId)) throw new CanvasError("Canvas board not found", 404);
-    const detail = this.mediaMigrations.doubao || this.mediaMigrations.elevenlabs || this.mediaMigrations.minimax || this.mediaMigrations.seedance || this.mediaMigrations.model3D?.length
+    const detail = migrateMedia && (this.mediaMigrations.doubao || this.mediaMigrations.elevenlabs || this.mediaMigrations.minimax || this.mediaMigrations.seedance || this.mediaMigrations.model3D?.length)
       ? await this.#migrateMediaBoard(workspace, boardId)
       : await readCanvasBoard(workspace, boardId);
     if (!detail) throw new CanvasError("Canvas board data is missing", 409);
@@ -506,7 +516,7 @@ export class CanvasStore {
   async saveBoard(id: string, board: CanvasBoard, expected: string) {
     const project = this.#project(id), workspace = project.workspacePath;
     return withCanvasLock(workspace, async () => {
-      const current = await this.#board(id, board.id);
+      const current = await this.#board(id, board.id, false);
       if (current.revision !== expected) throw new CanvasError("The board changed. Reload the latest board before saving.", 409);
       if (!isCanvasBoard(board)) throw new CanvasError("Invalid canvas board");
       board = migratedMediaBoard(board, this.mediaMigrations);
@@ -523,7 +533,7 @@ export class CanvasStore {
       return detail;
     });
   }
-  async changeBoards(id: string, action: { type: "create"; name: string } | { type: "rename" | "delete" | "move"; boardId: string; name?: string; direction?: number }) {
+  async changeBoards(id: string, action: { type: "create"; name: string } | { type: "rename" | "delete" | "move"; boardId: string; name?: string; direction?: number; revision?: string }) {
     const { workspacePath: workspace } = this.#project(id);
     return withCanvasLock(workspace, async () => {
       const index = await ensureCanvasIndex(workspace);
@@ -535,7 +545,13 @@ export class CanvasStore {
         if (position < 0) throw new CanvasError("Canvas board not found", 404);
         if (action.type === "rename") index.boards[position]!.name = action.name?.trim() || "Untitled";
         if (action.type === "move") { const target = Math.max(0, Math.min(index.boards.length - 1, position + (action.direction === -1 ? -1 : 1))); [index.boards[position], index.boards[target]] = [index.boards[target]!, index.boards[position]!]; }
-        if (action.type === "delete") { if (index.boards.length === 1) throw new CanvasError("Keep at least one board", 409); index.boards.splice(position, 1); }
+        if (action.type === "delete") {
+          if (index.boards.length === 1) throw new CanvasError("Keep at least one board", 409);
+          if (action.revision !== undefined && (await this.#board(id, action.boardId, false)).revision !== action.revision) {
+            throw new CanvasError("The board changed. Reload the latest board before deleting.", 409);
+          }
+          index.boards.splice(position, 1);
+        }
       }
       await writeJson(workspace, "index.json", index);
       if (action.type === "delete") {

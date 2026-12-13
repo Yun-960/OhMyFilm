@@ -1,6 +1,6 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -10,6 +10,7 @@ import { createApp } from "../src/daemon/app.js";
 import { ExternalMcpService } from "../src/daemon/external-mcp.js";
 import { ffmpegExecutable } from "../src/daemon/media-tools.js";
 import type { ProjectState } from "../src/shared/contracts.js";
+import type { FilmDocument } from "../src/shared/film.js";
 import type {
   ExternalMcpCatalog,
   ExternalMcpEndpoint,
@@ -385,8 +386,8 @@ it("remembers which clients connected and how many tools they called", async () 
   expect(service.recentClients()).toMatchObject([{ name: "claude-code", calls: 2, active: false }]);
 });
 
-it("turns slow generations into jobs that outlive the request", async () => {
-  const { game, open, call, signals, finish } = await fixture();
+it("keeps slow jobs available to reconnected clients in the same project", async () => {
+  const { game, story, open, call, signals, finish } = await fixture();
   const session = await open([game]);
   const started = await call(session, "generate_image", { prompt: "a fox" });
   expect(started.isError).toBe(false);
@@ -396,8 +397,13 @@ it("turns slow generations into jobs that outlive the request", async () => {
     "still running",
   );
 
-  // Another session, such as a reconnected client, can still collect the result.
-  const later = await open();
+  const otherProject = await open([story]);
+  expect(await call(otherProject, "get_job", { jobId })).toMatchObject({ isError: true });
+  expect(await call(otherProject, "cancel_job", { jobId })).toMatchObject({ isError: true });
+  expect(signals[0]!.aborted).toBe(false);
+
+  // A reconnected client that uses the same project can still collect the result.
+  const later = await open([game]);
   finish();
   expect(await call(later, "wait_job", { jobId, timeoutSeconds: 1 })).toEqual({
     isError: false,
@@ -573,6 +579,34 @@ it("serves the public contract from the daemon without the app token", async () 
     "resume_canvas_job",
     "cancel_canvas_job",
     "generate_canvas_media",
+    "get_canvas_workspace",
+    "get_canvas_board",
+    "save_canvas_board",
+    "manage_canvas_boards",
+    "get_canvas_document",
+    "create_canvas_document",
+    "save_canvas_document",
+    "set_canvas_main_document",
+    "get_canvas_table",
+    "create_canvas_table",
+    "save_canvas_table",
+    "generate_canvas_text",
+    "register_canvas_asset",
+    "insert_canvas_image",
+    "regenerate_canvas_from",
+    "list_project_media",
+    "inspect_project_media",
+    "import_project_media",
+    "rename_project_media",
+    "delete_project_media",
+    "list_project_files",
+    "read_project_file",
+    "write_project_file",
+    "create_project_entry",
+    "rename_project_entry",
+    "delete_project_entry",
+    "get_project_git_changes",
+    "get_project_git_file",
     "get_film",
     "analyze_film_video",
     "sample_film_shot",
@@ -584,7 +618,9 @@ it("serves the public contract from the daemon without the app token", async () 
     "generate_film_shot",
     "resume_film_shot",
     "select_film_take",
+    "delete_film_candidate",
     "export_film",
+    "export_film_subtitles",
     "edit_stage_objects",
     "inspect_stage_model",
     "split_stage_model",
@@ -635,6 +671,59 @@ it("serves the public contract from the daemon without the app token", async () 
   const cropped = await videoDetails(11, "crop_film_video", { path: trimmed.path, x: 8, y: 4, width: 48, height: 32 });
   expect(cropped).toMatchObject({ width: 48, height: 32, hasAudio: true });
   expect((await stat(path.resolve(workspacePath, cropped.path))).size).toBeGreaterThan(0);
+
+  const structured = async (id: number, name: string, args?: Record<string, unknown>) => {
+    const response = await call(id, name, args);
+    expect(response.isError, response.content[0]?.text).not.toBe(true);
+    return JSON.parse(response.content[0]!.text);
+  };
+  expect(await structured(20, "get_canvas_workspace")).toMatchObject({ initialized: false });
+  expect(await call(29, "canvas_initialize")).not.toMatchObject({ isError: true });
+  expect(await structured(30, "get_canvas_workspace")).toMatchObject({ initialized: true });
+  const newDocument = await structured(21, "create_canvas_document", { title: "Production notes" });
+  const document = { ...newDocument.document, markdown: "# Production notes\n\nMatch the color of the previous shot." };
+  const editedDocument = await structured(22, "save_canvas_document", { document, revision: newDocument.revision });
+  expect(editedDocument.document).toMatchObject(document);
+  const staleDraft = await call(23, "generate_canvas_text", {
+    instruction: "Draft a note", target: { type: "document", id: document.id, revision: newDocument.revision },
+  });
+  expect(staleDraft).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("document changed") }] });
+  const media = await structured(24, "list_project_media", { mediaType: "video" });
+  expect(media.items).toEqual(expect.arrayContaining([expect.objectContaining({ path: cropped.path, mediaType: "video" })]));
+  const entry = await structured(25, "create_project_entry", { kind: "file", name: "mcp-notes.md" });
+  const entryBefore = await structured(26, "read_project_file", { path: entry.path });
+  await structured(27, "write_project_file", { path: entry.path, revision: entryBefore.revision, content: "# Notes\n" });
+  expect(await readFile(path.join(workspacePath, entry.path), "utf8")).toBe("# Notes\n");
+
+  const filmProjectResponse = await app.inject({
+    method: "POST", url: "/projects", headers: { authorization: "Bearer app-token" },
+    payload: { name: "Candidate removal", type: "film" },
+  });
+  expect(filmProjectResponse.statusCode).toBe(201);
+  const filmProject = filmProjectResponse.json<ProjectState>();
+  const candidatePath = path.join(filmProject.workspacePath, fixtureVideo);
+  await copyFile(path.join(workspacePath, fixtureVideo), candidatePath);
+  const savedFilm = await app.inject({
+    method: "PUT", url: `/projects/${filmProject.id}/film`, headers: { authorization: "Bearer app-token" },
+    payload: {
+      version: 1, revision: 0, script: "", scenes: [{ id: "scene", title: "Scene", summary: "" }],
+      shots: [{ id: "shot", sceneId: "scene", title: "Shot", prompt: "", durationSeconds: 1,
+        selectedVideoId: "take", trimEndSeconds: 0.8, subtitle: "Production test",
+        candidates: [{ id: "take", kind: "video", path: fixtureVideo, name: fixtureVideo, createdAt: "2026-12-01T00:00:00Z" }] }],
+    } satisfies FilmDocument,
+  });
+  expect(savedFilm.statusCode, savedFilm.body).toBe(200);
+  expect(await call(12, "open_project", { project: filmProject.id })).not.toMatchObject({ isError: true });
+  const revision = savedFilm.json<FilmDocument>().revision;
+  const subtitles = await structured(28, "export_film_subtitles", { revision });
+  expect(subtitles.text).toContain("00:00:00,000 --> 00:00:00,800\nProduction test");
+  const deleted = await call(13, "delete_film_candidate", { revision, shotId: "shot", candidateId: "take" });
+  expect(deleted.isError, deleted.content[0]?.text).not.toBe(true);
+  const deletion = JSON.parse(deleted.content[0]!.text);
+  expect(deletion).toMatchObject({ revision: revision + 1, removedCandidateId: "take", shot: { id: "shot", candidates: [] } });
+  expect(deletion.shot).not.toHaveProperty("selectedVideoId");
+  expect(deletion.shot).not.toHaveProperty("trimEndSeconds");
+  expect((await stat(candidatePath)).size).toBeGreaterThan(0);
 
   expect(
     (

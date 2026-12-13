@@ -9,6 +9,7 @@ import { ProjectManager } from "../src/daemon/projects.js";
 import { ProjectWrites } from "../src/daemon/project-writes.js";
 import { ToolRunner } from "../src/daemon/tools.js";
 import { createCanvasWatches } from "../src/daemon/canvas-watch.js";
+import { createCanvasAgentTools, type CanvasDraftGenerator } from "../src/daemon/canvas-agent-tools.js";
 import { checkCanvasWorkspace } from "../src/daemon/canvas-check.js";
 import { projectToolMedia, readCanvasAssets } from "../src/daemon/canvas-assets.js";
 import { CANCEL_GENERATION, createAgentTools, projectPiToolNames } from "../src/daemon/agent-tools.js";
@@ -16,9 +17,10 @@ import { ToolBridge } from "../src/daemon/agent-runtimes/tool-bridge.js";
 import { ImageGenerationError, type ImageGenerator } from "../src/daemon/openai-image.js";
 import type { VideoGenerator } from "../src/daemon/video-generation.js";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { createCanvasDocument, canvasDocumentPath, mergeCanvasDocumentContent } from "../src/shared/canvas-document.js";
+import { createCanvasDocument, canvasDocumentPath, mergeCanvasDocumentContent, type CanvasDocumentDetail } from "../src/shared/canvas-document.js";
+import type { CanvasTableDetail } from "../src/shared/canvas-table.js";
 import { createAssetGenerationNode } from "../src/shared/asset-canvas.js";
-import { fitCanvasLayout, mergeCanvasDocument } from "../src/shared/canvas-workspace.js";
+import { fitCanvasLayout, mergeCanvasDocument, type CanvasBoardDetail, type CanvasWorkspaceIndex } from "../src/shared/canvas-workspace.js";
 import { isCanvasDocument } from "../src/shared/canvas-document-schema.js";
 import type { AssetCanvasNode, ProjectType, ToolJob, ToolRun, RunToolRequest } from "../src/shared/contracts.js";
 
@@ -60,6 +62,68 @@ async function waitForJob(store: CanvasStore, projectId: string) {
   return (await store.jobs(projectId))[0]!;
 }
 describe("Markdown design workspace", () => {
+  it("edits Canvas boards, Markdown, tables and asset references through the project tool bridge", async () => {
+    const { store, projects, project, boardId, node } = await runtime();
+    const draft = { status: "complete", markdown: "Candidate rewrite" };
+    const generateDraft = vi.fn<CanvasDraftGenerator>(async () => draft);
+    const bridge = new ToolBridge(createCanvasAgentTools(project.id, store, new ProjectWrites(), generateDraft));
+    const call = async <T>(name: string, args: object = {}, client = bridge) => {
+      const reply = await client.call(name, args, name);
+      expect(reply.isError, JSON.stringify(reply.result.content)).toBe(false);
+      return JSON.parse((reply.result.content[0] as { text: string }).text) as T;
+    };
+
+    const unopened = await projects.create("Unopened", "asset-canvas");
+    const otherBridge = new ToolBridge(createCanvasAgentTools(unopened.id, store));
+    expect(await call("get_canvas_workspace", {}, otherBridge)).toEqual({ initialized: false });
+    await expect(lstat(path.join(unopened.workspacePath, "canvas"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await otherBridge.call("get_canvas_board", { boardId }, "other-board")).toMatchObject({ isError: true });
+
+    const index = await call<CanvasWorkspaceIndex>("manage_canvas_boards", { change: { type: "create", name: "Story beats" } });
+    const secondBoard = index.boards.at(-1)!;
+    await call("manage_canvas_boards", { change: { type: "rename", boardId: secondBoard.id, name: "Shot plan" } });
+    await call("manage_canvas_boards", { change: { type: "move", boardId: secondBoard.id, direction: -1 } });
+    const detail = await call<CanvasBoardDetail>("get_canvas_board", { boardId });
+    const newPosition = { x: 213, y: 81 };
+    detail.board.nodes[0]!.position = newPosition;
+    detail.board.editorLayout.nodes[node.id] = newPosition;
+    const saved = await call<CanvasBoardDetail>("save_canvas_board", detail);
+    expect(saved.revision).not.toBe(detail.revision);
+    expect((await call<CanvasBoardDetail>("get_canvas_board", { boardId })).board.nodes[0]!.position).toEqual(newPosition);
+    const staleChange = { type: "delete", boardId, revision: detail.revision };
+    expect(await bridge.call("manage_canvas_boards", { change: staleChange }, "stale-delete")).toMatchObject({ isError: true, result: { content: [{ text: expect.stringContaining("board changed") }] } });
+
+    const document = await call<CanvasDocumentDetail>("create_canvas_document", { title: "Shot notes" });
+    document.document.markdown = "The lantern moves on the third shot.";
+    const written = await call<CanvasDocumentDetail>("save_canvas_document", document);
+    expect(written.revision).not.toBe(document.revision);
+    const documentId = written.document.id;
+    await call("set_canvas_main_document", { documentId });
+    const generation = { instruction: "Revise the shot notes", target: { type: "document", id: documentId, revision: written.revision } };
+    expect(await call("generate_canvas_text", generation)).toEqual(draft);
+    expect(generateDraft).toHaveBeenCalledExactlyOnceWith(generation, expect.any(AbortSignal));
+    expect(await call("get_canvas_document", { documentId })).toEqual(written);
+    await writeFile(path.join(project.workspacePath, "lantern.png"), "test image");
+    const asset = await call<{ id: string }>("register_canvas_asset", { path: "lantern.png" });
+    expect((await call<{ id: string }>("register_canvas_asset", { path: "lantern.png" })).id).toBe(asset.id);
+    await call("insert_canvas_image", { documentId, assetId: asset.id });
+    expect((await call<CanvasDocumentDetail>("get_canvas_document", { documentId })).document.markdown).toContain("lantern.png");
+
+    const table = await call<CanvasTableDetail>("create_canvas_table", { title: "Shot timing" });
+    table.table.rows[0]!.cells[table.table.columns[0]!.id] = "Scene one";
+    await call("save_canvas_table", table);
+    expect((await call<CanvasTableDetail>("get_canvas_table", { tableId: table.table.id })).table.rows[0]).toEqual(table.table.rows[0]);
+    expect(await bridge.call("save_canvas_table", table, "stale-table")).toMatchObject({ isError: true, result: { content: [{ text: expect.stringContaining("table changed") }] } });
+
+    await call("manage_canvas_boards", { change: { ...staleChange, revision: saved.revision } });
+    expect(await call("get_canvas_workspace", { includeAssets: true })).toMatchObject({
+      initialized: true, mainDocumentId: documentId, boards: [{ id: secondBoard.id, name: "Shot plan" }],
+      documents: expect.arrayContaining([{ id: documentId, title: "Shot notes" }]),
+      tables: [{ id: table.table.id, title: "Shot timing" }],
+      assets: [{ id: asset.id, name: "lantern.png", path: "lantern.png" }],
+    });
+  });
+
   it("notifies both windows and follows atomic writes after replacing the canvas directory", async () => {
     const workspace = await temp(), folder = path.join(workspace, "canvas");
     const watch = createCanvasWatches(), first = vi.fn(), second = vi.fn();
@@ -1520,12 +1584,14 @@ describe("MiniMax canvas model migration", () => {
 
   it("moves saved selections on owned load while keeping layout, history and other node data", async () => {
     const { store, migrating, project, boardId, folder, file, before } = await fixture();
-    const raw = JSON.parse(await readFile(file, "utf8"));
+    const original = await readFile(file, "utf8"), raw = JSON.parse(original);
     const layoutFile = path.join(folder, "editor", `${boardId}.json`);
     const layout = await readFile(layoutFile, "utf8"), index = await readFile(path.join(folder, "index.json"), "utf8");
     const jobs = "opaque historical inputs, task IDs and recovery ownership";
     await writeFile(path.join(folder, "jobs.json"), jobs);
     expect((await store.board(project.id, boardId)).revision).toBe(before.revision);
+    expect((await migrating.board(project.id, boardId, { migrateMedia: false })).revision).toBe(before.revision);
+    expect(await readFile(file, "utf8")).toBe(original);
     const [first, second] = await Promise.all([migrating.board(project.id, boardId), migrating.board(project.id, boardId)]);
     expect(first.revision).toBe(second.revision);
     expect(first.revision).not.toBe(before.revision);

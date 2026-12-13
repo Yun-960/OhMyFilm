@@ -113,6 +113,12 @@ export interface FilmAttachRequest {
   path: string;
 }
 
+export interface FilmDeleteCandidateRequest {
+  revision: number;
+  shotId: string;
+  candidateId: string;
+}
+
 export interface FilmResumeRequest {
   revision: number;
   jobId: string;

@@ -22,6 +22,8 @@ export function registerFilmRoutes(app: FastifyInstance, store: FilmStore, stage
     replyTo(reply, () => store.save(request.params.projectId, request.body)));
   app.post<FilmRoute>(`${FILM_ROUTE}/attach`, (request, reply) =>
     replyTo(reply, () => store.attach(request.params.projectId, request.body)));
+  app.post<FilmRoute>(`${FILM_ROUTE}/delete-candidate`, (request, reply) =>
+    replyToOperation(reply, (signal) => store.deleteCandidate(request.params.projectId, request.body, signal)));
   app.post<FilmRoute>(`${FILM_ROUTE}/shot-object-overrides`, (request, reply) =>
     replyToOperation(reply, (signal) => store.setShotObjectOverrides(request.params.projectId, request.body, signal)));
   app.post<FilmRoute>(`${FILM_ROUTE}/stage-template`, (request, reply) =>

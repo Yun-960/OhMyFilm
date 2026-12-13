@@ -48,7 +48,7 @@ export class ElectronBrowserDriver implements BrowserDriver {
     try {
       cancellation.throwIfAborted();
       if (
-        (input.operation === "open" || input.operation === "navigate") &&
+        (input.operation === "open" || input.operation === "navigate" || input.operation === "download") &&
         (!input.url || !isBrowserUrl(input.url))
       )
         throw new Error("Provide an HTTP or HTTPS URL without credentials");
@@ -60,6 +60,13 @@ export class ElectronBrowserDriver implements BrowserDriver {
       );
       if (input.operation === "tabs")
         return { state: this.views.state(input.projectId) };
+      if (input.operation === "downloads")
+        return { state: this.views.state(input.projectId), downloads: this.views.downloads(input.projectId) };
+      if (input.operation === "pause-download" || input.operation === "resume-download" || input.operation === "cancel-download") {
+        if (!input.downloadId) throw new Error("downloadId is required for this operation");
+        this.views.manageDownload(input.projectId, input.downloadId, input.operation);
+        return { state: this.views.state(input.projectId), downloads: this.views.downloads(input.projectId) };
+      }
       let tabId = input.tabId;
       if (input.operation === "open")
         tabId = this.views.open(input.projectId, input.url).active;
@@ -72,8 +79,16 @@ export class ElectronBrowserDriver implements BrowserDriver {
         return { state: this.views.state(input.projectId) };
       }
       this.views.select(input.projectId, tabId);
-      if (input.operation === "navigate")
-        this.views.navigate(input.projectId, tabId, input.url!);
+      if (input.operation === "select") return { state: this.views.state(input.projectId) };
+      switch (input.operation) {
+        case "navigate": this.views.navigate(input.projectId, tabId, input.url!); break;
+        case "back": this.views.back(input.projectId, tabId); break;
+        case "forward": this.views.forward(input.projectId, tabId); break;
+        case "reload": this.views.reload(input.projectId, tabId); break;
+        case "stop":
+          this.views.reload(input.projectId, tabId, true);
+          return { state: this.views.state(input.projectId) };
+      }
       const contents = this.views.page(input.projectId, tabId);
       const selectionRevision = this.views.selectionRevision(input.projectId);
       await this.#wait(
@@ -104,6 +119,10 @@ export class ElectronBrowserDriver implements BrowserDriver {
         if (error) throw new Error(error);
       };
       check();
+      if (input.operation === "download") {
+        contents.downloadURL(input.url!);
+        return { state: this.views.state(input.projectId), downloads: this.views.downloads(input.projectId) };
+      }
       if (input.operation === "act") {
         if (!input.actions?.length || input.actions.length > 20)
           throw new Error("Provide 1 to 20 browser actions");
