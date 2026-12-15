@@ -12,7 +12,7 @@ diagnostics exports are available with the switch off.
 
 ## Log files
 
-The Electron main process writes two files to the platform logs folder
+The desktop app writes to the platform logs folder
 (`app.getPath("logs")`; on macOS `~/Library/Logs/<app name>`, on Windows
 `%APPDATA%\<app name>\logs`):
 
@@ -20,6 +20,7 @@ The Electron main process writes two files to the platform logs folder
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | `main.log`   | The main process's console output, the app version and platform at startup, and the main window's console warnings and errors. |
 | `daemon.log` | The daemon's stdout and stderr, and a line when the service starts or exits.                                                   |
+| `desktop-watchdog.log` | On Windows, records long gaps in Electron main-process heartbeats and their recovery. Written by the daemon once it is running. |
 
 ## What is recorded
 
@@ -56,6 +57,39 @@ In `main.log` (`src/desktop/console-log.ts`):
 - Background service status changes, such as a crash and its recovery.
 - Update failures, with the details the About page shows.
 - Uncaught errors with their stack.
+- On Windows, the Electron version, launch mode, process ID and a fingerprint
+  of the main module, plus timestamped window operations with a request ID
+  and elapsed time. Startup, taskbar and tray actions, second-instance
+  requests, notification clicks and window controls leave separate entries.
+- Renderer `unresponsive`, `responsive` and `gone` events, separate from daemon
+  health and from Electron main-process heartbeats.
+
+## Investigating a Windows window hang
+
+After a window stops responding, record the local time and the last action,
+then compare `main.log`, `daemon.log` and `desktop-watchdog.log` using their
+UTC timestamps. A minimized or hidden window can still send heartbeats.
+`focused=true` records Electron's observed focus state. To establish Windows
+foreground ownership, check the actual foreground handle in the same session.
+
+The daemon checks the main process every two seconds. After about 15 seconds
+without a heartbeat it writes the time of the last heartbeat and the last
+window operation it received on the private IPC channel. A native call that
+blocks the main thread can prevent the corresponding line from reaching
+`main.log`, so the daemon's record can provide a more recent marker. Markers
+are operation names and state flags. They contain no window titles, file
+paths, notification targets or IPC arguments. The observer can report a gap
+while the daemon stays responsive, and does not restart the app.
+
+If the window is still present, capture the affected process and UI thread's
+stack before restarting, when possible. Save the matching Windows Application
+Hang event (event 1002) and the main-module fingerprint. A heartbeat gap and
+an unfinished operation identify where to investigate. A thread stack is
+needed to attribute the block to a specific call.
+
+After building the source checkout, contributors can run
+`node scripts/test-desktop-background.mjs` to exercise window restoration and
+heartbeat loss in an isolated Windows Electron profile.
 
 ## Redaction and rotation
 
@@ -98,7 +132,7 @@ files; its output stays in the terminal.
 `POST /diagnostics/export` (`src/daemon/diagnostics.ts`). The desktop app
 passes the logs folder to the daemon in `OHMYGAME_LOG_DIR`. The ZIP contains:
 
-- `logs/`: `main.log`, `daemon.log` and their rotated files. Nothing else in
+- `logs/`: `main.log`, `daemon.log`, `desktop-watchdog.log` and their rotated files. Nothing else in
   the folder is included.
 - `system.json`: the app version; OS, architecture, locale, CPU count and
   memory; Node, Electron and Chrome versions; and the IDs of configured

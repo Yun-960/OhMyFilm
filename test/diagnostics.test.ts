@@ -76,6 +76,7 @@ describe("diagnostics export", () => {
     await writeFile(path.join(logs, "main.log"), "main line\n");
     await writeFile(path.join(logs, "daemon.log"), "daemon line\n");
     await writeFile(path.join(logs, "daemon.1.log"), "older daemon line\n");
+    await writeFile(path.join(logs, "desktop-watchdog.log"), "Desktop main heartbeat missing\n");
     await writeFile(path.join(logs, "notes.txt"), "unrelated\n");
     await mkdir(path.join(logs, "crashes"));
 
@@ -90,10 +91,12 @@ describe("diagnostics export", () => {
     expect(Object.keys(files).sort()).toEqual([
       "logs/daemon.1.log",
       "logs/daemon.log",
+      "logs/desktop-watchdog.log",
       "logs/main.log",
       "system.json",
     ]);
     expect(files["logs/daemon.log"]).toBe("daemon line\n");
+    expect(files["logs/desktop-watchdog.log"]).toBe("Desktop main heartbeat missing\n");
     const system = JSON.parse(files["system.json"]!);
     expect(system).toMatchObject({
       format: 1,
@@ -101,7 +104,7 @@ describe("diagnostics export", () => {
       app: { version: expect.any(String) },
       system: { platform: process.platform, arch: process.arch },
       runtime: { node: process.versions.node },
-      logs: ["daemon.1.log", "daemon.log", "main.log"],
+      logs: ["daemon.1.log", "daemon.log", "desktop-watchdog.log", "main.log"],
       ...summary,
     });
     expect(files["system.json"]).not.toContain(logs);

@@ -12,7 +12,7 @@ const APP_VERSION: string = createRequire(import.meta.url)(
   "../../package.json",
 ).version;
 /** The files the desktop app writes; anything else in the folder stays out. */
-const LOG_FILE = /^(?:main|daemon)(?:\.\d+)?\.log$/;
+const LOG_FILE = /^(?:main|daemon|desktop-watchdog)(?:\.\d+)?\.log$/;
 
 /** A section that could not be read says why instead of failing the export. */
 export type DiagnosticsSection<T> = T | { error: string };

@@ -4,7 +4,68 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as shellEnvironment from "../src/daemon/agent-runtimes/environment.js";
+import { watchDesktopMain } from "../src/daemon/desktop-watchdog.js";
 import { startDaemon } from "../src/desktop/daemon-process.js";
+
+describe("desktop main heartbeat", () => {
+  it("stays quiet while healthy, reports one loss with the last bounded trace, and reports recovery", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-15T08:00:00Z"));
+    const report = vi.fn();
+    const watchdog = watchDesktopMain(123, report);
+    try {
+      for (let index = 0; index < 10; index++) {
+        watchdog.heartbeat();
+        vi.advanceTimersByTime(2_000);
+      }
+      watchdog.windowTrace("request=1 phase=restore:start");
+      watchdog.windowTrace("X".repeat(1_025));
+      expect(report).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(12_000);
+      expect(report).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(2_000);
+      expect(report).toHaveBeenCalledExactlyOnceWith(
+        `Desktop main heartbeat missing {"parentPid":123,"daemonPid":${process.pid},"lastHeartbeatAt":"2026-12-15T08:00:18.000Z","lastWindowTrace":"request=1 phase=restore:start"}`,
+      );
+      vi.advanceTimersByTime(25_000);
+      watchdog.heartbeat();
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(report).toHaveBeenLastCalledWith(expect.stringContaining("Desktop main heartbeat restored"));
+
+      watchdog.stop();
+      vi.advanceTimersByTime(20_000);
+      expect(report).toHaveBeenCalledTimes(2);
+    } finally {
+      watchdog.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives the parent a fresh timeout if the observer was unable to run", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const report = vi.fn();
+    const watchdog = watchDesktopMain(123, report);
+    const advance = (value: number) => {
+      elapsed += value;
+      vi.advanceTimersByTime(2_000);
+    };
+    try {
+      watchdog.heartbeat();
+      advance(45_000);
+      for (let index = 0; index < 7; index++) advance(2_000);
+      expect(report).not.toHaveBeenCalled();
+      advance(2_000);
+      expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Desktop main heartbeat missing"));
+    } finally {
+      watchdog.stop();
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("desktop daemon process", () => {
   it("resolves the system proxy over private child IPC", async () => {

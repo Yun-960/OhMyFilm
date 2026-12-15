@@ -41,6 +41,10 @@ export class DaemonSupervisor {
     return this.#daemon?.prepareEditorShutdown();
   }
 
+  recordDesktopWindowTrace(line: string): void {
+    this.#daemon?.recordDesktopWindowTrace(line);
+  }
+
   state(): DesktopRuntimeState {
     return structuredClone(this.#state);
   }

@@ -1,8 +1,8 @@
 ﻿import { ElectronBrowserDriver } from "./browser-driver.js";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { rmdir } from "node:fs/promises";
+import { readFile, rmdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -59,7 +59,14 @@ recordConsole(mainLog);
 recordUncaughtErrors(mainLog);
 mainLog.line(`OhMyFilm ${app.getVersion()} starting on ${process.platform} ${process.arch}`);
 // Windows shows notifications only for the app ID of the installer's Start menu shortcut, the `appId` in electron-builder.yml.
-if (process.platform === "win32") app.setAppUserModelId("ai.ohmyfilm.desktop");
+if (process.platform === "win32") {
+  app.setAppUserModelId("ai.ohmyfilm.desktop");
+  const build = app.isPackaged ? "packaged" : useBuiltRenderer ? "source-built-renderer" : "source-dev-renderer";
+  mainLog.line(`Desktop build: pid=${process.pid} electron=${process.versions.electron} mode=${build}`);
+  void readFile(fileURLToPath(import.meta.url)).then((source) => {
+    mainLog.line(`Desktop build: pid=${process.pid} mainSha256=${createHash("sha256").update(source).digest("hex")}`);
+  }).catch(() => {});
+}
 let mainWindow: BrowserWindow | undefined;
 let startupWindow: BrowserWindow | undefined;
 let backgroundRunning: BackgroundRunning | undefined;
@@ -67,11 +74,63 @@ let backgroundTray: Tray | undefined;
 /** The tray icon without a badge, restored once nothing waits or stays unread. */
 let trayIcon: Electron.NativeImage | undefined;
 let menuLabels: Record<string, string> = {};
+let nextWindowTraceId = 0;
+
+type WindowTrace = (phase: string, detail?: string) => void;
+const ignoreWindowTrace: WindowTrace = () => {};
+
+function beginWindowTrace(source: string): WindowTrace {
+  if (process.platform !== "win32") return ignoreWindowTrace;
+  const id = ++nextWindowTraceId;
+  const started = performance.now();
+  const trace: WindowTrace = (phase, detail) => {
+    const line = `[window] id=${id} source=${source} phase=${phase} elapsedMs=${Math.round(performance.now() - started)}${detail ? ` ${detail}` : ""}`;
+    mainLog.line(line);
+    daemon?.recordDesktopWindowTrace(line);
+  };
+  trace("begin");
+  return trace;
+}
+
+function windowStep<T>(trace: WindowTrace, step: string, operation: () => T): T {
+  trace(`${step}:begin`);
+  const started = performance.now();
+  try {
+    const result = operation();
+    trace(`${step}:end`, `stepMs=${Math.round(performance.now() - started)}`);
+    return result;
+  } catch (cause) {
+    trace(`${step}:error`, `stepMs=${Math.round(performance.now() - started)}`);
+    throw cause;
+  }
+}
+
+function finishWindowTrace(trace: WindowTrace, window: BrowserWindow): void {
+  if (trace === ignoreWindowTrace) return;
+  const state = windowStep(trace, "read-state", () => window.isDestroyed() ? "window=closed" :
+    `window=${window.id} visible=${window.isVisible()} minimized=${window.isMinimized()} focused=${window.isFocused()}`);
+  trace("end", state);
+}
+
+function presentWindow(window: BrowserWindow, trace: WindowTrace): void {
+  const minimized = windowStep(trace, "is-minimized", () => window.isMinimized());
+  trace("state-before", `window=${window.id} minimized=${minimized}`);
+  if (minimized) windowStep(trace, "restore", () => window.restore());
+  windowStep(trace, "show", () => window.show());
+  windowStep(trace, "focus", () => window.focus());
+  finishWindowTrace(trace, window);
+}
+
+function traceWindowEvent(window: BrowserWindow, event: string, operation: (trace: WindowTrace) => void): void {
+  const trace = beginWindowTrace(`event-${event}`);
+  operation(trace);
+  finishWindowTrace(trace, window);
+}
 
 function refreshTrayMenu(): void {
   if (!backgroundTray || backgroundTray.isDestroyed()) return;
   backgroundTray.setContextMenu(Menu.buildFromTemplate([
-    { label: menuLabels.openApp ?? "Open OhMyFilm", click: () => { void showMainWindow(); } },
+    { label: menuLabels.openApp ?? "Open OhMyFilm", click: () => { void showMainWindow("tray-menu"); } },
     { label: menuLabels.quit ?? "Exit", click: () => app.quit() },
   ]));
 }
@@ -84,7 +143,7 @@ async function createBackgroundTray(): Promise<Tray> {
   const tray = new Tray(icon);
   try {
     tray.setToolTip("OhMyFilm");
-    tray.on("click", () => { void showMainWindow(); });
+    tray.on("click", () => { void showMainWindow("tray-click"); });
     backgroundTray = tray;
     refreshTrayMenu();
     // Notices may have arrived before the tray existed; carry their badge over.
@@ -96,14 +155,22 @@ async function createBackgroundTray(): Promise<Tray> {
   }
 }
 
-async function showMainWindow(): Promise<void> {
-  if (!daemon || !startupComplete || quitting) return;
+async function showMainWindow(source: string): Promise<void> {
+  const trace = beginWindowTrace(source);
+  if (!daemon || !startupComplete || quitting) {
+    trace("skipped", `reason=${quitting ? "quitting" : !daemon ? "no-daemon" : "startup-in-progress"}`);
+    return;
+  }
   try {
-    if (!mainWindow || mainWindow.isDestroyed()) await openMainWindow();
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.show();
-    mainWindow?.focus();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      trace("create:begin");
+      await openMainWindow();
+      trace("create:end");
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) presentWindow(mainWindow, trace);
+    else trace("skipped", "reason=no-window");
   } catch (cause) {
+    trace("error");
     console.error(cause);
     dialog.showErrorBox("OhMyFilm could not open a window", cause instanceof Error ? cause.message : String(cause));
   }
@@ -117,8 +184,12 @@ const browserViews = new BrowserViews({
   openExternal: (url) => void shell.openExternal(url).catch(() => {}),
 });
 const agentBrowser = new ElectronBrowserDriver(browserViews, (projectId) => {
-  mainWindow?.show();
-  mainWindow?.webContents.send("ohmygame:browser-command", projectId, "reveal");
+  const window = mainWindow;
+  if (!window || window.isDestroyed()) return;
+  const trace = beginWindowTrace("browser-reveal");
+  windowStep(trace, "show", () => window.show());
+  windowStep(trace, "notify-renderer", () => window.webContents.send("ohmygame:browser-command", projectId, "reveal"));
+  finishWindowTrace(trace, window);
 });
 let quitting = false;
 // Startup opens the main window itself; until then a macOS `activate` (sent when
@@ -194,20 +265,25 @@ const agentNotifications = new AgentNotifications({
   },
   requestAttention: () => {
     if (process.platform === "darwin") app.dock?.bounce("informational");
-    else if (mainWindow && !mainWindow.isDestroyed()) mainWindow.flashFrame(true);
+    else if (mainWindow && !mainWindow.isDestroyed()) {
+      const window = mainWindow;
+      const trace = beginWindowTrace("notification-attention");
+      windowStep(trace, "flash-frame", () => window.flashFrame(true));
+      trace("end");
+    }
   },
   log: (message) => console.log(message),
   open: (target) => {
     notificationTarget = target;
-    if (!mainWindow || mainWindow.isDestroyed()) {
+    const window = mainWindow;
+    if (!window || window.isDestroyed()) {
       // The new window takes the target once its page has loaded.
-      if (daemon && startupComplete && !quitting) openMainWindow().catch((error) => console.error(error));
+      void showMainWindow("notification-click");
       return;
     }
-    mainWindow.webContents.send("ohmygame:notification-target");
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    const trace = beginWindowTrace("notification-click");
+    windowStep(trace, "notify-renderer", () => window.webContents.send("ohmygame:notification-target"));
+    presentWindow(window, trace);
   },
 });
 
@@ -249,10 +325,13 @@ function updateBadges(): void {
 
 /** Windows has no count on taskbar buttons, so a dot on the main window's button marks that something waits. */
 function showWaitingOverlay(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  waitingOverlay ??= nativeImage.createFromBitmap(waitingDotBitmap(), { width: 16, height: 16 });
+  const window = mainWindow;
+  if (!window || window.isDestroyed()) return;
+  const icon = waitingOverlay ??= nativeImage.createFromBitmap(waitingDotBitmap(), { width: 16, height: 16 });
   const count = badgeCount();
-  mainWindow.setOverlayIcon(count ? waitingOverlay : null, count ? badgeDescription() : "");
+  const trace = beginWindowTrace("taskbar-overlay");
+  windowStep(trace, "set-overlay", () => window.setOverlayIcon(count ? icon : null, count ? badgeDescription() : ""));
+  trace("end");
 }
 
 /** Removes the record that tells `ohmygame-mcp` the app is already running. */
@@ -390,15 +469,19 @@ handle("ohmygame:set-appearance", (event, appearance: unknown) => {
 });
 if (process.platform === "win32") {
   handle("ohmygame:window-control", (event, action: unknown) => {
-    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+    const window = mainWindow;
+    if (!window || window.isDestroyed() || event.sender !== window.webContents) {
       throw new Error("Invalid window control source");
     }
-    if (action === "minimize") mainWindow.minimize();
-    else if (action === "toggle-maximize") {
-      if (mainWindow.isMaximized()) mainWindow.unmaximize();
-      else mainWindow.maximize();
-    } else if (action === "close") mainWindow.close();
-    else throw new Error("Invalid window control");
+    if (action !== "minimize" && action !== "toggle-maximize" && action !== "close") throw new Error("Invalid window control");
+    const trace = beginWindowTrace("ipc-window-control");
+    windowStep(trace, action, () => {
+      if (action === "minimize") window.minimize();
+      else if (action === "close") window.close();
+      else if (window.isMaximized()) window.unmaximize();
+      else window.maximize();
+    });
+    finishWindowTrace(trace, window);
   });
   handle("ohmygame:window-state", (event) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
@@ -698,10 +781,9 @@ handle("ohmygame:set-keep-awake", (event, enabled: unknown) => {
   setKeepAwake(enabled === true);
 });
 handle("ohmygame:focus-window", (event) => {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) throw new Error("Invalid focus source");
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  const window = mainWindow;
+  if (!window || window.isDestroyed() || event.sender !== window.webContents) throw new Error("Invalid focus source");
+  presentWindow(window, beginWindowTrace("ipc-focus-window"));
 });
 handle("ohmygame:set-automatic-updates", (event, enabled: unknown) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Invalid update source");
@@ -724,7 +806,7 @@ handle("ohmygame:background-running", async (event, enabled?: unknown) => {
   if (typeof enabled !== "boolean") throw new Error("Invalid background-running setting");
   const value = await backgroundRunning.set(enabled);
   // A setting change that finishes after Close must not leave an unreachable hidden window.
-  if (!value && mainWindow && !mainWindow.isVisible()) await showMainWindow();
+  if (!value && mainWindow && !mainWindow.isVisible()) await showMainWindow("background-setting");
   return value;
 });
 
@@ -741,8 +823,8 @@ handle("ohmygame:gpu-fallback", (event, disabled: unknown) => {
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin" && !backgroundRunning?.enabled) app.quit();
 });
-app.on("activate", () => { void showMainWindow(); });
-app.on("second-instance", () => { void showMainWindow(); });
+app.on("activate", () => { void showMainWindow("activate"); });
+app.on("second-instance", () => { void showMainWindow("second-instance"); });
 app.on("will-quit", () => backgroundRunning?.dispose());
 app.on("before-quit", (event) => {
   if (quitting || !daemon) return;
@@ -752,12 +834,13 @@ app.on("before-quit", (event) => {
   void prepareShutdown().then(() => {
     if (restartPending) app.relaunch();
     app.quit();
-  }).catch(() => { quitPending = false; restartPending = false; void showMainWindow(); });
+  }).catch(() => { quitPending = false; restartPending = false; void showMainWindow("quit-cancelled"); });
 });
 
+const startupTrace = beginWindowTrace("startup");
 try {
   await app.whenReady();
-  startupWindow = openStartupWindow(brandDirectory);
+  startupWindow = windowStep(startupTrace, "show-splash", () => openStartupWindow(brandDirectory));
   // English until the main window's renderer sends the app's language.
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate({}, process.platform)));
   nativeTheme.themeSource = "system";
@@ -869,9 +952,15 @@ try {
       }
     },
   });
+  startupTrace("daemon:begin");
   await daemon.start();
+  startupTrace("daemon:end");
   agentNotifications.start();
-  if (!useBuiltRenderer) await waitForRenderer(developmentRendererUrl);
+  if (!useBuiltRenderer) {
+    startupTrace("dev-renderer:begin");
+    await waitForRenderer(developmentRendererUrl);
+    startupTrace("dev-renderer:end");
+  }
   const updateUrl = process.env.OHMYFILM_UPDATE_URL?.trim();
   if (app.isPackaged && updateUrl) {
     updater = new DesktopUpdater(app.getVersion(), () => prepareShutdown(true), refreshUpdaterProxy, updateUrl);
@@ -883,13 +972,16 @@ try {
       updateFailure = failure;
     });
   }
+  startupTrace("main-window:begin");
   await openMainWindow();
   startupComplete = true;
+  startupTrace("end");
   if (updater) {
     updateChecks = new DesktopUpdateCheckScheduler(updater);
     updateChecks.start();
   }
 } catch (error) {
+  startupTrace("error");
   const message = error instanceof Error ? error.message : String(error);
   console.error(error);
   closeStartupWindow();
@@ -913,6 +1005,11 @@ async function openMainWindow(): Promise<void> {
     rendererFile: useBuiltRenderer ? path.join(moduleDirectory, "../renderer/index.html") : undefined,
     sidebarVibrancy: true,
     integratedWindowControls: true,
+    ...(process.platform === "win32" ? { showWhenReady: (window: BrowserWindow) => {
+      const trace = beginWindowTrace("ready-to-show");
+      windowStep(trace, "show", () => window.show());
+      finishWindowTrace(trace, window);
+    } } : {}),
     beforeLoad: (window) => {
       mainWindow = window;
       window.once("ready-to-show", closeStartupWindow);
@@ -923,7 +1020,16 @@ async function openMainWindow(): Promise<void> {
       window.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
         if (mainFrame && !inPlace) browserViews.dispose();
       });
-      window.webContents.on("render-process-gone", () => browserViews.dispose());
+      window.webContents.on("unresponsive", () => {
+        mainLog.line(`[renderer] window=${window.id} state=unresponsive`);
+      });
+      window.webContents.on("responsive", () => {
+        mainLog.line(`[renderer] window=${window.id} state=responsive`);
+      });
+      window.webContents.on("render-process-gone", (_event, { reason, exitCode }) => {
+        mainLog.line(`[renderer] window=${window.id} state=gone reason=${reason} exitCode=${exitCode}`);
+        browserViews.dispose();
+      });
       // Electron shows no menu of its own, so text could not be copied or a link's address taken.
       window.webContents.on("context-menu", (_event, params) => {
         const items = windowContextMenuTemplate(params, menuLabels, {
@@ -933,8 +1039,10 @@ async function openMainWindow(): Promise<void> {
         if (items.length) Menu.buildFromTemplate(items).popup({ window });
       });
       window.on("show", () => {
-        browserViews.synchronize();
-        updateChecks?.onFocus();
+        traceWindowEvent(window, "show", (trace) => {
+          windowStep(trace, "sync-browser", () => browserViews.synchronize());
+          updateChecks?.onFocus();
+        });
       });
       if (process.platform === "win32") {
         const sendWindowState = () => {
@@ -944,13 +1052,24 @@ async function openMainWindow(): Promise<void> {
         window.on("unmaximize", sendWindowState);
       }
       window.on("focus", () => {
-        updateChecks?.onFocus();
-        if (process.platform !== "darwin") window.flashFrame(false);
-        agentNotifications.focusChanged();
+        traceWindowEvent(window, "focus", (trace) => {
+          updateChecks?.onFocus();
+          if (process.platform !== "darwin") windowStep(trace, "flash-frame", () => window.flashFrame(false));
+          agentNotifications.focusChanged();
+        });
       });
-      window.on("hide", () => { browserViews.synchronize(); });
-      window.on("minimize", () => { browserViews.synchronize(); });
-      window.on("restore", () => { browserViews.synchronize(); });
+      if (process.platform === "win32") {
+        window.on("blur", () => {
+          const trace = beginWindowTrace("event-blur");
+          finishWindowTrace(trace, window);
+        });
+      }
+      const synchronizeBrowserOn = (event: string) => () => {
+        traceWindowEvent(window, event, (trace) => windowStep(trace, "sync-browser", () => browserViews.synchronize()));
+      };
+      window.on("hide", synchronizeBrowserOn("hide"));
+      window.on("minimize", synchronizeBrowserOn("minimize"));
+      window.on("restore", synchronizeBrowserOn("restore"));
       window.on("resize", () => { browserViews.synchronize(); });
       const close = new RendererCloseRequest(
         (id) => window.webContents.send("ohmygame:prepare-close", id),
@@ -963,7 +1082,9 @@ async function openMainWindow(): Promise<void> {
         event.preventDefault();
         if (backgroundRunning?.enabled && !quitPending) {
           // Hiding keeps the renderer and its workspace alive; do not enter its closing state.
-          window.hide();
+          const trace = beginWindowTrace("close-to-background");
+          windowStep(trace, "hide", () => window.hide());
+          finishWindowTrace(trace, window);
           agentNotifications.focusChanged();
           return;
         }

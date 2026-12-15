@@ -29,6 +29,8 @@ interface CreateWindowOptions {
   hidden?: boolean;
   /** Runs before the renderer loads, so the page can reach the window early. */
   beforeLoad?: (window: BrowserWindow) => void;
+  /** Handles the first display of a visible window. */
+  showWhenReady?: (window: BrowserWindow) => void;
 }
 
 function defaultWindowBounds(minWidth = 960, minHeight = 640) {
@@ -153,7 +155,10 @@ export async function createDesktopWindow(options: CreateWindowOptions): Promise
     });
   // Keep hidden capture windows silent.
   if (options.hidden) window.webContents.setAudioMuted(true);
-  else window.once("ready-to-show", () => window.show());
+  else window.once("ready-to-show", () => {
+    if (options.showWhenReady) options.showWhenReady(window);
+    else window.show();
+  });
   options.beforeLoad?.(window);
 
   await window.loadURL(loadTarget);

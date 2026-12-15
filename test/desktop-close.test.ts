@@ -14,8 +14,12 @@ const host = vi.hoisted(() => ({
   prepareEditorShutdown: vi.fn<() => Promise<string | undefined>>(async () => undefined),
   showMessageBox: vi.fn(async () => ({ response: 0 })),
   stopped: vi.fn(async () => {}),
+  recordDesktopWindowTrace: vi.fn<(line: string) => void>(),
+  logLine: vi.fn<(line: string) => void>(),
   quit: vi.fn(), relaunch: vi.fn(), close: vi.fn(), hide: vi.fn(), show: vi.fn(), focus: vi.fn(),
   visible: true,
+  minimized: false,
+  restore: vi.fn(),
   dataDirectory: "",
   trayEvents: new Map<string, () => void>(),
   trayMenu: undefined as { template: Array<{ label: string; click: () => void }> } | undefined,
@@ -71,11 +75,12 @@ vi.doMock(path.resolve("src/desktop/daemon-process.ts"), () => ({
   startDaemon: async (options: Record<string, unknown>) => {
     host.daemonOptions = options;
     await host.daemonGate;
-    return { runtime: { url: "http://127.0.0.1:12345", token: "test" }, stop: host.stopped, prepareEditorShutdown: host.prepareEditorShutdown };
+    return { runtime: { url: "http://127.0.0.1:12345", token: "test" }, stop: host.stopped, prepareEditorShutdown: host.prepareEditorShutdown,
+      recordDesktopWindowTrace: host.recordDesktopWindowTrace };
   },
 }));
 vi.doMock(path.resolve("src/desktop/log-file.ts"), () => ({
-  RotatingLogFile: class { line() {} write() {} flush() {} close() {} stream() { return { write() {}, flush() {} }; } },
+  RotatingLogFile: class { line = host.logLine; write() {} flush() {} close() {} stream() { return { write() {}, flush() {} }; } },
 }));
 vi.doMock(path.resolve("src/desktop/console-log.ts"), async (importOriginal) => ({
   ...(await importOriginal<object>()), recordConsole: vi.fn(), recordUncaughtErrors: vi.fn(),
@@ -105,7 +110,7 @@ vi.doMock(path.resolve("src/desktop/window.ts"), () => ({
       return window;
     }
     const window = {
-      hide: host.hide, show: host.show, focus: host.focus, isMinimized: () => false,
+      id: 17, hide: host.hide, show: host.show, focus: host.focus, isMinimized: () => host.minimized, restore: host.restore,
       isVisible: () => host.visible, isFocused: () => host.visible,
       webContents: host.sender, isDestroyed: () => false, close: host.close, setOverlayIcon: vi.fn(),
       on: (name: string, fn: (...args: any[]) => void) => host.windowEvents.set(name, fn),
@@ -134,8 +139,10 @@ beforeEach(async () => {
   Object.defineProperty(process, "resourcesPath", { configurable: true, value: host.dataDirectory });
   writeFileSync(path.join(host.dataDirectory, "desktop-config.json"), "{}");
   host.visible = true;
+  host.minimized = false;
   host.hide.mockImplementation(() => { host.visible = false; });
   host.show.mockImplementation(() => { host.visible = true; });
+  host.restore.mockImplementation(() => { host.minimized = false; });
   host.trayEvents.clear();
   host.trayMenu = undefined;
   host.thumbnails.length = 0;
@@ -350,4 +357,26 @@ it("creates a Windows tray with working restore, localized menu, and explicit Qu
     host.appEvents.get("will-quit")!();
     expect(host.trayDestroyed).toBe(true);
   } finally { Object.defineProperty(process, "platform", original); }
+});
+
+it("records Windows restore operations with a common ID and the observed window state", async () => {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  vi.resetModules();
+  await import("../src/desktop/main.js");
+  host.minimized = true;
+  host.appEvents.get("second-instance")!({}, ["private-input"]);
+  expect(host.restore).toHaveBeenCalledOnce();
+  expect(host.show).toHaveBeenCalledOnce();
+  expect(host.focus).toHaveBeenCalledOnce();
+
+  const entries = host.recordDesktopWindowTrace.mock.calls.map(([line]) => line).filter((line) => line.includes("source=second-instance"));
+  const phases = entries.map((line) => line.match(/phase=(\S+)/)?.[1]);
+  expect(phases).toEqual([
+    "begin", "is-minimized:begin", "is-minimized:end", "state-before", "restore:begin", "restore:end",
+    "show:begin", "show:end", "focus:begin", "focus:end", "read-state:begin", "read-state:end", "end",
+  ]);
+  expect(new Set(entries.map((line) => line.match(/id=(\d+)/)?.[1])).size).toBe(1);
+  expect(entries.at(-1)).toContain("window=17 visible=true minimized=false focused=true");
+  expect(entries.join(" ")).not.toContain("private-input");
+  for (const entry of entries) expect(host.logLine).toHaveBeenCalledWith(entry);
 });

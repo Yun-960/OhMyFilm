@@ -14,6 +14,10 @@ import { requestSystemProxy } from "./system-proxy-resolver.js";
 import { PLUGIN_INDEX_URL } from "./plugin-market.js";
 import { createProcessPrevisRenderer } from "./previs-render-driver.js";
 import type { ExternalMcpLauncher } from "../shared/external-mcp.js";
+import { DESKTOP_HEARTBEAT_CHANNEL, DESKTOP_WINDOW_TRACE_CHANNEL } from "../shared/desktop-heartbeat.js";
+import { createLogRedactor } from "../shared/log-redaction.js";
+import { RotatingLogFile } from "../desktop/log-file.js";
+import { watchDesktopMain } from "./desktop-watchdog.js";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const sourceStageLibrary = path.join(repositoryRoot, "src", "renderer", "assets", "previs-library");
@@ -26,13 +30,25 @@ const host = process.env.DAEMON_HOST ?? "127.0.0.1";
 const dataDirectory = process.env.OHMYGAME_DATA_DIR ?? path.join(repositoryRoot, ".data");
 const piAgentDirectory = process.env.PI_CODING_AGENT_DIR ?? path.join(dataDirectory, "pi-agent");
 process.env.PI_CODING_AGENT_DIR = piAgentDirectory;
+// Record directly to disk. A blocked Electron parent cannot drain the usual daemon output log.
+const logDirectory = process.env.OHMYGAME_LOG_DIR;
+const desktopWatchdogLog = process.connected && process.platform === "win32" && logDirectory
+  ? new RotatingLogFile({ directory: logDirectory, name: "desktop-watchdog", redact: createLogRedactor() })
+  : undefined;
+const desktopWatchdog = desktopWatchdogLog && watchDesktopMain(process.ppid, (line) => desktopWatchdogLog.line(line));
+process.once("disconnect", () => {
+  desktopWatchdog?.stop();
+  void desktopWatchdogLog?.close();
+});
 let app: ReturnType<typeof createApp> | undefined;
 let shuttingDown = false;
 const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
+  desktopWatchdog?.stop();
   try {
     await app?.close();
+    await desktopWatchdogLog?.close();
     process.exit(0);
   } catch (error) {
     console.error("Could not close the daemon cleanly", error);
@@ -42,7 +58,9 @@ const shutdown = async () => {
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 process.on("message", (value: unknown) => {
-  const { channel, id } = (value ?? {}) as { channel?: string; id?: number };
+  const { channel, id, line } = (value ?? {}) as { channel?: string; id?: number; line?: unknown };
+  if (channel === DESKTOP_HEARTBEAT_CHANNEL) desktopWatchdog?.heartbeat();
+  if (channel === DESKTOP_WINDOW_TRACE_CHANNEL) desktopWatchdog?.windowTrace(line);
   if (channel === "ohmygame:prepare-editor-shutdown") {
     process.send?.({ channel: "ohmygame:editor-shutdown-result", id, editor: app?.prepareEditorShutdown() });
   }
@@ -110,7 +128,7 @@ try {
         ? { pluginFrameAncestors: ["http://127.0.0.1:43120", "http://localhost:43120"] }
         : {}),
     logger: true,
-    logDirectory: process.env.OHMYGAME_LOG_DIR,
+    logDirectory,
     browserDriver: process.env.OHMYGAME_BROWSER_IPC === "1" && process.connected ? new ProcessBrowserDriver() : undefined,
     ...externalAgentOptions(),
   });

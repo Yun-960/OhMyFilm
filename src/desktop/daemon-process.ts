@@ -8,6 +8,12 @@ import { signalProcessTree } from "../daemon/process-lifecycle.js";
 import type { DaemonRuntime } from "../shared/desktop-runtime.js";
 import type { ExternalMcpLauncher } from "../shared/external-mcp.js";
 import { PREVIS_RENDER_CHANNEL, type PrevisRenderRequest, type PrevisRenderResult } from "../shared/previs-render.js";
+import {
+  DESKTOP_HEARTBEAT_CHANNEL,
+  DESKTOP_HEARTBEAT_INTERVAL_MS,
+  DESKTOP_WINDOW_TRACE_CHANNEL,
+  DESKTOP_WINDOW_TRACE_MAX_LENGTH,
+} from "../shared/desktop-heartbeat.js";
 import type { LogWriter } from "./log-file.js";
 export type { DaemonRuntime } from "../shared/desktop-runtime.js";
 
@@ -16,6 +22,7 @@ const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 20_000;
 
 export interface ManagedDaemon {
   prepareEditorShutdown(): Promise<string | undefined>;
+  recordDesktopWindowTrace(line: string): void;
   runtime: DaemonRuntime;
   stop(): Promise<void>;
 }
@@ -107,6 +114,21 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
   // Early child exits can close stdin; waitForHealth reports the startup failure and captured output.
   child.stdin?.on("error", () => {});
   child.stdin?.end(options.token);
+  // Keep the pulse independent of HTTP health and any renderer, even during startup.
+  const watchDesktop = process.platform === "win32" && Boolean(options.logDirectory);
+  let heartbeatPending = false;
+  const heartbeat = () => {
+    if (!child.connected || heartbeatPending) return;
+    heartbeatPending = true;
+    child.send({ channel: DESKTOP_HEARTBEAT_CHANNEL }, () => { heartbeatPending = false; });
+  };
+  const heartbeatTimer = watchDesktop ? setInterval(heartbeat, DESKTOP_HEARTBEAT_INTERVAL_MS).unref() : undefined;
+  const stopHeartbeat = () => clearInterval(heartbeatTimer);
+  if (watchDesktop) {
+    heartbeat();
+    child.once("disconnect", stopHeartbeat);
+    child.once("close", stopHeartbeat);
+  }
   if (options.resolveSystemProxy) {
     child.on("message", (value: unknown) => {
       const message = value as { channel?: string; id?: string } | null;
@@ -178,6 +200,11 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
   let nextEditorCheck = 0;
   return {
     runtime,
+    recordDesktopWindowTrace(line) {
+      if (watchDesktop && !stopped && child.connected && line.length <= DESKTOP_WINDOW_TRACE_MAX_LENGTH) {
+        child.send({ channel: DESKTOP_WINDOW_TRACE_CHANNEL, line }, () => {});
+      }
+    },
     async prepareEditorShutdown() {
       if (!child.connected) return;
       const id = ++nextEditorCheck;
@@ -197,6 +224,7 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
     stop() {
       if (stopping) return stopping;
       stopped = true;
+      stopHeartbeat();
       return stopping = (async () => {
         browserRequests?.close();
         await stopChild(child, options.gracefulShutdownTimeoutMs);
