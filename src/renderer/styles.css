@@ -10621,6 +10621,10 @@ summary.work-summary:hover {
   background: #0c0d10;
 }
 
+.workspace-media-preview:has(> :is(img, video)) {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
 .workspace-media-preview > img,
 .workspace-media-preview > video {
   display: block;
