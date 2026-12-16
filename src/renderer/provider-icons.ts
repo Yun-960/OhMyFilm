@@ -1,5 +1,6 @@
 import amazonBedrock from "@lobehub/icons-static-svg/icons/bedrock-color.svg";
 import antGroup from "@lobehub/icons-static-svg/icons/antgroup-color.svg";
+import antigravity from "@lobehub/icons-static-svg/icons/antigravity-color.svg";
 import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
 import azureAI from "@lobehub/icons-static-svg/icons/azureai-color.svg";
 import bailian from "@lobehub/icons-static-svg/icons/bailian-color.svg";
@@ -86,6 +87,7 @@ export const PROVIDER_ICONS: Readonly<Partial<Record<string, ProviderIcon>>> = {
   "claude-code-cli": color(claudeCode),
   "codex-cli": color(codex),
   "opencode-cli": monochrome(openCode),
+  "antigravity-cli": color(antigravity),
   // Not supported yet; Agents lists it as coming soon.
   opencode: monochrome(openCode),
   "opencode-go": monochrome(openCode),

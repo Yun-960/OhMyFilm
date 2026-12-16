@@ -1,7 +1,8 @@
 # Coding agents
 
 A conversation can run on a coding agent CLI that is already installed on the
-computer: Claude Code, Codex, or OpenCode 2.1.0 or newer in the 2.x series.
+computer: Claude Code, Codex, OpenCode 2.1.0 or newer in the 2.x series, or
+Antigravity (`agy`).
 OpenCode v1 is no longer supported. The CLI runs the agent loop with its
 own sign-in and model. OhMyGame keeps the conversation, checkpoints and Undo,
 its canvas, media, game and plugin tools, and the approval decisions.
@@ -11,7 +12,7 @@ accepted tradeoffs, and validation limits.
 
 ## Using one
 
-First-run setup also shows Claude Code, Codex, and OpenCode beside OhMyGame
+First-run setup also shows Claude Code, Codex, OpenCode, and Antigravity beside OhMyGame
 in its row of agents. Select an agent after installation and sign-in, choose its model
 on the same connection screen, then save with **Next** and continue to choosing
 where to start. Switching agents retains each selection until it is saved. OhMyGame
@@ -90,9 +91,9 @@ Each CLI group shows its brand icon; the conversation's model button keeps the
 same icon beside the selected model name.
 OpenCode's model rows also show the upstream provider beside the model name.
 Choosing one runs the conversation on that agent. A model reference names both:
-its provider is the agent's ID (`claude-code-cli`, `codex-cli`, `opencode-cli`),
-its ID is the agent's own model name, such as `sonnet` or
-`anthropic/claude-sonnet-5`. The `-cli` suffix keeps these apart from Pi
+its provider is the agent's ID (`claude-code-cli`, `codex-cli`, `opencode-cli`,
+`antigravity-cli`), its ID is the agent's own model name, such as `sonnet`,
+`anthropic/claude-sonnet-5`, or `gemini-4-carbon`. The `-cli` suffix keeps these apart from Pi
 providers of the same name; Pi has its own `opencode` provider.
 
 After an update adds or changes OhMyFilm tools, send a message in the existing
@@ -403,6 +404,7 @@ conversation manager or event database is needed.
 | Claude Code | `claude -p` with stream-json in and out; one process per session | In-process MCP server answered over the same pipe       | `can_use_tool` control requests                      |
 | Codex       | `codex app-server` JSON-RPC; one thread per conversation         | The thread's dynamic tools, answered over the same pipe | App server approval requests                         |
 | OpenCode    | `opencode serve` on loopback with its own password               | Remote MCP on the daemon with a turn token              | `permission.asked` events, answered on the server    |
+| Antigravity | `agy acp` over stdio (Agent Client Protocol)                     | Remote MCP on the daemon via ACP `mcpCapabilities.http` | ACP `session/request_permission` requests            |
 
 Each stdin stays open for the session. A CLI that no message has used for ten minutes is stopped; the next message starts a new process that resumes the same native session. Codex conversations with the same executable, environment and staged Skills share one app server, routed by thread; it stops with its last conversation. OpenCode keeps a server per conversation because its MCP servers, and so OhMyGame's tools, are registered for the whole instance. After **Stop**, once Claude Code or Codex has reported that the turn ended, the next message continues the same session and tells it the turn was stopped. A forced stop still requires a history handoff, as does every OpenCode stop. Native queue prioritization means
 **Next**: after the current turn, before ordinary follow-ups. Mid-turn native
@@ -479,6 +481,9 @@ by the names its CLI uses, and a note on what the chosen one does:
 - **OpenCode**, which has no modes: Your rules (the person's OpenCode
   permission rules) and Allow all (the session allows everything, the
   default).
+- **Antigravity**: Your rules (follows Antigravity's permission rules and
+  forwards ACP permission prompts as approval cards) and Allow all (approves
+  requests automatically, the default).
 
 The default asks nothing, as OhMyGame's own agent does. Read-only modes are not
 offered, since planning uses them. Earlier versions offered OhMyGame's own

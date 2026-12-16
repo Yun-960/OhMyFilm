@@ -85,6 +85,7 @@ function Connect({ launcher, skillDirectory }: { launcher: ExternalMcpLauncher; 
       <div className="settings-pad settings-form">
         <CodeBlock title="Claude Code" code={command("claude-code", "claude")} />
         <CodeBlock title="Codex" code={command("codex", "codex")} />
+        <CodeBlock title="Antigravity" code={command("antigravity", "agy")} />
         <CodeBlock title={other(t("externalAgents.otherClientsCommand"))} code={launcher.command} />
         {launcher.args.length ? <CodeBlock title={other(t("externalAgents.otherClientsArguments"))} code={launcher.args.join("\n")} /> : null}
         {environment.length ? <CodeBlock title={other(t("externalAgents.otherClientsEnvironment"))} code={environment.join("\n")} /> : null}
@@ -112,6 +113,7 @@ function clientLabel(name: string): string {
   const id = name.toLowerCase();
   if (id.includes("claude")) return "Claude Code";
   if (id.includes("codex")) return "Codex";
+  if (id.includes("antigravity") || id === "agy") return "Antigravity";
   return name;
 }
 

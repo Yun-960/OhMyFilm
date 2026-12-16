@@ -65,6 +65,7 @@ it("lets other agents use OhMyGame and shows how to add it to each client", asyn
   expect(snippets).toEqual([
     ["Claude Code", 'claude mcp add --scope user ohmyfilm-studio -- "/Users/me/Library/Application Support/OhMyFilm/bin/ohmyfilm-mcp"'],
     ["Codex", 'codex mcp add ohmyfilm-studio -- "/Users/me/Library/Application Support/OhMyFilm/bin/ohmyfilm-mcp"'],
+    ["Antigravity", 'agy mcp add ohmyfilm-studio -- "/Users/me/Library/Application Support/OhMyFilm/bin/ohmyfilm-mcp"'],
     ["DeepSeek Harness and other MCP clients · Command", "/Users/me/Library/Application Support/OhMyFilm/bin/ohmyfilm-mcp"],
     ["Skill (optional) · copy into ~/.claude/skills or ~/.agents/skills", "/Applications/OhMyFilm.app/Contents/Resources/integrations/skills/ohmyfilm-production"],
   ]);
@@ -77,6 +78,9 @@ it("gives other clients the launcher's command, arguments and environment as fie
     block.querySelector(".ui-code-block-head span")?.textContent,
     block.querySelector("code")?.textContent,
   ]));
+  expect(blocks["Antigravity"]).toBe(
+    'agy mcp add -e ELECTRON_RUN_AS_NODE=1 ohmyfilm-studio -- "C:\\Program Files\\OhMyGame\\OhMyGame.exe" "C:\\Program Files\\OhMyGame\\resources\\app.asar" mcp',
+  );
   expect(blocks["DeepSeek Harness and other MCP clients · Command"]).toBe("C:\\Program Files\\OhMyGame\\OhMyGame.exe");
   expect(blocks["DeepSeek Harness and other MCP clients · Arguments, one per line"]).toBe("C:\\Program Files\\OhMyGame\\resources\\app.asar\nmcp");
   expect(blocks["DeepSeek Harness and other MCP clients · Environment variables"]).toBe("ELECTRON_RUN_AS_NODE=1");
@@ -88,6 +92,7 @@ it("lists the clients that used the server since OhMyGame started", async () => 
     enabled: true,
     recent: [
       { name: "claude-code", lastUsedAt: new Date(Date.now() - 3 * 60_000).toISOString(), calls: 12, active: true },
+      { name: "antigravity-cli", lastUsedAt: new Date(Date.now() - 10 * 60_000).toISOString(), calls: 4, active: true },
       { name: "deepseek-harness", lastUsedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(), calls: 1, active: false },
     ],
   };
@@ -95,6 +100,7 @@ it("lists the clients that used the server since OhMyGame started", async () => 
   const rows = [...host.querySelectorAll(".settings-group")].find((group) => group.textContent?.includes("Recent connections"))!.querySelectorAll(".settings-row");
   expect([...rows].map((row) => row.textContent)).toEqual([
     "Claude Code3 minutes ago · 12 tool callsOnline",
+    "Antigravity10 minutes ago · 4 tool callsOnline",
     "deepseek-harness2 days ago · 1 tool callOffline",
   ]);
 });
@@ -102,7 +108,7 @@ it("lists the clients that used the server since OhMyGame started", async () => 
 it("shows only its switch while the server is off", async () => {
   await act(async () => root.render(<ExternalAgentsSettings />));
   expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
-  expect(host.textContent).toBe("MCP ServerLets external agents such as Claude Code and Codex use OhMyFilm's projects, canvases and assets.");
+  expect(host.textContent).toBe("MCP ServerLets external agents such as Claude Code, Codex and Antigravity use OhMyFilm's projects, canvases and assets.");
 });
 
 it("explains that connecting needs the desktop app", async () => {

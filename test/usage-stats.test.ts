@@ -412,6 +412,7 @@ describe("summarizeUsage", () => {
         projects: [],
         rows: [
           { ...row(today, "a", "sonnet", 30), provider: "claude-code-cli" },
+          { ...row(today, "a", "gemini-4-carbon", 25), provider: "antigravity-cli" },
           { ...row(today, "a", "gpt", 20), provider: "custom-04f185aa" },
           { ...row(today, "a", "local", 10), provider: "ollama" },
         ],
@@ -422,6 +423,7 @@ describe("summarizeUsage", () => {
 
     expect(named.models.map((group) => group.providerName)).toEqual([
       "Claude Code",
+      "Antigravity",
       undefined,
       "ollama",
     ]);

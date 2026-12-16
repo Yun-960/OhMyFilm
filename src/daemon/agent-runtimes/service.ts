@@ -236,10 +236,11 @@ function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | un
   });
 }
 
-/** Whether an agent can run sealed: the built-in CLIs can, plugin agents when they declare how. */
+/** Whether an agent can run sealed: direct built-in CLIs can, ACP agents when they declare how. */
 export function standaloneRuntime(runtime: AgentRuntimeId): boolean {
-  if (isBuiltInAgentRuntimeId(runtime)) return true;
-  return Boolean(agentRuntimeDefinition(runtime).acp?.sealed);
+  const definition = agentRuntimeDefinition(runtime);
+  if (definition.acp) return Boolean(definition.acp.sealed);
+  return isBuiltInAgentRuntimeId(runtime);
 }
 
 /** The protocol adapter for an agent. A sealed turn starts a plugin agent with its declared launch. */
@@ -417,7 +418,7 @@ export class AgentRuntimeService {
       ...(definition.testedVersion
         ? { testedVersion: definition.testedVersion }
         : {}),
-      ...(definition.acp ? { plugin: definition.acp.plugin, launch: commandLine([settings.binaryPath ?? definition.binaries[0]!, ...definition.acp.args]) } : {}),
+      ...(definition.acp?.plugin ? { plugin: definition.acp.plugin, launch: commandLine([settings.binaryPath ?? definition.binaries[0]!, ...definition.acp.args]) } : {}),
       ...(definition.iconRevision ? { iconRevision: definition.iconRevision } : {}),
       enabled: settings.enabled,
       autoContinue: settings.autoContinue,

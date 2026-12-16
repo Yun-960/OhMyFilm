@@ -1,6 +1,6 @@
 import type { AgentUsageLimit } from "./contracts.js";
 /**
- * Coding agents: native CLIs (Claude Code, Codex, OpenCode) that run a
+ * Coding agents: native CLIs (Claude Code, Codex, OpenCode, Antigravity) that run a
  * conversation's agent loop in place of OhMyGame's built-in Pi agent. A
  * conversation uses one when its model is one of the agent's models; the
  * model's provider is the agent's ID, so a model reference names both.
@@ -11,6 +11,7 @@ export const AGENT_RUNTIME_IDS = [
   "claude-code-cli",
   "codex-cli",
   "opencode-cli",
+  "antigravity-cli",
 ] as const;
 export type BuiltInAgentRuntimeId = (typeof AGENT_RUNTIME_IDS)[number];
 /**
@@ -103,6 +104,7 @@ export const AGENT_PERMISSION_MODES = {
   "claude-code-cli": ["default", "acceptEdits", "auto", "bypassPermissions"],
   "codex-cli": [":workspace", ":danger-full-access"],
   "opencode-cli": ["default", "allow"],
+  "antigravity-cli": ["default", "allow"],
 } as const satisfies Record<BuiltInAgentRuntimeId, readonly string[]>;
 /** An agent a plugin adds asks as its own rules say (`default`), or is allowed everything. */
 export const PLUGIN_AGENT_PERMISSION_MODES = ["default", "allow"] as const;
@@ -118,6 +120,7 @@ export const FULL_ACCESS_PERMISSION_MODES = {
   "claude-code-cli": "bypassPermissions",
   "codex-cli": ":danger-full-access",
   "opencode-cli": "allow",
+  "antigravity-cli": "allow",
 } as const satisfies Record<BuiltInAgentRuntimeId, AgentPermissionMode>;
 
 export function fullAccessPermissionMode(runtime: AgentRuntimeId): AgentPermissionMode {

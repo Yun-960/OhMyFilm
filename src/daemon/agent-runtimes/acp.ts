@@ -633,12 +633,17 @@ export class AcpDriver implements NativeDriver {
         type: "text",
         text: `${listed}\n(These paths replace any given earlier in this session.)`,
       });
-    const named = (input.skills ?? []).filter((name) => skills.includes(name));
-    if (named.length)
+    const skillFiles = [
+      ...(input.skills ?? [])
+        .filter((name) => skills.includes(name))
+        .map((name) => path.join(root, name, "SKILL.md")),
+      ...(input.projectSkills ?? []).map((skill) => skill.file),
+    ];
+    if (skillFiles.length)
       prompt.push({
         type: "text",
-        text: `Read and follow these Skills for this request:\n${named
-          .map((name) => `- ${path.join(root, name, "SKILL.md")}`)
+        text: `Read and follow these Skills for this request:\n${skillFiles
+          .map((file) => `- ${file}`)
           .join("\n")}`,
       });
     // An agent with a plan mode plans in it; one without hears that it is planning.

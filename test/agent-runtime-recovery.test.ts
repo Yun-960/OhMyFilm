@@ -58,7 +58,7 @@ it("keeps runtimes opt-in and persists native defaults independently of Pi", asy
     JSON.stringify({
       version: 1,
       runtimes: Object.fromEntries(
-        ["claude-code-cli", "codex-cli", "opencode-cli"].map((id) => [
+        ["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"].map((id) => [
           id,
           { isolateUserConfig: true },
         ]),
@@ -67,7 +67,7 @@ it("keeps runtimes opt-in and persists native defaults independently of Pi", asy
   );
   const store = new AgentRuntimeSettingsStore(root);
   await store.load();
-  for (const id of ["claude-code-cli", "codex-cli", "opencode-cli"] as const)
+  for (const id of ["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"] as const)
     expect(store.get(id)).not.toHaveProperty("isolateUserConfig");
   expect(store.get("codex-cli").enabled).toBe(false);
   expect(store.get("codex-cli").permissionMode).toBe(":danger-full-access");
@@ -448,6 +448,7 @@ it("lists the project's own Skills from the folders each agent reads", async () 
   await writeFile(path.join(root, ".agents/skills/shared.md"), "Shadows only when no directory skill exists");
   await writeFile(path.join(root, ".agents/skills/group/ignored.md"), "Nested flat files are ignored");
   await skill(".codex/skills/codex-only", "name: codex-only\ndescription: Codex");
+  await skill(".agent/skills/legacy-agy", "name: legacy-agy\ndescription: Antigravity legacy");
   await skill(".opencode/skills/start", "name: start\ndescription: OpenCode's own start");
   await skill(".pi/skills/pi-only", "name: pi-only\ndescription: Pi");
   await mkdir(path.join(root, ".claude/commands"), { recursive: true });
@@ -468,6 +469,10 @@ it("lists the project's own Skills from the folders each agent reads", async () 
     { name: "flat", displayName: "Flat skill", description: "", userOnly: false },
     { name: "nested", displayName: "Friendly label", description: "Nested skill", userOnly: false },
     { name: "shared", description: "Shared", userOnly: false },
+  ]);
+  expect(await names("antigravity-cli")).toEqual([
+    { name: "shared", description: "Shared", userOnly: false },
+    { name: "legacy-agy", description: "Antigravity legacy", userOnly: false },
   ]);
   expect((await loadProjectSkills("claude-code-cli", root))[0]!.file).toBe(path.join(root, ".claude/skills/start/SKILL.md"));
   expect(await loadProjectSkills("agent.example.studio.helper", root)).toEqual([]);

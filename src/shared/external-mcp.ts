@@ -18,7 +18,7 @@ export const EXTERNAL_MCP_ROOTS_HEADER = "x-ohmygame-roots";
 export const EXTERNAL_MCP_DISABLED_ENV = "OHMYGAME_EXTERNAL_MCP_DISABLED";
 
 /** Clients Settings shows an `mcp add` command for. Others are configured with the launcher. */
-export type ExternalAgentClientId = "claude-code" | "codex";
+export type ExternalAgentClientId = "claude-code" | "codex" | "antigravity";
 
 /** How a client starts the launcher; it is absent when the daemon runs without the desktop app. */
 export interface ExternalMcpLauncher {
@@ -55,23 +55,31 @@ export function externalClientAddArguments(
     ([name, value]) => `${name}=${value}`,
   );
   const command = ["--", launcher.command, ...launcher.args];
-  return id === "claude-code"
-    ? [
-        "mcp",
-        "add",
-        "--scope",
-        "user",
-        EXTERNAL_MCP_SERVER_NAME,
-        ...env.flatMap((item) => ["-e", item]),
-        ...command,
-      ]
-    : [
-        "mcp",
-        "add",
-        EXTERNAL_MCP_SERVER_NAME,
-        ...env.flatMap((item) => ["--env", item]),
-        ...command,
-      ];
+  if (id === "claude-code")
+    return [
+      "mcp",
+      "add",
+      "--scope",
+      "user",
+      EXTERNAL_MCP_SERVER_NAME,
+      ...env.flatMap((item) => ["-e", item]),
+      ...command,
+    ];
+  if (id === "antigravity")
+    return [
+      "mcp",
+      "add",
+      ...env.flatMap((item) => ["-e", item]),
+      EXTERNAL_MCP_SERVER_NAME,
+      ...command,
+    ];
+  return [
+    "mcp",
+    "add",
+    EXTERNAL_MCP_SERVER_NAME,
+    ...env.flatMap((item) => ["--env", item]),
+    ...command,
+  ];
 }
 
 export interface UpdateExternalAgentSettings {

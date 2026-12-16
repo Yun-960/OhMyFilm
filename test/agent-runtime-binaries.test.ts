@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AGENT_RUNTIME_DEFINITIONS } from "../src/daemon/agent-runtimes/definitions.js";
-import { resolveBinary, runCli } from "../src/daemon/agent-runtimes/discovery.js";
+import { probeAuth, resolveBinary, runCli } from "../src/daemon/agent-runtimes/discovery.js";
 import * as environment from "../src/daemon/agent-runtimes/environment.js";
 import { AgentRuntimeService } from "../src/daemon/agent-runtimes/service.js";
 
@@ -542,4 +542,54 @@ else echo 'Logged in using ChatGPT'; fi
   ).toMatchObject({ binaryPath: next });
   await writeFile(gate, "ready");
   expect(await pending).toMatchObject({ binaryPath: next, version: "2.0.0" });
+});
+
+it("discovers Antigravity in its default install folder and checks `agy login --status`", async () => {
+  const local = path.join(root, "local");
+  const installDir =
+    process.platform === "win32"
+      ? path.join(local, "agy", "bin")
+      : path.join(root, "home", ".gemini", "antigravity", "bin");
+  const binary = path.join(
+    installDir,
+    process.platform === "win32" ? "agy.exe" : "agy",
+  );
+  await mkdir(installDir, { recursive: true });
+  await copyFile(process.execPath, binary);
+  vi.mocked(environment.commonBinaryDirectories).mockRestore();
+  if (process.platform === "win32") vi.stubEnv("LOCALAPPDATA", local);
+  vi.stubEnv("PATH", path.join(root, "empty-path"));
+  expect(await resolveBinary("antigravity-cli")).toMatchObject({
+    path: binary,
+    source: "common-directory",
+  });
+
+  const mockAuth = (code: number, stderr = "") =>
+    vi.mocked(execFile).mockImplementationOnce(((
+      _file: unknown,
+      args: string[],
+      _options: unknown,
+      callback: (error: (Error & { code?: number }) | null, stdout: string, stderr: string) => void,
+    ) => {
+      expect(args).toEqual(["login", "--status"]);
+      const error = code === 0 ? null : Object.assign(new Error(stderr || "exit"), { code });
+      setImmediate(() => callback(error, "", stderr));
+      return { stdin: null } as never;
+    }) as unknown as typeof execFile);
+
+  mockAuth(0);
+  expect(await probeAuth(binary, "antigravity-cli", {})).toEqual({
+    status: "signed-in",
+    billing: "unknown",
+  });
+  mockAuth(1, "Not logged in");
+  expect(await probeAuth(binary, "antigravity-cli", {})).toEqual({
+    status: "signed-out",
+    billing: "unknown",
+  });
+  mockAuth(1, "Error: unknown flag: --status");
+  expect(await probeAuth(binary, "antigravity-cli", {})).toEqual({
+    status: "unknown",
+    billing: "unknown",
+  });
 });

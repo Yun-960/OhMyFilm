@@ -408,6 +408,21 @@ export async function probeAuth(
       return { status: "signed-in", billing: "api-key" };
     return { status: "unknown", billing: "unknown" };
   }
+  if (id === "antigravity-cli") {
+    const { stdout, stderr, code } = await runCli(
+      binaryPath,
+      ["login", "--status"],
+      env,
+    );
+    if (code === 0) return { status: "signed-in", billing: "unknown" };
+    const text = `${stdout}\n${stderr}`;
+    if (
+      code === 1 &&
+      !/unknown (?:flag|option|argument|command)|unrecognized/i.test(text)
+    )
+      return { status: "signed-out", billing: "unknown" };
+    return { status: "unknown", billing: "unknown" };
+  }
   // A plugin agent says it needs signing in only when a session starts.
   if (agentRuntimeDefinition(id).acp)
     return { status: "unknown", billing: "unknown" };

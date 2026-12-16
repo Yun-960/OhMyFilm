@@ -39,12 +39,13 @@ export interface AgentRuntimeDefinition {
   loginCommand?: string;
   installUrl?: string;
   /**
-   * An agent a plugin adds: the plugin, and the arguments that start the Agent
-   * Client Protocol on stdio. `sealed` starts it with none of its own tools,
-   * when the plugin says how; without it the agent answers only in conversations.
+   * An agent driven over the Agent Client Protocol on stdio. `plugin` is set
+   * when a plugin contributes it; built-in ACP agents leave it unset. `sealed`
+   * starts it with none of its own tools, when supported; without it the agent
+   * answers only in conversations.
    */
   acp?: {
-    plugin: string;
+    plugin?: string;
     args: readonly string[];
     sealed?: { args: readonly string[]; env: Readonly<Record<string, string>> };
   };
@@ -93,6 +94,15 @@ export const AGENT_RUNTIME_DEFINITIONS: Record<
     testedVersion: "2.1.0",
     loginCommand: "opencode auth login",
     installUrl: "https://opencode.ai/v2/docs/",
+  },
+  "antigravity-cli": {
+    id: "antigravity-cli",
+    name: "Antigravity",
+    binaries: ["agy"],
+    versionArgs: ["--version"],
+    loginCommand: "agy login",
+    installUrl: "https://antigravity.google/docs/cli/reference",
+    acp: { args: ["acp"] },
   },
 };
 

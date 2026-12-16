@@ -11,7 +11,7 @@ of truth for individual protocol fields.
   protocol. An Agent Runtime owns an agent loop, native context, permissions,
   and, for external CLIs, a process.
 - Pi remains the default Direct Runtime for existing conversations, API
-  providers, and local models. Claude Code, Codex, and OpenCode are optional
+  providers, and local models. Claude Code, Codex, OpenCode, and Antigravity are optional
   Native Runtimes using their own sign-in and model semantics.
 - `AgentManager` remains the sole conversation/turn orchestrator. A
   `NativeCodingSession` implements the existing `CodingSession` boundary;
@@ -55,8 +55,8 @@ conversation with its own install, account, configuration and sandbox. Do not ad
 runtime selector or runtime-specific conversation settings route.
 
 The existing `ModelRef { provider, id }` identifies both the runtime and its
-native model. Runtime provider IDs are `claude-code-cli`, `codex-cli`, and
-`opencode-cli`; the suffix avoids collisions with ordinary Pi providers, such
+native model. Runtime provider IDs are `claude-code-cli`, `codex-cli`,
+`opencode-cli`, and `antigravity-cli`; the suffix avoids collisions with ordinary Pi providers, such
 as `opencode`. These are not `ProviderSummary` records and are not inserted
 into the Provider language catalog. A separate persisted `runtime` field would
 create another source of truth and is unnecessary.
@@ -343,6 +343,7 @@ user-visible timeout policy and deliberately unsupported input types.
 | Claude Code | Long-lived stream-json stdin/stdout; control requests and MCP tool callbacks           | 2.1.302               |
 | Codex       | App Server JSON-RPC; native `dynamicTools`, approval responses, thread/turn lifecycle  | 0.163.0               |
 | OpenCode    | Private authenticated `serve --stdio`; v2 HTTP API, SSE events, daemon MCP endpoint | 2.1.0 |
+| Antigravity | `agy acp` stdio JSON-RPC (ACP v1); daemon HTTP MCP bridge when declared                | Pending live run      |
 
 These versions record real acceptance, not minimum versions or certification of
 all later releases. Discovery checks required protocol capabilities; real drivers
@@ -441,8 +442,9 @@ Remove staged files only after the CLI stops.
 A conversation with a built-in coding agent lists OhMyGame's Skills, which are
 staged, and then the project's own Skills that this agent reads by itself
 (`project-skills.ts`): Claude Code `.claude/skills` and `.claude/commands`,
-Codex `.agents/skills` and `.codex/skills`, and OpenCode `.opencode/skills`,
-`.opencode/skill`, `.claude/skills` and `.agents/skills`. OpenCode accepts
+Codex `.agents/skills` and `.codex/skills`, OpenCode `.opencode/skills`,
+`.opencode/skill`, `.claude/skills` and `.agents/skills`, and Antigravity
+`.agents/skills` and `.agent/skills`. OpenCode accepts
 flat Markdown files at the root of these folders and nested `SKILL.md` files.
 The picker can show the frontmatter name and inserts the file or directory ID
 that OpenCode uses to load the Skill. A folder another agent reads is not

@@ -4021,6 +4021,93 @@ describe("ACP adapter", () => {
     expect(received.some((message) => message.method === "session/cancel")).toBe(true);
     expect(answered).toEqual({ outcome: { outcome: "cancelled" } });
   });
+
+  it("drives built-in Antigravity over `agy acp`, discovers its models, and forwards project Skills", async () => {
+    const { clis, received } = acpAgent({
+      modelVariants: ["fast-low", "fast-high", "smart"],
+      prompt: ({ update, reply }) => {
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Antigravity reply" } });
+        reply({ stopReason: "end_turn" });
+      },
+    });
+    vi.spyOn(discovery, "probeVersion").mockResolvedValue("1.5.0");
+    vi.spyOn(discovery, "probeAuth").mockResolvedValue({ status: "signed-in", billing: "unknown" });
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmygame-agy-"));
+    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const service = new AgentRuntimeService(directory, () => "http://127.0.0.1:9");
+    cleanup.push(() => service.close());
+    await service.load();
+
+    const status = await service.update("antigravity-cli", {
+      enabled: true,
+      binaryPath: process.execPath,
+    });
+    expect(status).toMatchObject({
+      id: "antigravity-cli",
+      name: "Antigravity",
+      installed: true,
+      enabled: true,
+      version: "1.5.0",
+      permissionMode: "allow",
+    });
+    expect(status.plugin).toBeUndefined();
+    expect(status.launch).toBeUndefined();
+    expect(clis[0]!.args).toEqual(["acp"]);
+
+    const { models } = await service.models();
+    expect(
+      models
+        .filter((model) => model.provider === "antigravity-cli")
+        .map((model) => [model.id, model.nativeReasoningLevels, model.standalone ?? false]),
+    ).toEqual([
+      ["fast", ["low", "high"], false],
+      ["smart", [], false],
+    ]);
+    await expect(
+      service.run({
+        runtime: "antigravity-cli",
+        model: "fast",
+        instructions: "Answer briefly.",
+        prompt: "hi",
+      }),
+    ).rejects.toThrow("can only be used in conversations");
+    await expect(service.login("antigravity-cli")).resolves.toEqual({
+      command: "agy login",
+    });
+
+    const driver = new AcpDriver(await context({ model: "fast" }), {
+      name: "Antigravity",
+      args: ["acp"],
+    });
+    cleanup.push(() => driver.dispose());
+    const recording = recordingSink();
+    const skillPath = path.join(directory, ".agents", "skills", "story", "SKILL.md");
+    const outcome = await driver.runTurn(
+      {
+        text: "Use $story",
+        images: [],
+        readOnly: false,
+        projectSkills: [
+          {
+            name: "story",
+            description: "Story guide",
+            file: skillPath,
+            userOnly: false,
+          },
+        ],
+      },
+      recording.sink,
+      new AbortController().signal,
+    );
+    expect(outcome).toEqual({ status: "completed" });
+    const promptRequest = received.find((message) => message.method === "session/prompt");
+    const promptBlocks = (
+      (promptRequest?.params as { prompt?: Array<{ text?: string }> } | undefined)?.prompt ?? []
+    )
+      .map((block) => block.text ?? "")
+      .join("\n");
+    expect(promptBlocks).toContain(skillPath);
+  });
 });
 
 describe("native user input", () => {

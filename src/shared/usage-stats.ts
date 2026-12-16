@@ -248,6 +248,7 @@ const RUNTIME_NAMES: Readonly<Record<string, string>> = {
   "claude-code-cli": "Claude Code",
   "codex-cli": "Codex",
   "opencode-cli": "OpenCode",
+  "antigravity-cli": "Antigravity",
 };
 
 function providerName(

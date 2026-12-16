@@ -49,6 +49,8 @@ type PermissionModeKey =
   | "codexFullAccess"
   | "openCodeRules"
   | "openCodeAllow"
+  | "antigravityRules"
+  | "antigravityAllow"
   | "pluginRules"
   | "pluginAllow";
 
@@ -68,6 +70,7 @@ const PERMISSION_MODE_KEYS: Record<
     ":danger-full-access": "codexFullAccess",
   },
   "opencode-cli": { default: "openCodeRules", allow: "openCodeAllow" },
+  "antigravity-cli": { default: "antigravityRules", allow: "antigravityAllow" },
 };
 
 /** Agents from plugins ask as their own rules say, or are allowed everything. */
@@ -296,7 +299,7 @@ export function CodingAgentDetail({
       setBinaryPath(status.configuredBinaryPath ?? "");
       notifyAgentModelsChanged();
     });
-  const signIn = (profileId: string) =>
+  const signIn = (profileId?: string) =>
     run("login", async () => {
       const started = await loginAgentRuntime(id, profileId);
       setLogin(started);
@@ -370,6 +373,22 @@ export function CodingAgentDetail({
         {agent.installed && agent.id === "opencode-cli" ? (
           <SettingsRow title={t("codingAgents.account")} description={t("codingAgents.openCodeAccounts")} />
         ) : null}
+        {agent.installed && agent.id === "antigravity-cli" ? (
+          <SettingsRow
+            title={t("codingAgents.account")}
+            description={
+              agent.auth.status === "signed-in"
+                ? (agent.auth.account ?? t("codingAgents.signedIn"))
+                : agent.auth.status === "signed-out"
+                  ? t("codingAgents.signedOut")
+                  : t("codingAgents.accountUnknown")
+            }
+          >
+            <Button size="sm" disabled={busy !== undefined} onClick={() => void signIn()}>
+              {agent.auth.status === "signed-in" ? t("codingAgents.switchAccount") : t("common.signIn")}
+            </Button>
+          </SettingsRow>
+        ) : null}
         {agent.plugin ? (
           <SettingsRow title={t("codingAgents.plugin")} description={t("codingAgents.pluginHint", { name: agent.name })}>
             <Button size="sm" onClick={() => { window.location.hash = pluginHash(agent.plugin); }}>
@@ -394,8 +413,8 @@ export function CodingAgentDetail({
       }} disabled={busy !== undefined} /> : null}
       {login ? <LoginHint login={login} onOpen={link.open} failed={link.failedUrl === login.url} /> : null}
       <ExternalLinkFallback url={link.failedUrl} />
-      {agent.installed && agent.id !== "opencode-cli" && !agent.plugin ? (
-        // OpenCode bills each model provider; its account has no quota of its own.
+      {agent.installed && agent.id !== "opencode-cli" && agent.id !== "antigravity-cli" && !agent.plugin ? (
+        // OpenCode bills each model provider, and ACP agents report no quota windows.
         <SettingsGroup title={t("agentUsage.title")}>
           {agent.limits?.length ? (
             <AgentUsageDetails limits={agent.limits} />
@@ -421,8 +440,8 @@ export function CodingAgentDetail({
             <p className="settings-muted">{t("codingAgents.permissionModesHint", { name: agent.name })}</p>
           </div>
         ) : null}
-        {agent.installed && !agent.plugin ? (
-          // Agents from plugins report no usage limits to wait for.
+        {agent.installed && agent.id !== "antigravity-cli" && !agent.plugin ? (
+          // Agents without quota window reports have no usage limits to wait for.
           <SettingsRow title={t("codingAgents.autoContinue")} description={t("codingAgents.autoContinueHint", { name: agent.name })}>
             <Switch label={t("codingAgents.autoContinue")} checked={agent.autoContinue} onChange={(autoContinue) => void update({ autoContinue })} />
           </SettingsRow>

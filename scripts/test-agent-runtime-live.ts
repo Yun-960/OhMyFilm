@@ -22,7 +22,9 @@ import {
 
 const runtime = process.argv[2];
 if (!isBuiltInAgentRuntimeId(runtime))
-  throw new Error("Choose claude-code-cli, codex-cli or opencode-cli");
+  throw new Error(
+    "Choose claude-code-cli, codex-cli, opencode-cli or antigravity-cli",
+  );
 const root = await mkdtemp(path.resolve(".runtime/agent-runtime-live-"));
 const externalFixture = await mkdtemp(
   path.join(os.tmpdir(), "ohmygame-native-external-"),
@@ -184,6 +186,7 @@ try {
       "claude-code-cli": "acceptEdits",
       "codex-cli": ":workspace",
       "opencode-cli": "default",
+      "antigravity-cli": "default",
     }[runtime],
     ...(process.argv[4] ? { binaryPath: path.resolve(process.argv[4]) } : {}),
   });

@@ -136,6 +136,9 @@ async function start(source = FAKE_CLAUDE) {
   await call("PATCH", "/agent-runtimes/opencode-cli", {
     binaryPath: path.join(dataDirectory, "missing-opencode"),
   });
+  await call("PATCH", "/agent-runtimes/antigravity-cli", {
+    binaryPath: path.join(dataDirectory, "missing-antigravity"),
+  });
   return { app, call, claude, dataDirectory };
 }
 
@@ -272,6 +275,12 @@ describe("coding agent routes", () => {
     expect(
       (await call("PATCH", "/agent-runtimes/codex-cli", { permissionMode: ":workspace" })).body,
     ).toMatchObject({ permissionMode: ":workspace" });
+    expect(
+      (await call("PATCH", "/agent-runtimes/antigravity-cli", { permissionMode: "default" })).body,
+    ).toMatchObject({ permissionMode: "default" });
+    expect(
+      (await call("PATCH", "/agent-runtimes/antigravity-cli", { permissionMode: ":workspace" })).status,
+    ).toBe(400);
     // Claude Code's mode is not one of Codex's, and OhMyGame's former names are gone.
     for (const permissionMode of ["acceptEdits", "standard"])
       expect(
@@ -1121,6 +1130,7 @@ describe("coding agent routes", () => {
       ["claude-code-cli", true],
       ["codex-cli", false],
       ["opencode-cli", false],
+      ["antigravity-cli", false],
     ]);
     expect(statuses.body[1]!.diagnostics[0]).toMatchObject({
       code: "invalid-executable",

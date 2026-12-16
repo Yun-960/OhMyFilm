@@ -12,6 +12,7 @@ const STAGED_SKILLS: Record<BuiltInAgentRuntimeId, string> = {
   "claude-code-cli": path.join("claude-plugin", "skills"),
   "codex-cli": "codex-skills",
   "opencode-cli": "opencode-skills",
+  "antigravity-cli": "skills",
 };
 
 /** Where a session's Skills are staged inside its private folder, the only app data its agent may read. */

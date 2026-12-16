@@ -71,6 +71,7 @@ const RUNTIME_KEEP: Record<BuiltInAgentRuntimeId, readonly string[]> = {
   "claude-code-cli": ["CLAUDE_CODE_OAUTH_TOKEN"],
   "codex-cli": [],
   "opencode-cli": ["OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG"],
+  "antigravity-cli": [],
 };
 
 export function agentEnvironment(
@@ -122,9 +123,11 @@ export function commonBinaryDirectories(home = os.homedir()): string[] {
       ...(local
         ? [
             path.join(local, "Programs", "claude"),
+            path.join(local, "agy", "bin"),
             path.join(local, "Microsoft", "WinGet", "Links"),
           ]
         : []),
+      path.join(home, ".gemini", "antigravity", "bin"),
       path.join(home, ".local", "bin"),
       path.join(home, ".bun", "bin"),
       path.join(home, ".opencode", "bin"),
@@ -132,6 +135,7 @@ export function commonBinaryDirectories(home = os.homedir()): string[] {
   }
   return [
     path.join(home, ".local", "bin"),
+    path.join(home, ".gemini", "antigravity", "bin"),
     path.join(home, ".claude", "local"),
     path.join(home, ".opencode", "bin"),
     path.join(home, ".bun", "bin"),

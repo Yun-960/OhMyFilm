@@ -379,6 +379,42 @@ it("shows each CLI's usage limits in its row and on its detail page", async () =
   expect(host.textContent).not.toContain("Use my own CLI configuration");
 });
 
+it("renders Antigravity as a built-in coding agent with sign-in and permission controls", async () => {
+  const antigravity = {
+    ...agent("antigravity-cli", "Antigravity", false),
+    auth: { status: "signed-out" as const, billing: "unknown" as const },
+  };
+  api.listAgentRuntimes.mockResolvedValue([antigravity]);
+  try {
+    catalog = { models: [gpt], defaultReasoningLevel: "medium" };
+    await render();
+    // Built-in Antigravity enables directly without a third-party plugin confirmation dialog.
+    await act(async () => row("Antigravity")!.querySelector<HTMLInputElement>('[role="switch"], input')!.click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(api.updateAgentRuntime).toHaveBeenCalledWith("antigravity-cli", { enabled: true });
+
+    await detail("antigravity-cli");
+    expect(host.textContent).not.toContain("Usage limits");
+    expect(host.textContent).not.toContain("Continue after a usage limit resets");
+    const radios = [...host.querySelectorAll<HTMLInputElement>('[role="radiogroup"][aria-label="Permissions"] input')];
+    expect(radios.map((input) => input.closest("label")?.querySelector(".ui-check-text > span")?.textContent)).toEqual([
+      "Your rules",
+      "Allow all",
+    ]);
+    const signInButton = [...row("Account")!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === "Sign in",
+    )!;
+    await act(async () => signInButton.click());
+    expect(api.loginAgentRuntime).toHaveBeenCalledWith("antigravity-cli", undefined);
+    expect(host.querySelector(".coding-agent-command code")?.textContent).toBe("fixture-cli login");
+  } finally {
+    api.listAgentRuntimes.mockResolvedValue([
+      agent("claude-code-cli", "Claude Code", true),
+      agent("codex-cli", "Codex", false),
+    ]);
+  }
+});
+
 it("shows the resolved CLI source separately from an empty automatic path override", async () => {
   const binaryPath =
     "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";

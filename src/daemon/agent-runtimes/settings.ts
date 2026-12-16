@@ -44,6 +44,7 @@ const STANDARD_PERMISSION_MODES = {
   "claude-code-cli": "acceptEdits",
   "codex-cli": ":workspace",
   "opencode-cli": "default",
+  "antigravity-cli": "default",
 } as const satisfies Record<BuiltInAgentRuntimeId, AgentPermissionMode>;
 
 /**
