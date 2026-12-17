@@ -32,6 +32,34 @@ it("copies each console line to the log and still writes to the console", () => 
   expect(error).toHaveBeenCalledWith("first\nsecond");
 });
 
+it("records console lines without mirroring to the original console when disabled", () => {
+  const lines: string[] = [];
+  const target = {
+    debug: vi.fn(),
+    log: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  };
+  const { log, warn, error } = target;
+  recordConsole({ line: (text) => lines.push(text) }, target, {
+    mirrorToConsole: false,
+  });
+
+  target.log("startup phase=daemon:begin");
+  target.warn("slow handler");
+  target.error("failed");
+
+  expect(lines).toEqual([
+    "[log] startup phase=daemon:begin",
+    "[warn] slow handler",
+    "[error] failed",
+  ]);
+  expect(log).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
 it("records renderer warnings and errors with their source file", () => {
   expect(
     rendererConsoleLines({

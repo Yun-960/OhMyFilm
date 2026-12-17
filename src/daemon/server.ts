@@ -18,6 +18,7 @@ import { DESKTOP_HEARTBEAT_CHANNEL, DESKTOP_WINDOW_TRACE_CHANNEL } from "../shar
 import { createLogRedactor } from "../shared/log-redaction.js";
 import { RotatingLogFile } from "../desktop/log-file.js";
 import { watchDesktopMain } from "./desktop-watchdog.js";
+import { captureWindowsHangDiagnostics } from "./windows-hang-capture.js";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const sourceStageLibrary = path.join(repositoryRoot, "src", "renderer", "assets", "previs-library");
@@ -35,7 +36,17 @@ const logDirectory = process.env.OHMYGAME_LOG_DIR;
 const desktopWatchdogLog = process.connected && process.platform === "win32" && logDirectory
   ? new RotatingLogFile({ directory: logDirectory, name: "desktop-watchdog", redact: createLogRedactor() })
   : undefined;
-const desktopWatchdog = desktopWatchdogLog && watchDesktopMain(process.ppid, (line) => desktopWatchdogLog.line(line));
+const desktopWatchdog = desktopWatchdogLog && watchDesktopMain(
+  process.ppid,
+  (line) => desktopWatchdogLog.line(line),
+  {
+    onMissing: async ({ parentPid }) => {
+      if (!logDirectory) return;
+      const capture = await captureWindowsHangDiagnostics({ parentPid, logDirectory });
+      desktopWatchdogLog.line(`Desktop main hang capture ${JSON.stringify(capture)}`);
+    },
+  },
+);
 process.once("disconnect", () => {
   desktopWatchdog?.stop();
   void desktopWatchdogLog?.close();
@@ -58,8 +69,8 @@ const shutdown = async () => {
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 process.on("message", (value: unknown) => {
-  const { channel, id, line } = (value ?? {}) as { channel?: string; id?: number; line?: unknown };
-  if (channel === DESKTOP_HEARTBEAT_CHANNEL) desktopWatchdog?.heartbeat();
+  const { channel, id, line, state } = (value ?? {}) as { channel?: string; id?: number; line?: unknown; state?: unknown };
+  if (channel === DESKTOP_HEARTBEAT_CHANNEL) desktopWatchdog?.heartbeat(state);
   if (channel === DESKTOP_WINDOW_TRACE_CHANNEL) desktopWatchdog?.windowTrace(line);
   if (channel === "ohmygame:prepare-editor-shutdown") {
     process.send?.({ channel: "ohmygame:editor-shutdown-result", id, editor: app?.prepareEditorShutdown() });

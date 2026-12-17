@@ -24,6 +24,7 @@ import { createLogRedactor } from "../shared/log-redaction.js";
 import { desktopDiagnosticsArchive } from "./diagnostics-export.js";
 import { saveServiceDownload, serviceDownloadPath } from "./service-download.js";
 import { recordConsole, recordUncaughtErrors, rendererConsoleLines, runtimeStateLine, updateFailureLine } from "./console-log.js";
+import { MainLoopMonitor } from "./main-loop-monitor.js";
 import { createDesktopWindow, waitForRenderer } from "./window.js";
 import { applicationMenuTemplate, isApplicationMenuLabels, windowContextMenuTemplate } from "./application-menu.js";
 import { openStartupWindow } from "./startup-window.js";
@@ -55,8 +56,15 @@ const logDirectory = app.getPath("logs");
 const redactLog = createLogRedactor();
 const mainLog = new RotatingLogFile({ directory: logDirectory, name: "main", redact: redactLog });
 const daemonLog = new RotatingLogFile({ directory: logDirectory, name: "daemon", redact: redactLog });
-recordConsole(mainLog);
+// On Windows, writing to an inherited console/pipe can block the main thread synchronously
+// (e.g. Console QuickEdit selection or a full pipe). Always log asynchronously to disk instead.
+const mirrorWindowsConsole = process.platform !== "win32" || process.env.OHMYGAME_DESKTOP_CONSOLE === "1";
+recordConsole(mainLog, console, { mirrorToConsole: mirrorWindowsConsole });
 recordUncaughtErrors(mainLog);
+const mainLoopMonitor = new MainLoopMonitor({
+  report: (line) => mainLog.line(line),
+  trace: (line) => daemon?.recordDesktopWindowTrace(line),
+});
 mainLog.line(`OhMyFilm ${app.getVersion()} starting on ${process.platform} ${process.arch}`);
 // Windows shows notifications only for the app ID of the installer's Start menu shortcut, the `appId` in electron-builder.yml.
 if (process.platform === "win32") {
@@ -176,7 +184,7 @@ async function showMainWindow(source: string): Promise<void> {
   }
 }
 function handle(channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void {
-  ipcMain.handle(channel, listener);
+  ipcMain.handle(channel, mainLoopMonitor.trackIpc(channel, listener));
 }
 const browserViews = new BrowserViews({
   onState: (state) => mainWindow?.webContents.send("ohmygame:browser-state", state),
@@ -338,6 +346,8 @@ function showWaitingOverlay(): void {
 let clearExternalMcpApp: (() => Promise<void>) | undefined;
 
 async function stopServices(): Promise<void> {
+  mainLoopMonitor.setPhase("quitting");
+  mainLoopMonitor.stop();
   closeStartupWindow();
   updateChecks?.stop();
   agentNotifications.stop();
@@ -948,6 +958,8 @@ try {
     healthTimeoutMs: 60_000,
     log: daemonLog,
     logDirectory,
+    mirrorStdio: process.platform !== "win32" || process.env.OHMYGAME_MIRROR_DAEMON_STDIO === "1",
+    heartbeatState: () => mainLoopMonitor.snapshot(),
     handleBrowserRequest: (request, signal) => agentBrowser.request(request, signal),
     handlePrevisRequest: renderPrevis,
     onState: (state) => {
@@ -957,11 +969,13 @@ try {
       }
     },
   });
+  mainLoopMonitor.setPhase("startup:daemon");
   startupTrace("daemon:begin");
   await daemon.start();
   startupTrace("daemon:end");
   agentNotifications.start();
   if (!useBuiltRenderer) {
+    mainLoopMonitor.setPhase("startup:dev-renderer");
     startupTrace("dev-renderer:begin");
     await waitForRenderer(developmentRendererUrl);
     startupTrace("dev-renderer:end");
@@ -977,9 +991,11 @@ try {
       updateFailure = failure;
     });
   }
+  mainLoopMonitor.setPhase("startup:main-window");
   startupTrace("main-window:begin");
   await openMainWindow();
   startupComplete = true;
+  mainLoopMonitor.setPhase("ready");
   startupTrace("end");
   if (updater) {
     updateChecks = new DesktopUpdateCheckScheduler(updater);

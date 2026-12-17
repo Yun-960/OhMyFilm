@@ -13,6 +13,7 @@ import {
   DESKTOP_HEARTBEAT_INTERVAL_MS,
   DESKTOP_WINDOW_TRACE_CHANNEL,
   DESKTOP_WINDOW_TRACE_MAX_LENGTH,
+  type DesktopHeartbeatState,
 } from "../shared/desktop-heartbeat.js";
 import type { LogWriter } from "./log-file.js";
 export type { DaemonRuntime } from "../shared/desktop-runtime.js";
@@ -57,6 +58,14 @@ export interface StartDaemonOptions {
   log?: LogWriter;
   /** The folder of `log`, which the daemon reads for a diagnostics export. */
   logDirectory?: string;
+  /**
+   * Mirrors daemon stdout/stderr to the Electron parent console. Off by default
+   * on Windows because synchronous console/pipe writes (e.g. Console QuickEdit)
+   * can stall Electron's main thread indefinitely.
+   */
+  mirrorStdio?: boolean;
+  /** Supplies a bounded main-loop status snapshot attached to each Windows heartbeat. */
+  heartbeatState?: () => DesktopHeartbeatState | undefined;
 }
 
 export async function startDaemon(options: StartDaemonOptions): Promise<ManagedDaemon> {
@@ -120,7 +129,11 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
   const heartbeat = () => {
     if (!child.connected || heartbeatPending) return;
     heartbeatPending = true;
-    child.send({ channel: DESKTOP_HEARTBEAT_CHANNEL }, () => { heartbeatPending = false; });
+    const state = options.heartbeatState?.();
+    child.send(
+      { channel: DESKTOP_HEARTBEAT_CHANNEL, ...(state ? { state } : {}) },
+      () => { heartbeatPending = false; },
+    );
   };
   const heartbeatTimer = watchDesktop ? setInterval(heartbeat, DESKTOP_HEARTBEAT_INTERVAL_MS).unref() : undefined;
   const stopHeartbeat = () => clearInterval(heartbeatTimer);
@@ -153,15 +166,19 @@ export async function startDaemon(options: StartDaemonOptions): Promise<ManagedD
     startupOutput = `${startupOutput}${String(chunk)}`.slice(-MAX_STARTUP_OUTPUT_CHARS);
   };
 
+  const mirrorStdio =
+    options.mirrorStdio ??
+    (process.platform !== "win32" || process.env.OHMYGAME_MIRROR_DAEMON_STDIO === "1");
+
   child.stdout?.on("data", (chunk) => {
     captureStartupOutput(chunk);
     stdoutLog?.write(chunk);
-    process.stdout.write(`[daemon] ${String(chunk)}`);
+    if (mirrorStdio) process.stdout.write(`[daemon] ${String(chunk)}`);
   });
   child.stderr?.on("data", (chunk) => {
     captureStartupOutput(chunk);
     stderrLog?.write(chunk);
-    process.stderr.write(`[daemon] ${String(chunk)}`);
+    if (mirrorStdio) process.stderr.write(`[daemon] ${String(chunk)}`);
   });
   child.on("error", (error) => {
     processError = error;

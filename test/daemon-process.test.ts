@@ -1,11 +1,13 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { link, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as shellEnvironment from "../src/daemon/agent-runtimes/environment.js";
 import { watchDesktopMain } from "../src/daemon/desktop-watchdog.js";
+import { pruneOldDumps } from "../src/daemon/windows-hang-capture.js";
 import { startDaemon } from "../src/desktop/daemon-process.js";
+import { MainLoopMonitor } from "../src/desktop/main-loop-monitor.js";
 
 describe("desktop main heartbeat", () => {
   it("stays quiet while healthy, reports one loss with the last bounded trace, and reports recovery", () => {
@@ -63,6 +65,129 @@ describe("desktop main heartbeat", () => {
       watchdog.stop();
       clock.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it("records bounded heartbeat state and invokes onMissing once per hang episode", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-16T12:10:45Z"));
+    const report = vi.fn();
+    const onMissing = vi.fn();
+    const watchdog = watchDesktopMain(456, report, { onMissing });
+    try {
+      watchdog.heartbeat({
+        phase: "ready",
+        activeIpc: ["ohmygame:runtime", "ohmygame:pick-folder"],
+        lastIpc: "ohmygame:runtime",
+        maxLagMs: 120,
+      });
+      // Invalid / oversized state is ignored rather than overwriting valid state.
+      watchdog.heartbeat({ phase: "X".repeat(200) });
+
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0]?.[0]).toContain(
+        `"lastState":{"phase":"ready","activeIpc":["ohmygame:runtime","ohmygame:pick-folder"],"lastIpc":"ohmygame:runtime","maxLagMs":120}`,
+      );
+      expect(onMissing).toHaveBeenCalledTimes(1);
+      expect(onMissing).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parentPid: 456,
+          lastState: {
+            phase: "ready",
+            activeIpc: ["ohmygame:runtime", "ohmygame:pick-folder"],
+            lastIpc: "ohmygame:runtime",
+            maxLagMs: 120,
+          },
+        }),
+      );
+
+      // Stays deduplicated while still missing, then fires again on a new episode after recovery.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(onMissing).toHaveBeenCalledTimes(1);
+
+      watchdog.heartbeat({ phase: "ready" });
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(onMissing).toHaveBeenCalledTimes(2);
+    } finally {
+      watchdog.stop();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("desktop main loop monitor", () => {
+  it("reports event-loop stalls, slow IPC handlers, and bounded heartbeat snapshots", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let elapsed = 0;
+    const reported: string[] = [];
+    const traced: string[] = [];
+    const monitor = new MainLoopMonitor({
+      report: (line) => reported.push(line),
+      trace: (line) => traced.push(line),
+      intervalMs: 500,
+      stallThresholdMs: 500,
+      slowIpcSyncMs: 250,
+      slowIpcAsyncMs: 3_000,
+      now: () => elapsed,
+    });
+    try {
+      monitor.setPhase("startup:daemon");
+      // Normal tick: no stall.
+      elapsed += 520;
+      vi.advanceTimersByTime(500);
+      expect(reported).toEqual([]);
+
+      // Simulated async IPC handler that stays active across a stall and finishes slowly.
+      let resolveIpc!: (value: string) => void;
+      const wrapped = monitor.trackIpc("ohmygame:slow-call", () => {
+        elapsed += 300; // synchronous portion >= 250 ms
+        return new Promise<string>((resolve) => {
+          resolveIpc = resolve;
+        });
+      });
+      const pending = wrapped();
+      expect(monitor.snapshot()).toMatchObject({
+        phase: "startup:daemon",
+        activeIpc: ["ohmygame:slow-call"],
+        lastIpc: "ohmygame:slow-call",
+      });
+
+      elapsed += 1_200; // interval 500 ms -> lag >= 700 ms (stall)
+      vi.advanceTimersByTime(500);
+      expect(reported[0]).toContain("[loop] stall ");
+      expect(reported[0]).toContain("phase=startup:daemon");
+      expect(reported[0]).toContain("activeIpc=ohmygame:slow-call");
+      expect(traced[0]).toBe(reported[0]);
+
+      resolveIpc("ok");
+      expect(await pending).toBe("ok");
+      expect(reported.some((line) => line.startsWith("[ipc] slow channel=ohmygame:slow-call"))).toBe(true);
+      expect(monitor.snapshot().activeIpc).toBeUndefined();
+    } finally {
+      monitor.stop();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("windows hang dump rotation", () => {
+  it("keeps only the newest .dmp files and leaves other files intact", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmygame-hang-dumps-"));
+    try {
+      const files = ["old.dmp", "mid.dmp", "new.dmp", "latest.dmp", "notes.txt"];
+      for (let index = 0; index < files.length; index++) {
+        const full = path.join(directory, files[index]!);
+        await writeFile(full, files[index]!);
+        const timestamp = new Date(1_700_000_000_000 + index * 10_000);
+        await utimes(full, timestamp, timestamp);
+      }
+
+      await pruneOldDumps(directory, 2);
+      const remaining = (await readdir(directory)).sort();
+      expect(remaining).toEqual(["latest.dmp", "new.dmp", "notes.txt"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
   });
 });
@@ -209,6 +334,58 @@ describe("desktop daemon process", () => {
     expect(lines).toContain("listening on 127.0.0.1");
     expect(lines).toContain("could not read settings");
     await rm(directory, { recursive: true, force: true });
+  });
+
+  it("writes daemon output to its log without mirroring to parent stdio when mirrorStdio is false", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ohmygame-desktop-nomirror-"));
+    const entry = path.join(directory, "daemon.mjs");
+    await writeFile(entry, `
+      process.stdout.write("service stdout line\\n");
+      process.stderr.write("service stderr line\\n");
+      process.exit(1);
+    `);
+    const lines: string[] = [];
+    const log = {
+      line: (text: string) => lines.push(text),
+      stream: () => {
+        let pending = "";
+        return {
+          write: (chunk: string | Uint8Array) => {
+            pending += String(chunk);
+            const parts = pending.split("\n");
+            pending = parts.pop() ?? "";
+            lines.push(...parts);
+          },
+          flush: () => { if (pending) lines.push(pending); pending = ""; },
+        };
+      },
+    };
+    const stdoutSpy = vi.spyOn(process.stdout, "write");
+    const stderrSpy = vi.spyOn(process.stderr, "write");
+    try {
+      await expect(startDaemon({
+        daemonEntry: entry,
+        dataDirectory: directory,
+        token: "test-token",
+        allowedOrigins: ["null"],
+        executable: process.execPath,
+        environment: {},
+        healthTimeoutMs: 2_000,
+        log,
+        mirrorStdio: false,
+      })).rejects.toThrow("Daemon exited before becoming ready");
+      await vi.waitFor(() => expect(lines.at(-1)).toBe("OhMyFilm service exited (1)"));
+      expect(lines).toContain("service stdout line");
+      expect(lines).toContain("service stderr line");
+      const mirroredStdout = stdoutSpy.mock.calls.some(([chunk]) => String(chunk).includes("service stdout line"));
+      const mirroredStderr = stderrSpy.mock.calls.some(([chunk]) => String(chunk).includes("service stderr line"));
+      expect(mirroredStdout).toBe(false);
+      expect(mirroredStderr).toBe(false);
+    } finally {
+      stdoutSpy.mockRestore();
+      stderrSpy.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it.each([false, true])("waits for health and stops the managed child (development=%s)", async (development) => {

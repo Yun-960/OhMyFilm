@@ -20,7 +20,8 @@ The desktop app writes to the platform logs folder
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | `main.log`   | The main process's console output, the app version and platform at startup, and the main window's console warnings and errors. |
 | `daemon.log` | The daemon's stdout and stderr, and a line when the service starts or exits.                                                   |
-| `desktop-watchdog.log` | On Windows, records long gaps in Electron main-process heartbeats and their recovery. Written by the daemon once it is running. |
+| `desktop-watchdog.log` | On Windows, records long gaps in Electron main-process heartbeats, automatic hang snapshots, and recovery. Written by the daemon once it is running. |
+| `hang-dumps/*.dmp` | On Windows, stack-only `MiniDumpNormal` files captured by the daemon when main-process heartbeats go missing (newest three kept; never included in diagnostics ZIP exports). |
 
 ## What is recorded
 
@@ -63,6 +64,12 @@ In `main.log` (`src/desktop/console-log.ts`):
   requests, notification clicks and window controls leave separate entries.
 - Renderer `unresponsive`, `responsive` and `gone` events, separate from daemon
   health and from Electron main-process heartbeats.
+- Main-process event-loop stalls (`[loop] stall …`) and slow IPC handlers
+  (`[ipc] slow …`, channel name and timing only — no arguments or paths). On
+  Windows, the main process writes `main.log` and `daemon.log` asynchronously
+  without mirroring synchronously to stdout/stderr by default so a blocked
+  console or pipe cannot freeze the UI thread (`OHMYGAME_DESKTOP_CONSOLE=1` and
+  `OHMYGAME_MIRROR_DAEMON_STDIO=1` re-enable console mirroring when debugging).
 
 ## Investigating a Windows window hang
 
@@ -72,20 +79,33 @@ UTC timestamps. A minimized or hidden window can still send heartbeats.
 `focused=true` records Electron's observed focus state. To establish Windows
 foreground ownership, check the actual foreground handle in the same session.
 
-The daemon checks the main process every two seconds. After about 15 seconds
-without a heartbeat it writes the time of the last heartbeat and the last
-window operation it received on the private IPC channel. A native call that
-blocks the main thread can prevent the corresponding line from reaching
-`main.log`, so the daemon's record can provide a more recent marker. Markers
-are operation names and state flags. They contain no window titles, file
+The daemon checks the main process every two seconds. Each heartbeat also
+carries bounded main-loop state (`phase`, `activeIpc`, `lastIpc`, `maxLagMs`).
+After about 15 seconds without a heartbeat it writes the time of the last
+heartbeat, the last main-loop state (`lastState`), and the last window operation
+it received on the private IPC channel. A native call that blocks the main
+thread can prevent the corresponding line from reaching `main.log`, so the
+daemon's record can provide a more recent marker. Markers are operation names,
+IPC channel names, timings and state flags. They contain no window titles, file
 paths, notification targets or IPC arguments. The observer can report a gap
 while the daemon stays responsive, and does not restart the app.
 
-If the window is still present, capture the affected process and UI thread's
-stack before restarting, when possible. Save the matching Windows Application
-Hang event (event 1002) and the main-module fingerprint. A heartbeat gap and
-an unfinished operation identify where to investigate. A thread stack is
-needed to attribute the block to a specific call.
+When the watchdog detects a missing heartbeat on Windows, it automatically runs
+an out-of-process capture (`src/daemon/windows-hang-capture.ts`) that writes a
+`Desktop main hang capture …` summary (responsiveness, handle/thread counts,
+memory, CPU, and thread wait reasons) to `desktop-watchdog.log` and saves a
+stack-only `MiniDumpNormal` (`.dmp`, no full heap) under `hang-dumps/` in the
+logs folder. At most three `.dmp` files are kept; set
+`OHMYGAME_DISABLE_HANG_DUMP=1` to skip `.dmp` creation while keeping the
+process/thread summary. `.dmp` files stay local and are excluded from **Export
+diagnostics** ZIP archives.
+
+If the window is still present and automatic capture did not produce a dump,
+capture the affected process and UI thread's stack before restarting, when
+possible. Save the matching Windows Application Hang event (event 1002) and the
+main-module fingerprint. A heartbeat gap and an unfinished operation identify
+where to investigate. A thread stack is needed to attribute the block to a
+specific call.
 
 After building the source checkout, contributors can run
 `node scripts/test-desktop-background.mjs` to exercise window restoration and

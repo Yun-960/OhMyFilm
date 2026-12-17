@@ -11,12 +11,14 @@ const redact = createLogRedactor();
 export function recordConsole(
   log: Pick<LogWriter, "line">,
   target: Pick<Console, (typeof LEVELS)[number]> = console,
+  options: { mirrorToConsole?: boolean } = {},
 ): void {
+  const mirror = options.mirrorToConsole ?? true;
   for (const level of LEVELS) {
     const write = target[level].bind(target);
     target[level] = (...values: unknown[]) => {
       log.line(`[${level}] ${format(...values)}`);
-      write(...values);
+      if (mirror) write(...values);
     };
   }
 }
