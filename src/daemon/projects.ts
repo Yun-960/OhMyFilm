@@ -76,6 +76,10 @@ export class ProjectSettingsUnknownError extends ProjectWorkspaceError {
   readonly statusCode = 409;
 }
 
+export class ProjectRemovalLockedError extends Error {
+  readonly statusCode = 409;
+}
+
 function settingsUnknown(): ProjectSettingsUnknownError {
   return new ProjectSettingsUnknownError(`The project's ${PROJECT_SETTINGS_FILE} is missing from its folder or can't be read. Restore the file, or remove the project and open its folder again.`);
 }
@@ -492,11 +496,11 @@ export class ProjectManager {
       } catch {
         throw new ProjectWorkspaceError("The project settings are invalid");
       }
-      await rename(workspacePath, path.join(staging, "workspace"));
+      await moveDirectory(workspacePath, path.join(staging, "workspace"));
       await migrateProjectLayout(path.join(staging, "workspace"));
       this.#settings.set(id, await this.#writeProject(staging, path.join(staging, "workspace"), metadata, "pending"));
       await bindCanvasHistory(path.join(staging, "workspace"), id);
-      await rename(staging, this.#projectDirectory(id));
+      await moveDirectory(staging, this.#projectDirectory(id));
     } catch (error) {
       await rm(staging, { recursive: true, force: true });
       throw error;
@@ -523,17 +527,23 @@ export class ProjectManager {
         await removeLocalFiles(project.workspacePath);
       } else {
         const target = path.join(this.#removedDirectory, id, folderName(project.name));
+        // Clear any leftover directory from an earlier interrupted removal so rename succeeds.
+        await rm(path.dirname(target), { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
         await mkdir(path.dirname(target), { recursive: true });
         try {
-          await rename(project.workspacePath, target);
+          await moveDirectory(project.workspacePath, target);
           movedTo = target;
         } catch (error) {
+          await rm(path.dirname(target), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
           // A workspace already gone from disk leaves nothing to move to the Trash.
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          await rm(path.dirname(target), { recursive: true, force: true });
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw removalError(error);
         }
       }
-      await rm(this.#projectDirectory(id), { recursive: true, force: false });
+      try {
+        await rm(this.#projectDirectory(id), { recursive: true, force: false, maxRetries: 10, retryDelay: 150 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw removalError(error);
+      }
       this.#projects.delete(id);
       this.#settings.delete(id);
       this.onListChange?.();
@@ -555,7 +565,11 @@ export class ProjectManager {
       if (project.workspaceLocation === "external" && !registrationOnly) {
         await removeLocalFiles(project.workspacePath);
       }
-      await rm(this.#projectDirectory(id), { recursive: true, force: false });
+      try {
+        await rm(this.#projectDirectory(id), { recursive: true, force: false, maxRetries: 10, retryDelay: 150 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw removalError(error);
+      }
       this.#projects.delete(id);
       this.#settings.delete(id);
       this.onListChange?.();
@@ -1881,7 +1895,53 @@ async function importDirectory(workspacePath: string, folder: readonly string[])
 /** Removes what a folder kept for this computer, when the project leaves OhMyGame but the folder stays. */
 async function removeLocalFiles(workspacePath: string): Promise<void> {
   if (!(await realFolders(workspacePath, PROJECT_LOCAL_DIRECTORY))) return;
-  await rm(path.join(workspacePath, ...PROJECT_LOCAL_DIRECTORY.split("/")), { recursive: true, force: true });
+  try {
+    await rm(path.join(workspacePath, ...PROJECT_LOCAL_DIRECTORY.split("/")), { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  } catch (error) {
+    throw removalError(error);
+  }
+}
+
+const TRANSIENT_FILE_LOCK_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
+const FILE_LOCK_RETRY_DELAYS_MS = [50, 100, 150, 200, 300, 400, 500, 600];
+
+/** Moves a directory, retrying brief Windows locks and falling back to copy+remove on EXDEV. */
+export async function moveDirectory(
+  source: string,
+  target: string,
+  renameDir: (from: string, to: string) => Promise<void> = rename,
+): Promise<void> {
+  try {
+    await retryTransientFileLock(() => renameDir(source, target));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+    await cp(source, target, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    await rm(source, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  }
+}
+
+/** Retries brief Windows handle locks while child processes or fs.watch finish releasing a folder. */
+async function retryTransientFileLock<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const delay = FILE_LOCK_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !code || !TRANSIENT_FILE_LOCK_CODES.has(code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+function removalError(error: unknown): Error {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code && TRANSIENT_FILE_LOCK_CODES.has(code)) {
+    return new ProjectRemovalLockedError(
+      `Could not remove the project because a file or folder is in use by another program (${code}). Close any open terminals, editors, or file windows using this project and try again.`,
+    );
+  }
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 /** Where a project's cover and logo are: its `.ohmygame/` folder, so they go wherever the folder goes. */
@@ -1932,5 +1992,6 @@ function validMediaModelDefaults(value: unknown): value is MediaModelDefaults {
 
 /** A project's name as a folder name on any system. */
 function folderName(name: string): string {
-  return name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 80) || "Untitled";
+  const cleaned = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 80) || "Untitled";
+  return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(cleaned) ? `${cleaned}-project` : cleaned;
 }

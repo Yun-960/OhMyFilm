@@ -1,4 +1,4 @@
-﻿import { ElectronBrowserDriver } from "./browser-driver.js";
+import { ElectronBrowserDriver } from "./browser-driver.js";
 import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -567,10 +567,15 @@ handle("ohmygame:remove-project", async (event, projectId: unknown) => {
     headers: { authorization: `Bearer ${daemon.runtime.token}` },
   });
   if (!response.ok) {
-    const body = await response.json().catch(() => undefined) as { error?: unknown; editor?: string } | undefined;
+    const body = await response.json().catch(() => undefined) as { error?: unknown; message?: unknown; editor?: string } | undefined;
     if (response.status === 409 && body?.editor && menuLabels.closeNativeEditor)
       throw new Error(`${body.editor} — ${menuLabels.closeNativeEditor}`);
-    throw new Error(typeof body?.error === "string" ? body.error : "The project could not be removed");
+    const reason = typeof body?.message === "string" && body.message
+      ? body.message
+      : typeof body?.error === "string" && body.error
+        ? body.error
+        : "The project could not be removed";
+    throw new Error(reason);
   }
   const result = await response.json() as { movedTo?: unknown };
   if (result.movedTo === undefined) return;

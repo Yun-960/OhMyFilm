@@ -2416,15 +2416,22 @@ export class AgentManager {
     this.#flushInvalidatedProject(projectId);
   }
 
-  forgetProject(projectId: string): void {
+  async forgetProject(projectId: string): Promise<void> {
     this.#invalidatedProjects.delete(projectId);
     const prefix = `${projectId}:`;
-    for (const key of this.#sessions.keys()) {
-      if (key.startsWith(prefix)) this.#forgetConversation(key);
+    const stopping: Array<Promise<void>> = [];
+    for (const key of [...this.#sessions.keys()]) {
+      if (!key.startsWith(prefix)) continue;
+      const stopped = this.#forgetConversation(key);
+      if (stopped) stopping.push(stopped);
+    }
+    for (const [key, stopped] of this.#conversationDisposals) {
+      if (key.startsWith(prefix)) stopping.push(stopped);
     }
     for (const key of this.#agentStates.keys()) {
       if (key.startsWith(prefix)) this.#agentStates.delete(key);
     }
+    await Promise.allSettled(stopping);
   }
 
   #flushInvalidatedProject(projectId: string): void {

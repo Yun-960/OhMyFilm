@@ -93,7 +93,7 @@ import { CanvasError } from "./canvas-workspace.js";
 import { projectToolMedia } from "./canvas-assets.js";
 import { designDocumentReference } from "./canvas-design-context.js";
 import { promptContextBlock } from "./prompt-context.js";
-import { ProjectAssetError, ProjectManager, projectFolderType, ProjectWorkspaceError } from "./projects.js";
+import { ProjectAssetError, ProjectManager, ProjectRemovalLockedError, projectFolderType, ProjectWorkspaceError } from "./projects.js";
 import { ModelCatalogRefresh } from "./model-catalog-refresh.js";
 import { ModelAuthError, ModelAuthManager } from "./model-auth.js";
 import { ModelEndpointSettingsStore } from "./model-endpoint-settings.js";
@@ -3778,12 +3778,13 @@ export function createApp(options: AppOptions = {}) {
       return keep ? reply.send({ movedTo }) : reply.code(204).send();
     } catch (cause) {
       if (cause instanceof OpenEditorError) return reply.code(409).send({ error: cause.message, editor: cause.editor });
+      if (cause instanceof ProjectRemovalLockedError) return reply.code(cause.statusCode).send({ error: cause.message });
       throw cause;
     }
   });
   /** Lets go of everything the app holds for a project, before its files go. */
   async function forgetProject(project: ProjectState): Promise<void> {
-    agents.forgetProject(project.id);
+    await agents.forgetProject(project.id);
     conversations.forget(project);
     await conversationImages.removeProject(project.id);
     await canvasStore.cancelProject(project.id);
@@ -3791,6 +3792,7 @@ export function createApp(options: AppOptions = {}) {
     // A snapshot that is still being taken writes into the folder that is about to be removed.
     await checkpoints.settled(project);
     await pluginServices.closeProject(project.workspacePath).catch(() => {});
+    watchCanvas.close(project.workspacePath);
     fileWatches.close(project.workspacePath);
   }
   function removeProject(project: ProjectState, keep = false) {

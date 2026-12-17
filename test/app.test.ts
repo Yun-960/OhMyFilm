@@ -328,6 +328,69 @@ describe("daemon", () => {
     await expect(readdir(path.join(dataDirectory, "removed-projects"))).resolves.toEqual([]);
   });
 
+  it("waits for agent sessions to dispose and clears stale removed-project folders before removing a project", async () => {
+    const dataDirectory = await mkdtemp(path.join(tmpdir(), "ohmygame-project-remove-dispose-"));
+    let releaseDispose!: () => void;
+    let disposeStarted!: () => void;
+    const disposing = new Promise<void>((resolve) => { disposeStarted = resolve; });
+    let workspaceExistedDuringDispose = false;
+    const app = createApp({
+      dataDirectory,
+      createSession: async (session) => ({
+        messages: [],
+        prompt: async () => {},
+        abort: async () => {},
+        dispose: async () => {
+          disposeStarted();
+          await new Promise<void>((resolve) => { releaseDispose = resolve; });
+          workspaceExistedDuringDispose = (await readdir(session.workspacePath)).length > 0;
+        },
+        subscribe: () => () => {},
+      }),
+    });
+    apps.push(app);
+    const managed = (await app.inject({ method: "POST", url: "/projects", payload: { name: "CON" } })).json();
+    const conversation = (await app.inject({ method: "POST", url: `/projects/${managed.id}/conversations`, payload: {} })).json();
+    await app.inject({ method: "POST", url: `/projects/${managed.id}/conversations/${conversation.id}/turns`, payload: { prompt: "Hi" } });
+    await vi.waitFor(async () => {
+      const detail = (await app.inject({ method: "GET", url: `/projects/${managed.id}/conversations/${conversation.id}` })).json();
+      expect(detail.agent.status).toBe("idle");
+    });
+    // Simulate a leftover target folder from an earlier interrupted removal.
+    const staleTarget = path.join(dataDirectory, "removed-projects", managed.id, "CON-project");
+    await mkdir(staleTarget, { recursive: true });
+    await writeFile(path.join(staleTarget, "stale.txt"), "old");
+
+    const removing = app.inject({ method: "DELETE", url: `/projects/${managed.id}?keep=1` });
+    await disposing;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    releaseDispose();
+
+    const removed = await removing;
+    expect(removed.statusCode, removed.body).toBe(200);
+    expect(workspaceExistedDuringDispose).toBe(true);
+    expect(removed.json().movedTo).toBe(staleTarget);
+    expect((await app.inject({ method: "GET", url: "/projects" })).json()).toEqual([]);
+  });
+
+  it("falls back to copy and remove when moving a project directory returns EXDEV", async () => {
+    const { moveDirectory } = await import("../src/daemon/projects.js");
+    const root = await mkdtemp(path.join(tmpdir(), "ohmygame-move-exdev-"));
+    const source = path.join(root, "workspace");
+    const target = path.join(root, "removed", "Untitled film");
+    await mkdir(path.join(source, "nested"), { recursive: true });
+    await writeFile(path.join(source, "nested", "script.txt"), "scene 1\n");
+    await mkdir(path.dirname(target), { recursive: true });
+
+    await moveDirectory(source, target, async () => {
+      throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+    });
+
+    expect(await readFile(path.join(target, "nested", "script.txt"), "utf8")).toBe("scene 1\n");
+    await expect(readdir(source)).rejects.toMatchObject({ code: "ENOENT" });
+    await rm(root, { recursive: true, force: true });
+  });
+
   it("exposes workspace code and media with project provenance", async () => {
     const app = createApp({ dataDirectory: await mkdtemp(path.join(tmpdir(), "ohmygame-workspace-api-")) });
     apps.push(app);

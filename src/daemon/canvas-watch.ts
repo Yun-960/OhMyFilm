@@ -9,7 +9,7 @@ const all: CanvasSyncScope[] = ["workspace", "board", "jobs"];
 /** Share native watches between windows. Events invalidate snapshots, so a batch only needs each scope once. */
 export function createCanvasWatches() {
   const projects = new Map<string, { listeners: Set<Listener>; close: () => void }>();
-  return (workspace: string, listener: Listener) => {
+  const subscribe = (workspace: string, listener: Listener) => {
     let project = projects.get(workspace);
     if (!project) {
       const listeners = new Set<Listener>();
@@ -28,6 +28,13 @@ export function createCanvasWatches() {
       projects.delete(workspace);
     };
   };
+  subscribe.close = (workspace: string) => {
+    const project = projects.get(workspace);
+    if (!project) return;
+    project.close();
+    projects.delete(workspace);
+  };
+  return subscribe;
 }
 
 function watchWorkspace(workspace: string, notify: Listener) {
