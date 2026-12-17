@@ -125,3 +125,47 @@ export const FOCUS_TARGET_SCRIPT = `(target) => { ${TARGET_HELPERS}
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) element.select();
   return true;
 }`;
+
+export const WAIT_CONDITION_SCRIPT = `(condition) => { ${TARGET_HELPERS}
+  let matched = true;
+  if (condition.selector) {
+    try {
+      matched = matched && deepQueryAll(condition.selector).some(isVisible);
+    } catch {
+      return false;
+    }
+  }
+  if (condition.text) {
+    matched = matched && visibleText().includes(condition.text);
+  }
+  return condition.state === "hidden" ? !matched : matched;
+}`;
+
+export const FIND_FILE_INPUT_SCRIPT = `(target) => { ${TARGET_HELPERS}
+  const isFileInput = (el) => el instanceof HTMLInputElement && el.type === "file" && !el.disabled;
+  if (target.selector) {
+    try {
+      const all = deepQueryAll(target.selector);
+      const direct = all.find(isFileInput);
+      if (direct) return direct;
+      for (const el of all) {
+        const nested = el.querySelector?.('input[type="file"]');
+        if (isFileInput(nested)) return nested;
+      }
+    } catch {
+      return null;
+    }
+  }
+  const el = findTarget(target);
+  if (isFileInput(el)) return el;
+  if (el instanceof HTMLLabelElement && el.control && isFileInput(el.control)) return el.control;
+  const inside = el?.querySelector?.('input[type="file"]');
+  if (isFileInput(inside)) return inside;
+  if (target.text) {
+    const label = deepQueryAll("label").find((item) => (item.innerText || item.textContent || "").trim().includes(target.text));
+    if (label?.control && isFileInput(label.control)) return label.control;
+    const labelInput = label?.querySelector?.('input[type="file"]');
+    if (isFileInput(labelInput)) return labelInput;
+  }
+  return null;
+}`;

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { WorkspaceFile } from "../shared/contracts.js";
 import {
   FILM_STAGE_AXES, FILM_STAGE_COORDINATE_LIMIT, FILM_STAGE_FOCAL_LENGTHS, FILM_STAGE_MAX_CAMERA_KEYS, FILM_STAGE_MAX_OBJECTS,
-  FILM_STAGE_PRIMITIVES, FILM_STAGE_SCALE, composeShotStage, isStageCameraTrack, sampleStageCamera,
-  type FilmStage, type StageCameraKey, type StageObject, type StageObjectOverride, type StagePoint, type StagePrimitive,
+  FILM_STAGE_PRIMITIVES, FILM_STAGE_SCALE, composeShotStageAt, isStageCameraTrack, sampleStageCamera,
+  type FilmStage, type StageCameraKey, type StageObject, type StageObjectOverride, type StageObjectTrack, type StagePoint, type StagePrimitive,
 } from "../shared/film-stage.js";
 import type { FilmStageView } from "./film-stage-webgl.js";
+import type { FilmStageControlInput, FilmStageController } from "./editor-control-types.js";
 import { FilmStageLibrary, type StageLibraryChoice } from "./film-stage-library.js";
 import { t } from "./i18n.js";
 import { Alert, Button, Field, Input, Loading } from "./ui/index.js";
@@ -30,6 +31,7 @@ interface FilmStageEditorProps {
   modelVersions?: ReadonlyMap<string, number>;
   stage?: FilmStage;
   shotOverrides?: StageObjectOverride[];
+  objectTracks?: StageObjectTrack[];
   cameraTrack?: StageCameraKey[];
   duration: number;
   active: boolean;
@@ -41,9 +43,10 @@ interface FilmStageEditorProps {
   onCapture: (capture: () => Promise<Blob>) => void;
   onExportClip: (render: (signal: AbortSignal) => Promise<Blob>) => void;
   onSelectionChange?: (selection: FilmStageSelection) => void;
+  onControllerReady?: (controller: FilmStageController | undefined) => void;
 }
 
-export function FilmStageEditor({ projectId, models, assetsLoading, modelReset = 0, modelVersions, stage, shotOverrides = NO_OVERRIDES, cameraTrack, duration, active, atCapacity, onStageChange, onShotOverridesChange, onTrackChange, onPlaceModel, onCapture, onExportClip, onSelectionChange }: FilmStageEditorProps) {
+export function FilmStageEditor({ projectId, models, assetsLoading, modelReset = 0, modelVersions, stage, shotOverrides = NO_OVERRIDES, objectTracks, cameraTrack, duration, active, atCapacity, onStageChange, onShotOverridesChange, onTrackChange, onPlaceModel, onCapture, onExportClip, onSelectionChange, onControllerReady }: FilmStageEditorProps) {
   const objects = stage?.objects ?? NO_OBJECTS;
   const track = cameraTrack ?? NO_KEYS;
   const host = useRef<HTMLDivElement>(null);
@@ -54,12 +57,17 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   const [scope, setScope] = useState<"scene" | "shot">();
   const shotScope = scope === undefined ? shotOverrides.length > 0 : scope === "shot";
   const displayedOverrides = shotScope ? shotOverrides : undefined;
-  const visibleObjects = useMemo(() => stage ? composeShotStage(stage, displayedOverrides).objects : NO_OBJECTS, [stage, displayedOverrides]);
   const [newSource, setNewSource] = useState<StagePrimitive>("person");
   const libraryId = useId();
   const [frame, setFrame] = useState(0);
   const [preview, setPreview] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const activeObjectTracks = shotScope || preview || playing ? objectTracks : undefined;
+  const visibleObjects = useMemo(
+    () => stage ? composeShotStageAt(stage, displayedOverrides, activeObjectTracks, frame).objects : NO_OBJECTS,
+    [stage, displayedOverrides, activeObjectTracks, frame],
+  );
+  const hasObjectMotion = Boolean(objectTracks?.some((item) => item.keys.length >= 2));
   const playingFrom = useRef(0);
   const [assets, setAssets] = useState<Record<string, AssetState>>({});
   const [modelRetries, setModelRetries] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -81,6 +89,54 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   useEffect(() => {
     onSelectionChange?.({ selectedObjectId, viewportMode: preview ? "shot" : "overview" });
   }, [onSelectionChange, preview, selectedObjectId]);
+  const latestStage = useRef({ selectedObjectId, preview, frame, playing, objects, visibleObjects, view, track });
+  latestStage.current = { selectedObjectId, preview, frame, playing, objects, visibleObjects, view, track };
+  useEffect(() => {
+    if (!onControllerReady) return;
+    const apply = (input: FilmStageControlInput, frameObject: boolean) => {
+      const current = latestStage.current;
+      if (input.objectId !== undefined) {
+        if (!current.objects.some((item) => item.id === input.objectId)) {
+          throw new Error(`3D stage object not found: ${input.objectId}`);
+        }
+        setSelected(input.objectId);
+      }
+      if (input.frame !== undefined) {
+        const clamped = Math.max(0, Math.min(1, input.frame));
+        setFrame(clamped);
+        setPlaying(false);
+      }
+      if (input.viewportMode !== undefined) {
+        setPlaying(false);
+        setPreview(input.viewportMode === "shot");
+      }
+      if (frameObject && input.viewportMode !== "shot") {
+        const targetId = input.objectId ?? current.selectedObjectId;
+        const prop = targetId ? current.visibleObjects.find((item) => item.id === targetId) : undefined;
+        if (prop && current.view) {
+          setPreview(false);
+          setPlaying(false);
+          const dist = Math.max(2.5, Math.min(18, prop.scale * 3.5));
+          current.view.setView({
+            position: { x: prop.position.x + dist * 0.75, y: prop.position.y + dist * 0.55, z: prop.position.z + dist },
+            target: { x: prop.position.x, y: prop.position.y + 0.9, z: prop.position.z },
+            focalLength: 35,
+          }, true);
+        }
+      }
+    };
+    onControllerReady({
+      getState: () => ({
+        selectedObjectId: latestStage.current.selectedObjectId,
+        viewportMode: latestStage.current.preview ? "shot" : "overview",
+        frame: latestStage.current.frame,
+        playing: latestStage.current.playing,
+      }),
+      select: (input) => apply(input, false),
+      focus: (input) => apply(input, true),
+    });
+    return () => onControllerReady(undefined);
+  }, [onControllerReady]);
 
   useEffect(() => {
     if (!opened) return;
@@ -241,7 +297,11 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
         <Button size="sm" aria-pressed={preview} disabled={!track.length} onClick={() => scrub(frame)}>{t("filmWorkspace.stage.cameraView")}</Button>
         <Button size="sm" disabled={!canCapture} onClick={capture}>{t("filmWorkspace.stage.capture")}</Button>
         <Button size="sm" disabled={!canCapture || !track.length} onClick={() => {
-          if (view) onExportClip((signal) => view.encodeClip(track, duration, signal));
+          if (view) {
+            onExportClip((signal) => objectTracks?.length
+              ? view.encodeClip(track, duration, signal, objectTracks)
+              : view.encodeClip(track, duration, signal));
+          }
         }}>{t("filmWorkspace.stage.exportClip")}</Button>
         <Button size="sm" aria-controls={libraryId} onClick={() => {
           const library = document.getElementById(libraryId);
@@ -299,7 +359,7 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
         }} />}</Field>
         <div className="film-stage-actions">
           <Button size="sm" disabled={!view || playing || track.length >= FILM_STAGE_MAX_CAMERA_KEYS && !activeKey} onClick={saveKey}>{t(activeKey ? "filmWorkspace.stage.replaceKey" : "filmWorkspace.stage.addKey")}</Button>
-          <Button size="sm" disabled={!view || track.length < 2} onClick={play}>{t(playing ? "filmWorkspace.stage.pause" : "filmWorkspace.stage.play")}</Button>
+          <Button size="sm" disabled={!view || (track.length < 2 && !hasObjectMotion)} onClick={play}>{t(playing ? "filmWorkspace.stage.pause" : "filmWorkspace.stage.play")}</Button>
           {activeKey ? <Button size="sm" variant="ghost" disabled={playing} onClick={() => {
             const remaining = track.filter((key) => key.at !== activeKey.at);
             if (editTrack(remaining) && !remaining.length) orbit();

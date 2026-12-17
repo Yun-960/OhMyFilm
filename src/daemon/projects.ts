@@ -12,7 +12,7 @@ import type { MediaModelDefaults, ProjectAppearance, PreviewViewport, ProjectCov
 import { defaultProjectName } from "../shared/project-names.js";
 import { buildsWebPreview, isProjectType, isWebRuntimeProjectType, PLUGIN_PROJECT_KINDS, projectEngaged, supportsWebPreview } from "../shared/project-runtime.js";
 import { deleteAssetMetadata, readAssetMetadata, renameAssetMetadata, writeAssetMetadata } from "./asset-metadata.js";
-import { getWorkspaceMedia, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, resolveWorkspaceDirectory, resolveWorkspaceEntry, workspaceTextRevision } from "./workspace.js";
+import { getWorkspaceMedia, MAX_LARGE_TEXT_FILE_BYTES, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, readWorkspaceFullText, resolveWorkspaceDirectory, resolveWorkspaceEntry, workspaceTextRevision } from "./workspace.js";
 import { replaceFile } from "./replace-file.js";
 import { legacyLibrary, type LegacyLibrary } from "./legacy-story-assets.js";
 import { isProjectPackageManager } from "./package-manager.js";
@@ -916,6 +916,111 @@ export class ProjectManager {
       } finally {
         await rm(temporary, { force: true });
       }
+    });
+  }
+
+  /**
+   * Applies an in-memory text transformation to a UTF-8 workspace file up to `MAX_LARGE_TEXT_FILE_BYTES`
+   * using optimistic revision locking and atomic replacement.
+   */
+  async patchWorkspaceText(
+    id: string,
+    entryPath: string,
+    revision: string,
+    apply: (current: string) => string,
+  ): Promise<{ path: string; revision: string; bytes: number; lines: number }> {
+    const project = this.#projects.get(id);
+    if (!project) throw new ProjectAssetError("Project not found", 404);
+    assertEditableWorkspacePath(entryPath);
+    return this.#mutateWorkspace(id, async () => {
+      const source = await resolveWorkspaceEntry(project.workspacePath, entryPath);
+      assertEditableWorkspacePath(source.relativePath);
+      const current = await readWorkspaceFullText(project.workspacePath, source.relativePath);
+      if (current.tooLarge) {
+        throw new ProjectAssetError(`Patching supports UTF-8 text files up to ${Math.round(MAX_LARGE_TEXT_FILE_BYTES / (1024 * 1024))} MiB`, 400);
+      }
+      if (current.binary || current.content === undefined || current.revision !== revision) {
+        throw new ProjectAssetError("File changed since it was read. Read it again before patching", 409);
+      }
+      const next = apply(current.content);
+      const bytes = Buffer.from(next);
+      if (next.includes("\0") || bytes.length > MAX_LARGE_TEXT_FILE_BYTES || bytes.toString() !== next) {
+        throw new ProjectAssetError(`Patched text must be valid UTF-8 up to ${Math.round(MAX_LARGE_TEXT_FILE_BYTES / (1024 * 1024))} MiB`, 400);
+      }
+      const temporary = path.join(path.dirname(source.absolutePath), `.ohmyfilm-write-${randomUUID()}.tmp`);
+      try {
+        await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+        if (current.content !== next) {
+          await chmod(temporary, (await lstat(source.absolutePath)).mode & 0o777);
+          await replaceFile(temporary, source.absolutePath);
+          await this.touch(id);
+        }
+        return {
+          path: source.relativePath,
+          revision: workspaceTextRevision(next),
+          bytes: bytes.length,
+          lines: next === "" ? 0 : next.split(/\r?\n/).length,
+        };
+      } finally {
+        await rm(temporary, { force: true });
+      }
+    });
+  }
+
+  /**
+   * Moves an existing file or folder into another directory inside the project workspace,
+   * creating the target directory if needed and keeping Canvas/asset metadata paths in sync.
+   */
+  async moveWorkspaceEntry(
+    id: string,
+    entryPath: string,
+    targetDirectory: string,
+    precondition?: WorkspaceEntryPrecondition,
+  ): Promise<string> {
+    const project = this.#projects.get(id);
+    if (!project) throw new ProjectAssetError("Project not found", 404);
+    assertEditableWorkspacePath(entryPath);
+    const normalizedDir = targetDirectory.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+    if (normalizedDir) {
+      assertEditableWorkspacePath(normalizedDir);
+      for (const segment of normalizedDir.split("/")) workspaceEntryName(segment);
+    }
+    return this.#mutateWorkspace(id, async () => {
+      const source = await resolveWorkspaceEntry(project.workspacePath, entryPath);
+      assertEditableWorkspacePath(source.relativePath);
+      const baseName = path.basename(source.relativePath);
+      const movedPath = normalizedDir ? path.posix.join(normalizedDir, baseName) : baseName;
+      assertEditableWorkspacePath(movedPath);
+      if (movedPath === source.relativePath) return source.relativePath;
+      if (movedPath.startsWith(`${source.relativePath}/`)) {
+        throw new ProjectAssetError("Cannot move a folder inside itself", 400);
+      }
+      await precondition?.(source);
+      const root = await realpath(project.workspacePath);
+      let destinationDir = root;
+      if (normalizedDir) {
+        const candidateDir = path.resolve(root, ...normalizedDir.split("/"));
+        await mkdir(candidateDir, { recursive: true });
+        destinationDir = await resolveWorkspaceDirectory(project.workspacePath, normalizedDir);
+      }
+      const destination = path.join(destinationDir, baseName);
+      try {
+        await lstat(destination);
+        throw new ProjectAssetError(`Destination already exists: ${movedPath}`, 409);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+      }
+      await rename(source.absolutePath, destination);
+      try {
+        await renameCanvasAssetPaths(project.workspacePath, source.relativePath, movedPath);
+        await this.#writeAssetMetadata(id, () => renameAssetMetadata(project.workspacePath, source.relativePath, movedPath));
+      } catch (cause) {
+        await rename(destination, source.absolutePath);
+        await renameCanvasAssetPaths(project.workspacePath, movedPath, source.relativePath);
+        throw cause;
+      }
+      await this.touch(id);
+      return movedPath;
     });
   }
 

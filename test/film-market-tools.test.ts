@@ -120,6 +120,52 @@ describe("Toonflow marketplace film tools", () => {
     const metadata = await readFilmVideoInfo(path.join(dir, (joined.details as { path: string }).path));
     expect(metadata.duration).toBeCloseTo(1);
     expect(metadata.hasAudio).toBe(true);
+    expect(metadata.fps).toBeCloseTo(30, 0);
+  }), 60_000);
+
+  it("preserves source 24fps in join_film_clips and mixes multi-track audio losslessly with mix_film_audio", async () => withWorkspace(async (project, media) => {
+    const dir = project.workspacePath;
+    const ffmpeg = ffmpegExecutable();
+    await execute(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=navy:s=160x90:d=1:r=24",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "clip24a.mp4")]);
+    await execute(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=teal:s=160x90:d=1:r=24",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "clip24b.mp4")]);
+    await execute(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5", path.join(dir, "bgm.wav")]);
+    await execute(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=880:duration=0.6", path.join(dir, "narration.wav")]);
+
+    const tools = createFilmEditTools(project, media);
+    const inspected = await call(tools, "inspect_film_video", { path: "clip24a.mp4" });
+    expect((inspected.details as { fps?: number }).fps).toBeCloseTo(24, 0);
+
+    const joined = await call(tools, "join_film_clips", {
+      clips: [{ path: "clip24a.mp4" }, { path: "clip24b.mp4" }],
+      fps: "source",
+      width: 320,
+      height: 180,
+    });
+    const joinedPath = (joined.details as { path: string; fps: number; width: number; height: number }).path;
+    expect(joined.details).toMatchObject({ width: 320, height: 180, clipCount: 2 });
+    expect((joined.details as { fps: number }).fps).toBeCloseTo(24, 0);
+    const joinedInfo = await readFilmVideoInfo(path.join(dir, joinedPath));
+    expect(joinedInfo.width).toBe(320);
+    expect(joinedInfo.height).toBe(180);
+    expect(joinedInfo.fps).toBeCloseTo(24, 0);
+    expect(joinedInfo.duration).toBeCloseTo(2, 1);
+
+    const mixed = await call(tools, "mix_film_audio", {
+      path: joinedPath,
+      videoVolume: 0,
+      audioTracks: [
+        { path: "bgm.wav", startSeconds: 0, volume: 0.4, fadeInSeconds: 0.2, fadeOutSeconds: 0.3 },
+        { path: "narration.wav", startSeconds: 0.5, trimStartSeconds: 0.1, trimEndSeconds: 0.5, volume: 1 },
+      ],
+    });
+    const mixedPath = (mixed.details as { path: string; trackCount: number }).path;
+    expect(mixed.details).toMatchObject({ width: 320, height: 180, hasAudio: true, trackCount: 2 });
+    const mixedInfo = await readFilmVideoInfo(path.join(dir, mixedPath));
+    expect(mixedInfo.fps).toBeCloseTo(24, 0);
+    expect(mixedInfo.hasAudio).toBe(true);
+    expect(mixedInfo.duration).toBeCloseTo(2, 1);
   }), 60_000);
 
   it("inspects a generated Canvas video, then trims time and crops picture in separate files", async () => withWorkspace(async (project, media) => {

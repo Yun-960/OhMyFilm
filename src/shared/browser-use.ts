@@ -1,9 +1,31 @@
 import type { BrowserState } from "./browser.js";
-import type { PlaytestAction, PlaytestElement } from "./playtest.js";
+import type { PlaytestAction, PlaytestElement, PlaytestTarget } from "./playtest.js";
+
+export type BrowserSemanticTarget = Exclude<PlaytestTarget, { x: number; y: number }>;
 
 export type BrowserAction =
   | Extract<PlaytestAction, { type: "click" | "type" | "press" | "wait" }>
-  | { type: "scroll"; x: number; y: number; deltaX?: number; deltaY: number };
+  | { type: "scroll"; x: number; y: number; deltaX?: number; deltaY: number }
+  | {
+    type: "wait_for";
+    text?: string;
+    selector?: string;
+    state?: "visible" | "hidden";
+    timeoutMs?: number;
+  }
+  | {
+    type: "drag";
+    from: PlaytestTarget;
+    to: PlaytestTarget;
+    steps?: number;
+  }
+  | {
+    type: "upload";
+    target: BrowserSemanticTarget;
+    paths: string[];
+    /** Canonical workspace-contained absolute file paths resolved by the daemon before IPC. */
+    resolvedPaths?: string[];
+  };
 export const BROWSER_USE_OPERATIONS = [
   "tabs", "open", "select", "navigate", "back", "forward", "reload", "stop",
   "read", "act", "capture", "close", "download", "downloads",

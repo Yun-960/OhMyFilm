@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import type { WebContents } from "electron";
 import type {
   BrowserDriver,
@@ -5,14 +6,17 @@ import type {
   BrowserUseRequest,
   BrowserUseResult,
 } from "../shared/browser-use.js";
+import type { PlaytestTarget } from "../shared/playtest.js";
 import { isBrowserUrl } from "../shared/browser.js";
 import type { BrowserViews } from "./browser-views.js";
 import {
   abortableDelay,
+  FIND_FILE_INPUT_SCRIPT,
   FOCUS_TARGET_SCRIPT,
   keyboardEvent,
   TARGET_HELPERS,
   TARGET_POINT_SCRIPT,
+  WAIT_CONDITION_SCRIPT,
 } from "./page-input.js";
 
 const INSPECT = `(() => { ${TARGET_HELPERS}
@@ -129,26 +133,31 @@ export class ElectronBrowserDriver implements BrowserDriver {
         const debuggerApi = contents.debugger;
         const send = (method: string, params: Record<string, unknown>) =>
           cancellable(debuggerApi.sendCommand(method, params), cancellation);
+        const resolvePoint = async (target: PlaytestTarget): Promise<{ x: number; y: number }> => {
+          const point =
+            "x" in target
+              ? target
+              : await cancellable(
+                  contents.executeJavaScript(
+                    `(${TARGET_POINT_SCRIPT})(${JSON.stringify(target)})`,
+                    true,
+                  ),
+                  cancellation,
+                );
+          if (!point) {
+            throw new Error(
+              "The target was not found; read the page again or use screenshot coordinates",
+            );
+          }
+          return point;
+        };
         const owned = !debuggerApi.isAttached();
         if (owned) debuggerApi.attach("1.3");
         try {
           for (const action of input.actions) {
             check();
             if (action.type === "click") {
-              const point =
-                "x" in action.target
-                  ? action.target
-                  : await cancellable(
-                      contents.executeJavaScript(
-                        `(${TARGET_POINT_SCRIPT})(${JSON.stringify(action.target)})`,
-                        true,
-                      ),
-                      cancellation,
-                    );
-              if (!point)
-                throw new Error(
-                  "The target was not found; read the page again or use screenshot coordinates",
-                );
+              const point = await resolvePoint(action.target);
               await send("Input.dispatchMouseEvent", {
                 type: "mouseMoved",
                 ...point,
@@ -168,6 +177,111 @@ export class ElectronBrowserDriver implements BrowserDriver {
                   button: "left",
                   clickCount: 1,
                 });
+              }
+            } else if (action.type === "drag") {
+              const from = await resolvePoint(action.from);
+              const to = await resolvePoint(action.to);
+              const steps = Math.max(2, Math.min(30, Math.round(action.steps ?? 10)));
+              let current = from;
+              await send("Input.dispatchMouseEvent", {
+                type: "mouseMoved",
+                x: from.x,
+                y: from.y,
+              });
+              check();
+              try {
+                await send("Input.dispatchMouseEvent", {
+                  type: "mousePressed",
+                  x: from.x,
+                  y: from.y,
+                  button: "left",
+                  clickCount: 1,
+                });
+                for (let step = 1; step <= steps; step += 1) {
+                  check();
+                  const t = step / steps;
+                  current = {
+                    x: from.x + (to.x - from.x) * t,
+                    y: from.y + (to.y - from.y) * t,
+                  };
+                  await send("Input.dispatchMouseEvent", {
+                    type: "mouseMoved",
+                    x: current.x,
+                    y: current.y,
+                    button: "left",
+                    buttons: 1,
+                  });
+                  await abortableDelay(16, cancellation);
+                }
+              } finally {
+                await release("Input.dispatchMouseEvent", {
+                  type: "mouseReleased",
+                  x: current.x,
+                  y: current.y,
+                  button: "left",
+                  clickCount: 1,
+                });
+              }
+            } else if (action.type === "upload") {
+              const files = action.resolvedPaths;
+              if (!files?.length || files.length > 10) {
+                throw new Error("Upload requires 1 to 10 validated workspace files");
+              }
+              for (const filePath of files) {
+                const info = await lstat(filePath).catch(() => undefined);
+                if (!info?.isFile()) {
+                  throw new Error("Upload file is unavailable or not a regular file");
+                }
+              }
+              await send("DOM.getDocument", { depth: 0 });
+              const evaluated = (await send("Runtime.evaluate", {
+                expression: `(${FIND_FILE_INPUT_SCRIPT})(${JSON.stringify(action.target)})`,
+                returnByValue: false,
+              })) as { result?: { objectId?: string; subtype?: string } };
+              const objectId = evaluated.result?.subtype === "null" ? undefined : evaluated.result?.objectId;
+              if (!objectId) {
+                throw new Error(
+                  "The file input target was not found or is disabled; target an <input type=\"file\"> selector or its label",
+                );
+              }
+              try {
+                const requested = (await send("DOM.requestNode", { objectId })) as { nodeId?: number };
+                if (!requested.nodeId) {
+                  throw new Error("Could not resolve DOM node for file input");
+                }
+                check();
+                await send("DOM.setFileInputFiles", { nodeId: requested.nodeId, files });
+              } finally {
+                await send("Runtime.releaseObject", { objectId }).catch(() => {});
+              }
+            } else if (action.type === "wait_for") {
+              if (!action.text && !action.selector) {
+                throw new Error("wait_for requires text or selector");
+              }
+              const state = action.state ?? "visible";
+              const timeoutMs = Math.max(100, Math.min(15_000, action.timeoutMs ?? 10_000));
+              const deadline = Date.now() + timeoutMs;
+              const conditionJson = JSON.stringify({
+                ...(action.selector ? { selector: action.selector } : {}),
+                ...(action.text ? { text: action.text } : {}),
+                state,
+              });
+              let satisfied = false;
+              while (true) {
+                check();
+                satisfied = Boolean(
+                  await cancellable(
+                    contents.executeJavaScript(`(${WAIT_CONDITION_SCRIPT})(${conditionJson})`, true),
+                    cancellation,
+                  ),
+                );
+                if (satisfied) break;
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) break;
+                await abortableDelay(Math.min(100, remaining), cancellation);
+              }
+              if (!satisfied) {
+                throw new Error(`Timed out waiting for browser condition (${state}) after ${timeoutMs}ms`);
               }
             } else if (action.type === "type") {
               const focused = await cancellable(

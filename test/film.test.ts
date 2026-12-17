@@ -11,6 +11,7 @@ import { registerFilmRoutes } from "../src/daemon/film-routes.js";
 import { FilmStageLibrary } from "../src/daemon/film-stage-library.js";
 import { createFilmStageTools } from "../src/daemon/film-stage-tools.js";
 import { FilmStore } from "../src/daemon/film-store.js";
+import { readFilmVideoInfo } from "../src/daemon/film-video.js";
 import { inspectMediaTaskJournal, mediaTaskJournal } from "../src/daemon/media-task-journal.js";
 import { ffmpegExecutable } from "../src/daemon/media-tools.js";
 import type { ProjectManager } from "../src/daemon/projects.js";
@@ -18,7 +19,7 @@ import { excludedFromProjectArchive } from "../src/daemon/project-archive.js";
 import type { TextAnswer, TextModel, TextModels } from "../src/daemon/text-models.js";
 import type { FilmStoryboardDraft } from "../src/shared/film-storyboard.js";
 import { emptyFilm, FILM_FILE, type FilmDocument } from "../src/shared/film.js";
-import { composeShotStage, DEFAULT_STAGE_CAMERA, sampleStageCamera, type StageObject } from "../src/shared/film-stage.js";
+import { composeShotStage, composeShotStageAt, DEFAULT_STAGE_CAMERA, sampleStageCamera, type StageObject } from "../src/shared/film-stage.js";
 import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../src/shared/film-stage-operation.js";
 import type { PrevisRender } from "../src/shared/previs-render.js";
 
@@ -972,5 +973,190 @@ describe("film projects", () => {
       start: 0.5, end: 1.5, hasAudio: false, timecodesSeconds: [0.6, 1, 1.4] }) });
     expect(response.content.slice(1)).toEqual(Array.from({ length: 3 }, () => ({ type: "image", mimeType: "image/jpeg", data: expect.stringMatching(/^\/9j\//) })));
     expect(await store.read("film")).toEqual(withReference);
+  });
+
+  it("updates a single shot incrementally, sets global timeline audio tracks, and exports at source 24fps", async () => {
+    const ffmpeg = (args: string[]) => exec(ffmpegExecutable(), ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...args], { cwd: workspace });
+    await ffmpeg(["-f", "lavfi", "-i", "color=green:size=160x90:rate=24", "-t", "1", "-c:v", "libx264", "take24.mp4"]);
+    await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=520", "-t", "0.8", "narration.wav"]);
+    const body = plan();
+    body.shots.push({ ...body.shots[0]!, id: "shot-two", title: "Second", prompt: "Second prompt" });
+    const saved = await store.save("film", body);
+    const attached = await store.attach("film", { revision: saved.revision, shotId: "shot-one", path: "take24.mp4" });
+    const attached2 = await store.attach("film", { revision: attached.revision, shotId: "shot-two", path: "take24.mp4" });
+
+    const tools = createFilmAgentTools("film", store, workspace);
+    const callTool = async <T>(name: string, args: object) => {
+      const res = await tools.find((tool) => tool.name === name)!.execute("test", args, undefined, undefined, {} as never);
+      const block = res.content[0];
+      if (block?.type !== "text") throw new Error("Expected JSON text result");
+      return JSON.parse(block.text) as T;
+    };
+
+    const updatedShot = await callTool<{ revision: number; shot: FilmDocument["shots"][number]; index: number }>("update_film_shot", {
+      revision: attached2.revision,
+      shotId: "shot-two",
+      title: "Opening beat",
+      prompt: "Revised opening prompt",
+      subtitle: "Intro line",
+      audioOffsetSeconds: 0.25,
+      insertAtIndex: 0,
+    });
+    expect(updatedShot.index).toBe(0);
+    expect(updatedShot.shot).toMatchObject({ id: "shot-two", title: "Opening beat", prompt: "Revised opening prompt", subtitle: "Intro line", audioOffsetSeconds: 0.25 });
+    expect((await store.read("film")).shots.map((s) => s.id)).toEqual(["shot-two", "shot-one"]);
+
+    const withTracks = await callTool<{ revision: number; audioTracks: NonNullable<FilmDocument["audioTracks"]> }>("set_film_audio_tracks", {
+      revision: updatedShot.revision,
+      audioTracks: [{ id: "narration-1", path: "narration.wav", startSeconds: 0.3, volume: 0.85, fadeInSeconds: 0.1, fadeOutSeconds: 0.1 }],
+    });
+    expect(withTracks.audioTracks).toMatchObject([{ id: "narration-1", path: "narration.wav", startSeconds: 0.3, volume: 0.85 }]);
+
+    const exported = await callTool<{ path: string; width: number; height: number; fps: number }>("export_film", {
+      revision: withTracks.revision,
+      fps: "source",
+      width: 320,
+      height: 180,
+    });
+    expect(exported).toMatchObject({ width: 320, height: 180 });
+    expect(exported.fps).toBeCloseTo(24, 0);
+    const info = await readFilmVideoInfo(path.join(workspace, exported.path));
+    expect(info.width).toBe(320);
+    expect(info.height).toBe(180);
+    expect(info.fps).toBeCloseTo(24, 0);
+    expect(info.hasAudio).toBe(true);
+  }, 30_000);
+
+  it("supports articulated person poses, lookAt orientation, objectTracks animation, and spatial inspection", async () => {
+    const saved = await store.save("film", plan());
+    const renderMock = vi.fn<PrevisRender>(async (request) => {
+      if (request.clip) {
+        return { images: [], clip: { mediaType: "video/mp4", data: Buffer.from("mp4-data").toString("base64") } };
+      }
+      return { images: request.views.map(() => Buffer.from("jpg").toString("base64")) };
+    });
+    const tools = [
+      ...createFilmAgentTools("film", store, workspace),
+      ...createFilmStageTools("film", store, stageLibrary, renderMock),
+    ];
+    const callTool = async <T>(name: string, args: object) => {
+      const tool = tools.find((item) => item.name === name);
+      if (!tool) throw new Error(`Tool ${name} not registered`);
+      const res = await tool.execute("stage-test", args, undefined, undefined, {} as never);
+      const block = res.content[0];
+      if (block?.type !== "text") throw new Error("Expected JSON text result");
+      return JSON.parse(block.text) as T;
+    };
+
+    const withStage = await callTool<{ revision: number }>("save_film_previs", {
+      revision: saved.revision,
+      sceneId: "scene-one",
+      stage: {
+        version: 1,
+        overview: DEFAULT_STAGE_CAMERA,
+        objects: [
+          { id: "room", name: "Room Shell", kind: "block", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#666666", size: { x: 12, y: 4, z: 12 } },
+          { id: "actor-a", name: "Actor A", kind: "person", position: { x: -2, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#84a8d3", pose: "standing" },
+          { id: "actor-b", name: "Actor B", kind: "person", position: { x: 2, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#d29e86", pose: "sitting" },
+          { id: "pillar", name: "Pillar", kind: "block", position: { x: 0, y: 0, z: 2.5 }, yaw: 0, scale: 1, color: "#998877", size: { x: 0.7, y: 3, z: 0.7 } },
+          { id: "crate", name: "Crate", kind: "block", position: { x: 2.1, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#aa8855", size: { x: 0.8, y: 0.8, z: 0.8 } },
+        ],
+      },
+      shotTracks: [{
+        shotId: "shot-one",
+        cameraTrack: [{ at: 0, position: { x: 0, y: 1.56, z: 5 }, target: { x: 0, y: 1.4, z: 0 }, focalLength: 35 }],
+      }],
+    });
+
+    // Reject pose on non-person objects.
+    await expect(callTool("edit_stage_objects", {
+      revision: withStage.revision,
+      sceneId: "scene-one",
+      operations: [{ action: "update", objectId: "pillar", pose: "sitting" }],
+    })).rejects.toThrow(/person/i);
+
+    // Orient actor-a toward actor-b with pose & headPitch, while leaving actor-b facing away (+Z, yaw=0).
+    const edited = await callTool<{ revision: number }>("edit_stage_objects", {
+      revision: withStage.revision,
+      sceneId: "scene-one",
+      operations: [{
+        action: "update",
+        objectId: "actor-a",
+        pose: "pointing",
+        lookAt: { objectId: "actor-b", includeHeadPitch: true },
+      }],
+    });
+    const afterEdit = await store.read("film");
+    const actorA = afterEdit.scenes[0]!.stage!.objects.find((item) => item.id === "actor-a")!;
+    expect(actorA.pose).toBe("pointing");
+    expect(actorA.yaw).toBeCloseTo(90, 1);
+    expect(actorA.headPitch).toBeGreaterThan(0); // actor-b is sitting (lower eye height), so actor-a tilts head slightly down
+
+    // Animate actor-a walking toward z=1 while tracking actor-b across the shot.
+    const withTracks = await callTool<{ revision: number; objectTracks: NonNullable<FilmDocument["shots"][number]["objectTracks"]> }>("set_shot_object_tracks", {
+      revision: edited.revision,
+      shotId: "shot-one",
+      tracks: [{
+        objectId: "actor-a",
+        keys: [
+          { at: 0, position: { x: -2, y: 0, z: 0 }, pose: "walking", lookAt: { objectId: "actor-b" } },
+          { at: 1, position: { x: -2, y: 0, z: 2 }, pose: "standing", lookAt: { objectId: "actor-b" } },
+        ],
+      }],
+    });
+    expect(withTracks.objectTracks).toHaveLength(1);
+    const mid = composeShotStageAt(afterEdit.scenes[0]!.stage!, undefined, withTracks.objectTracks, 0.5);
+    const midA = mid.objects.find((item) => item.id === "actor-a")!;
+    expect(midA.position.z).toBeCloseTo(1, 3);
+    expect(midA.yaw).toBeGreaterThan(90);
+
+    // Spatial inspection: distinguishes room containment vs crate/actor-b overlap, camera occlusion by pillar, and sightlines.
+    const spatial = await callTool<{
+      overlaps: Array<{ objectA: { objectId: string }; objectB: { objectId: string }; overlapDepthMeters: number }>;
+      containments: Array<{ container: { objectId: string }; inside: { objectId: string } }>;
+      cameraVisibility: Array<{ objectId: string; inFrame: boolean; occludedBy: Array<{ objectId: string }> }>;
+      sightlines: Array<{ from: { objectId: string }; to: { objectId: string }; lookingAtTarget: boolean; angleErrorDegrees: number }>;
+    }>("inspect_stage_spatial", {
+      sceneId: "scene-one",
+      shotId: "shot-one",
+      frame: 0,
+      camera: { position: { x: 0, y: 1.56, z: 5 }, target: { x: 0, y: 1.56, z: 0 }, focalLength: 24 },
+    });
+    expect(spatial.containments.some((c) => c.container.objectId === "room" && c.inside.objectId === "actor-a")).toBe(true);
+    expect(spatial.overlaps.some((o) => o.objectA.objectId === "room" || o.objectB.objectId === "room")).toBe(false);
+    expect(spatial.overlaps.some((o) =>
+      (o.objectA.objectId === "actor-b" && o.objectB.objectId === "crate")
+      || (o.objectA.objectId === "crate" && o.objectB.objectId === "actor-b"),
+    )).toBe(true);
+    const visA = spatial.cameraVisibility.find((v) => v.objectId === "actor-a")!;
+    expect(visA.inFrame).toBe(true);
+    // Test direct camera occlusion: camera at (-4, 1.5, 5) looking across pillar at (0, 0, 2.5) toward actor-b at (2, 0, 0).
+    // Line from (-2, 1.2, 5) to (2, 1.14, 0) passes right through (0, 1.17, 2.5) where pillar sits!
+    const pillarCheck = await callTool<{
+      cameraVisibility: Array<{ objectId: string; inFrame: boolean; occludedBy: Array<{ objectId: string }> }>;
+    }>("inspect_stage_spatial", {
+      sceneId: "scene-one",
+      camera: { position: { x: -2, y: 1.2, z: 5 }, target: { x: 2, y: 1.14, z: 0 }, focalLength: 35 },
+      focusObjectIds: ["actor-b"],
+    });
+    expect(pillarCheck.cameraVisibility).toHaveLength(1);
+    expect(pillarCheck.cameraVisibility[0]!.inFrame).toBe(true);
+    expect(pillarCheck.cameraVisibility[0]!.occludedBy.some((item) => item.objectId === "pillar")).toBe(true);
+    const aToB = spatial.sightlines.find((s) => s.from.objectId === "actor-a" && s.to.objectId === "actor-b")!;
+    const bToA = spatial.sightlines.find((s) => s.from.objectId === "actor-b" && s.to.objectId === "actor-a")!;
+    expect(aToB.lookingAtTarget).toBe(true);
+    expect(aToB.angleErrorDegrees).toBeLessThan(10);
+    expect(bToA.lookingAtTarget).toBe(false);
+
+    // render_previs_preview and export_previs_clip both forward objectTracks.
+    await callTool("render_previs_preview", { sceneId: "scene-one", shotIds: ["shot-one"], views: ["shot"], frame: 0.5 });
+    expect(renderMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      views: [expect.objectContaining({ kind: "shot", frame: 0.5, objectTracks: withTracks.objectTracks })],
+    });
+
+    await callTool("export_previs_clip", { revision: withTracks.revision, sceneId: "scene-one", shotId: "shot-one", attachToShot: false });
+    expect(renderMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      clip: expect.objectContaining({ objectTracks: withTracks.objectTracks }),
+    });
   });
 });

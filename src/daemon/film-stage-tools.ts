@@ -1,10 +1,11 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { inspectStageSpatial } from "../shared/film-stage-spatial.js";
 import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
-import { FILM_STAGE_MAX_OBJECTS, isStageCameraPose, sampleStageCamera, type FilmStage, type StageCameraPose } from "../shared/film-stage.js";
+import { composeShotStageAt, FILM_STAGE_MAX_OBJECTS, isStageCameraPose, sampleStageCamera, type FilmStage, type StageCameraPose } from "../shared/film-stage.js";
 import { PREVIS_RENDER_MAX_HEIGHT, PREVIS_RENDER_MAX_PIXELS, PREVIS_RENDER_MAX_VIEWS, PREVIS_RENDER_MAX_WIDTH,
   type PrevisRender, type PrevisRenderView } from "../shared/previs-render.js";
-import { editStageObjectsInput, filmStageTemplateInput, placeLibraryModelInput, stageCameraPoseInput } from "./film-previs-input.js";
+import { editStageObjectsInput, filmStageTemplateInput, placeLibraryModelInput, shotObjectTracksInput, stageCameraPoseInput } from "./film-previs-input.js";
 import { STAGE_LIBRARY_SEARCH_LIMIT, type FilmStageLibrary } from "./film-stage-library.js";
 import { inspectStageModelInput, splitStageModelInput } from "./film-stage-model-input.js";
 import { FilmError, type FilmStore } from "./film-store.js";
@@ -46,11 +47,65 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
   tools.push(defineTool({
     name: "edit_stage_objects",
     label: "Edit shared scene objects",
-    description: "Apply an ordered batch of object updates, duplicates and deletions to one shared scene. Update visibility via visible. Copies share the same GLB. Pass the current revision from get_film. Use set_shot_object_overrides to change only one shot.",
+    description: "Apply an ordered batch of object updates, duplicates and deletions to one shared scene. Supports visibility, transform, person pose/headYaw/headPitch, and automatic lookAt orientation toward another objectId or world position. Copies share the same GLB. Pass the current revision from get_film. Use set_shot_object_overrides or set_shot_object_tracks to change only one shot.",
     parameters: editStageObjectsInput,
     execute: async (_callId, input, signal) => {
       const { document, createdObjectIds } = await film.editStageObjects(projectId, input, signal);
       return { content: [text({ revision: document.revision, sceneId: input.sceneId, createdObjectIds })], details: {} };
+    },
+  }), defineTool({
+    name: "set_shot_object_tracks",
+    label: "Animate shot stage objects",
+    description: "Save time-interpolated walking/movement and pose keyframes (objectTracks) for stage objects in one shot (0..1 fraction of shot duration). Supports lookAt per keyframe to keep characters facing targets as they move. Animated tracks play in the 3D preview, render_previs_preview (at frame), and export_previs_clip.",
+    parameters: shotObjectTracksInput,
+    execute: async (_callId, input, signal) => {
+      const document = await film.setShotObjectTracks(projectId, input, signal);
+      const shot = document.shots.find(({ id }) => id === input.shotId);
+      return { content: [text({ revision: document.revision, shotId: input.shotId, objectTracks: shot?.objectTracks ?? [] })], details: {} };
+    },
+  }), defineTool({
+    name: "inspect_stage_spatial",
+    label: "Inspect 3D stage collisions, framing, and sightlines",
+    description: "Pure-geometry 3D spatial check (no renderer window required). Detects object overlaps/interpenetrations vs room containments, camera framing/occlusion for the shot or temporary camera, and character eye-line angles/occlusion with recommendedYaw and recommendedHeadPitch.",
+    parameters: Type.Object({
+      sceneId: id,
+      shotId: Type.Optional(id),
+      frame: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Fraction (0..1) of the shot to evaluate cameraTrack and objectTracks. Defaults to 0." })),
+      camera: Type.Optional(Type.Object(stageCameraPoseInput.properties, {
+        ...exact, description: "Optional temporary camera pose to evaluate framing and occlusion instead of the shot camera.",
+      })),
+      focusObjectIds: Type.Optional(Type.Array(id, { maxItems: FILM_STAGE_MAX_OBJECTS, uniqueItems: true })),
+      sightlinePairs: Type.Optional(Type.Array(Type.Tuple([id, id]), { maxItems: 30, description: "Explicit [fromObjectId, toObjectId] sightline pairs to check. Defaults to all visible person pairs." })),
+      overlapToleranceMeters: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Minimum penetration depth in meters to flag as an overlap. Defaults to 0.02." })),
+    }, exact),
+    execute: async (_callId, input) => {
+      if (input.camera && !isStageCameraPose(input.camera)) throw new FilmError("Choose a camera position and a different look-at target.");
+      const document = await film.read(projectId);
+      const scene = document.scenes.find(({ id }) => id === input.sceneId);
+      if (!scene?.stage?.objects.length) throw new FilmError("Choose a scene with a saved 3D stage.", 404);
+      const shot = input.shotId ? document.shots.find(({ id }) => id === input.shotId) : undefined;
+      if (input.shotId && (!shot || shot.sceneId !== scene.id)) throw new FilmError(`Shot ${input.shotId} does not belong to this scene.`, 404);
+      const fraction = input.frame ?? 0;
+      const composed = shot
+        ? composeShotStageAt(scene.stage, shot.objectOverrides, shot.objectTracks, fraction)
+        : scene.stage;
+      const camera = input.camera
+        ?? (shot?.cameraTrack?.length ? sampleStageCamera(shot.cameraTrack, fraction) : scene.stage.overview);
+      const inspection = inspectStageSpatial(composed, {
+        camera,
+        focusObjectIds: input.focusObjectIds,
+        sightlinePairs: input.sightlinePairs,
+        overlapToleranceMeters: input.overlapToleranceMeters,
+      });
+      return {
+        content: [text({
+          revision: document.revision,
+          sceneId: scene.id,
+          ...(shot ? { shotId: shot.id, frame: fraction } : {}),
+          ...inspection,
+        })],
+        details: {},
+      };
     },
   }));
   if (library) tools.push(
@@ -173,7 +228,8 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
         for (const shot of shots) {
           if (!shot.cameraTrack?.length) throw new FilmError(`Shot ${shot.id} has no saved camera track.`);
           requested.push({ view: { kind, pose: sampleStageCamera(shot.cameraTrack, fraction),
-            ...(shot.objectOverrides?.length ? { objectOverrides: shot.objectOverrides } : {}) }, shotId: shot.id,
+            ...(shot.objectOverrides?.length ? { objectOverrides: shot.objectOverrides } : {}),
+            ...(shot.objectTracks?.length ? { objectTracks: shot.objectTracks, frame: fraction } : {}) }, shotId: shot.id,
             seconds: Math.round(shot.durationSeconds * fraction * 1000) / 1000 });
         }
       }

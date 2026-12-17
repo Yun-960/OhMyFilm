@@ -5,6 +5,7 @@ import type { DiffHunk } from "./line-diff.js";
 import type { GameTuningState } from "./game-tuning.js";
 import type { MediaContentType } from "./media-files.js";
 import type { AccountProfileIds, AgentRuntimeAuthStatus, AgentRuntimeId, ApprovalRequestDetails, StoredApprovalDecision } from "./agent-runtimes.js";
+import type { EditorControlCommand } from "./editor-control.js";
 
 export type PreviewStatus = "waiting" | "stopped" | "starting" | "ready" | "error";
 export type AgentStatus = "idle" | "running" | "cancelling" | "error";
@@ -1627,6 +1628,13 @@ export interface RuntimeEventData {
   /** The agent stopped waiting for a panel's screenshot; the window that took it stops. */
   "plugin.panel.capture.cancel": { request: string };
   /**
+   * An agent or external MCP client read or controlled live editor UI state;
+   * one open desktop window claims and answers at `/projects/:id/editor-control/:request`.
+   */
+  "editor.control": { request: string; command: EditorControlCommand; expires: number };
+  /** The caller stopped waiting for an editor control request; the claiming window aborts. */
+  "editor.control.cancel": { request: string };
+  /**
    * A tool a plugin's panel page answers: the window shows the panel, hands
    * its page the call and answers at `/projects/:id/plugin-page-tools/:request`.
    * Stale after `expires` (epoch milliseconds), as one replayed later is.
@@ -1682,6 +1690,8 @@ export const RUNTIME_EVENT_TYPES = [
   "plugin.draft.capture",
   "plugin.panel.capture",
   "plugin.panel.capture.cancel",
+  "editor.control",
+  "editor.control.cancel",
   "plugin.page.tool",
   "plugin.page.tool.cancel",
   "plugin.panel.open",

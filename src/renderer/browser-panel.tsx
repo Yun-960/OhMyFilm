@@ -123,6 +123,7 @@ export function BrowserPanel({
   pluginsRevision = 0,
   openRequests = [],
   onOpened,
+  onStateChange,
 }: {
   bridge: DesktopBrowserBridge;
   projectId: string;
@@ -131,6 +132,7 @@ export function BrowserPanel({
   pluginsRevision?: number;
   openRequests?: readonly BrowserOpenRequest[];
   onOpened?: (request: BrowserOpenRequest) => void;
+  onStateChange?: (state: BrowserState | undefined) => void;
 }) {
   const generation = useReadyRuntimeGeneration();
   const host = useRef<HTMLDivElement>(null);
@@ -138,6 +140,10 @@ export function BrowserPanel({
   const address = useRef<HTMLInputElement>(null);
   const [attachment] = useState(() => crypto.randomUUID());
   const [state, setState] = useState<BrowserState>();
+  useEffect(() => {
+    onStateChange?.(state);
+    return () => onStateChange?.(undefined);
+  }, [state, onStateChange]);
   const [settings, setSettings] = useState<BrowserSettings>();
   const settingsWrites = useRef(Promise.resolve());
   const persistedSettings = useRef<BrowserSettings>(undefined);

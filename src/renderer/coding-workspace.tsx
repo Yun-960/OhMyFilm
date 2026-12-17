@@ -54,6 +54,7 @@ import { useReadyRuntimeGeneration } from "./runtime-connection.js";
 import { t } from "./i18n.js";
 import { GitChangesList, useWorkspaceGitChanges, WorkspaceGitDiff } from "./workspace-git-changes.js";
 import { Button, CategoryMark, Empty, IconButton, MediaTile, MenuAtPoint, SearchInput, Tabs, type MenuEntry } from "./ui/index.js";
+import type { AssetsEditorController, CodeEditorController } from "./editor-control-types.js";
 
 type WorkspaceContextMenu = { path: string; directory: boolean; x: number; y: number };
 type WorkspaceFileChange = { from?: string; to?: string };
@@ -404,13 +405,14 @@ interface WorkspaceCodeViewProps {
   toolbarTarget?: HTMLElement | null;
   enabled?: boolean;
   onFilesChanged?: () => void;
+  onControllerReady?: (controller: CodeEditorController | undefined) => void;
 }
 
 export function WorkspaceCodeView(props: WorkspaceCodeViewProps) {
   return <WorkspaceCodeContent key={props.projectId} {...props} />;
 }
 
-function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTarget, enabled = true, onFilesChanged }: WorkspaceCodeViewProps) {
+function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTarget, enabled = true, onFilesChanged, onControllerReady }: WorkspaceCodeViewProps) {
   const [filesRevision, setFilesRevision] = useState(0);
   const [selectedPath, setSelectedPath] = useState(openFileRequest?.path);
   const listing = useWorkspaceFiles(projectId, revision + filesRevision, selectedPath, enabled);
@@ -472,6 +474,33 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
     handledOpenFileRequest.current = openFileRequest.id;
     void selectFile(openFileRequest.path);
   }, [openFileRequest?.id]);
+
+  const latestCode = useRef({ selectedPath, selectFile });
+  latestCode.current = { selectedPath, selectFile };
+  useEffect(() => {
+    if (!onControllerReady) return;
+    onControllerReady({
+      getState: () => ({ ...(latestCode.current.selectedPath ? { selectedPath: latestCode.current.selectedPath } : {}) }),
+      async select({ path: nextPath, line }) {
+        if (nextPath) await latestCode.current.selectFile(nextPath);
+        else if (nextPath === null) {
+          setSelectedPath(undefined);
+          setSelectedFile(undefined);
+        }
+        if (line !== undefined && line > 1) {
+          await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+          const pre = document.querySelector<HTMLElement>(".canvas-code-view .code-viewer pre, .canvas-code-view .highlighted-code");
+          if (pre) {
+            const lineHeight = Number.parseFloat(getComputedStyle(pre).lineHeight) || 20;
+            const scroller = pre.closest<HTMLElement>(".code-viewer, .file-preview-content") ?? pre;
+            scroller.scrollTop = Math.max(0, (line - 3) * lineHeight);
+          }
+        }
+        return { ...(nextPath ? { selectedPath: nextPath } : latestCode.current.selectedPath ? { selectedPath: latestCode.current.selectedPath } : {}) };
+      },
+    });
+    return () => onControllerReady(undefined);
+  }, [onControllerReady]);
 
   return <WorkspaceFileBrowser
     files={files}
@@ -761,7 +790,14 @@ function useElementHeight(element: HTMLElement | null): number {
 const PROJECT_ASSETS = "project";
 
 /** Assets beside an asset canvas, which has no game workspace to list its files: listed again each time it shows. */
-export function AssetsPanel({ projectId, shown, revision, onShowInCode, onFilesChanged }: { projectId: string; shown: boolean; revision: number; onShowInCode: (path: string) => void; onFilesChanged: () => void }) {
+export function AssetsPanel({ projectId, shown, revision, onShowInCode, onFilesChanged, onControllerReady }: {
+  projectId: string;
+  shown: boolean;
+  revision: number;
+  onShowInCode: (path: string) => void;
+  onFilesChanged: () => void;
+  onControllerReady?: (controller: AssetsEditorController | undefined) => void;
+}) {
   const [files, setFiles] = useState<WorkspaceFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
@@ -777,7 +813,7 @@ export function AssetsPanel({ projectId, shown, revision, onShowInCode, onFilesC
   }, [projectId, shown, revision]);
   return <section className="viewer-pane coding-workspace" data-active-tab="assets" aria-label={t("workspace.label")}>
     <AssetsView projectId={projectId} files={files.filter((file) => file.mediaType && !file.directory)} loading={loading} error={error}
-      revision={revision} onShowInCode={onShowInCode} onFilesChanged={onFilesChanged} />
+      revision={revision} onShowInCode={onShowInCode} onFilesChanged={onFilesChanged} onControllerReady={onControllerReady} />
   </section>;
 }
 
@@ -794,6 +830,7 @@ export function AssetsView(props: {
   onShowInCode: (path: string) => void;
   /** Lists the project's files again, as after an add or a trim. */
   onFilesChanged?: () => void;
+  onControllerReady?: (controller: AssetsEditorController | undefined) => void;
 }) {
   const generation = useReadyRuntimeGeneration();
   const [sources, setSources] = useState<LibrarySource[]>([]);
@@ -819,7 +856,7 @@ export function AssetsView(props: {
     { value: PROJECT_ASSETS, label: t("assetSources.thisProject") },
     ...sources.map((candidate) => ({ value: candidate.id, label: candidate.title })),
   ]} /> : null;
-  if (!source) return <ProjectAssets {...props} tabs={tabs} shown={shown} />;
+  if (!source) return <ProjectAssets {...props} tabs={tabs} shown={shown} onSwitchToProject={() => setTab(PROJECT_ASSETS)} />;
   return (
     <div className="assets-view">
       <div className="library-filter-row assets-filter-row">{tabs}</div>
@@ -853,6 +890,8 @@ function ProjectAssets({
   tabs,
   shown,
   onFilesChanged,
+  onControllerReady,
+  onSwitchToProject,
 }: {
   projectId?: string;
   files: WorkspaceFile[];
@@ -864,12 +903,44 @@ function ProjectAssets({
   /** An asset to open, as one just added from a source; a new object opens it again. */
   shown?: { path: string };
   onFilesChanged?: () => void;
+  onControllerReady?: (controller: AssetsEditorController | undefined) => void;
+  onSwitchToProject?: () => void;
 }) {
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>("all");
   const [query, setQuery] = useState("");
   const [selectedPath, setSelectedPath] = useState<string>();
   const [filters, setFilters] = useState<ProjectAssetFilters>({});
   const [sort, setSort] = useAssetSort("ohmygame:project-assets-sort");
+  const latestAssets = useRef({ selectedPath, mediaFilter, query });
+  latestAssets.current = { selectedPath, mediaFilter, query };
+  useEffect(() => {
+    if (!onControllerReady) return;
+    onControllerReady({
+      getState: () => ({
+        ...(latestAssets.current.selectedPath ? { selectedPath: latestAssets.current.selectedPath } : {}),
+        mediaFilter: latestAssets.current.mediaFilter,
+        query: latestAssets.current.query,
+      }),
+      select({ path: targetPath, mediaFilter: nextFilter, query: nextQuery }) {
+        onSwitchToProject?.();
+        const appliedFilter = nextFilter ?? (targetPath ? "all" : latestAssets.current.mediaFilter);
+        const appliedQuery = nextQuery ?? (targetPath ? "" : latestAssets.current.query);
+        if (nextFilter !== undefined || targetPath) setMediaFilter(appliedFilter);
+        if (nextQuery !== undefined || targetPath) {
+          setQuery(appliedQuery);
+          if (targetPath) setFilters({});
+        }
+        const appliedPath = targetPath === undefined ? latestAssets.current.selectedPath : targetPath ?? undefined;
+        if (targetPath !== undefined) setSelectedPath(appliedPath);
+        return {
+          ...(appliedPath ? { selectedPath: appliedPath } : {}),
+          mediaFilter: appliedFilter,
+          query: appliedQuery,
+        };
+      },
+    });
+    return () => onControllerReady(undefined);
+  }, [onControllerReady, onSwitchToProject]);
   // Of OhMyGame's own folder, only its media and the images sent in conversations are assets; the project's panels show in Code.
   const assets = useMemo(() => files.filter(hasMediaType).filter((file) => !isProjectDataPath(file.path) || isProjectMediaPath(file.path)).map((file) => ({ ...file, projectId: projectId ?? "", revision })), [files, projectId, revision]);
   // Laid out as the Library page: kind tabs with counts, the source and use

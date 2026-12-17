@@ -1874,6 +1874,26 @@ export async function answerPluginPanelCapture(projectId: string, requestId: str
   }
 }
 /**
+ * Answers an agent's live editor state read, panel switch, selection/focus,
+ * built-in panel screenshot, or Film playback control command.
+ */
+export async function answerEditorControl(
+  projectId: string,
+  requestId: string,
+  answer: import("../shared/editor-control.js").EditorControlAnswer,
+): Promise<boolean> {
+  try {
+    await request(`/projects/${encodeURIComponent(projectId)}/editor-control/${encodeURIComponent(requestId)}`, {
+      method: "POST",
+      body: JSON.stringify(answer),
+    });
+    return true;
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return false;
+    throw cause;
+  }
+}
+/**
  * Answers a tool a plugin's panel page runs: that the page has the call,
  * its progress, then its result or error. False when nothing waits for it,
  * as when another window took the call or the caller gave up.

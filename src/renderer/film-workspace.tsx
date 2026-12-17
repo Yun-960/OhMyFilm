@@ -15,6 +15,7 @@ import { analyzeFilmVideo, applyFilmStageTemplate, attachFilmMedia, deleteFilmCa
 import { filmErrorMessage, useFilmDocument } from "./film-document.js";
 import { FilmPlayback } from "./film-playback.js";
 import { FilmPrevis, FilmPrevisBoard } from "./film-previs.js";
+import type { FilmEditorController, FilmPlaybackController, FilmStageController } from "./editor-control-types.js";
 import type { StageLibraryChoice } from "./film-stage-library.js";
 import type { StageTemplateDestination } from "./film-stage-template-picker.js";
 import type { StageTemplate } from "./film-stage-templates.js";
@@ -51,6 +52,7 @@ interface FilmWorkspaceProps {
   workspaceRevision?: number;
   onAssetsChanged?: () => void;
   onSaveReady?: (save: (() => Promise<unknown>) | undefined) => void;
+  onControllerReady?: (controller: FilmEditorController | undefined) => void;
   previs?: {
     target: HTMLElement; visible: boolean; assetsRevision: number; open: () => void;
     modelReset?: number; modelVersions?: ReadonlyMap<string, number>;
@@ -62,7 +64,7 @@ export function FilmWorkspace(props: FilmWorkspaceProps) {
   return <FilmEditor key={props.projectId} {...props} />;
 }
 
-function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsChanged, onSaveReady, previs }: FilmWorkspaceProps) {
+function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsChanged, onSaveReady, onControllerReady, previs }: FilmWorkspaceProps) {
   const { film, apply, refreshUnchanged, edit, dirty, loading, saving, loadError, saveError, reload, flush } = useFilmDocument(projectId);
   const [sceneId, setSceneId] = useState<string>();
   const [shotId, setShotId] = useState<string>();
@@ -77,6 +79,9 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
   const [scriptExpanded, setScriptExpanded] = useState(false);
   const [generationDrafts, setGenerationDrafts] = useState<Record<string, FilmGenerationDraft>>({});
   const [previsOpened, setPrevisOpened] = useState(false);
+  const stageController = useRef<FilmStageController | undefined>(undefined);
+  const playbackController = useRef<FilmPlaybackController | undefined>(undefined);
+  const workspaceElement = useRef<HTMLDivElement>(null);
   const assetReads = useRef(0);
   const activeOperation = useRef<AbortController>(undefined);
   const referenceVideoInput = useRef<HTMLInputElement>(null);
@@ -106,6 +111,78 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
     onSaveReady?.(flush);
     return () => onSaveReady?.(undefined);
   }, [flush, onSaveReady]);
+  const latestFilm = useRef({ film, scene, shot, shotIndex });
+  latestFilm.current = { film, scene, shot, shotIndex };
+  useEffect(() => {
+    if (!onControllerReady) return;
+    const readState = () => {
+      const current = latestFilm.current;
+      return {
+        ...(current.scene ? { sceneId: current.scene.id, sceneTitle: current.scene.title } : {}),
+        ...(current.shot ? { shotId: current.shot.id, shotTitle: current.shot.title, shotIndex: current.shotIndex } : {}),
+        shotCount: current.film?.shots.length ?? 0,
+        ...(stageController.current ? { previs: stageController.current.getState() } : {}),
+        ...(playbackController.current ? { playback: playbackController.current.getState() } : {}),
+      };
+    };
+    const applySelection = async (
+      input: Parameters<FilmEditorController["select"]>[0],
+      doFocus: boolean,
+    ) => {
+      const currentFilm = latestFilm.current.film;
+      if (!currentFilm) throw new Error("Film document is still loading.");
+      let targetShotId = input.shotId;
+      let targetSceneId = input.sceneId;
+      if (targetShotId !== undefined) {
+        const foundShot = currentFilm.shots.find((item) => item.id === targetShotId);
+        if (!foundShot) throw new Error(`Film shot not found: ${targetShotId}`);
+        targetSceneId = foundShot.sceneId;
+      } else if (targetSceneId !== undefined) {
+        const foundScene = currentFilm.scenes.find((item) => item.id === targetSceneId);
+        if (!foundScene) throw new Error(`Film scene not found: ${targetSceneId}`);
+        const firstShot = currentFilm.shots.find((item) => item.sceneId === targetSceneId);
+        targetShotId = firstShot?.id;
+      }
+      if (targetSceneId !== undefined) setSceneId(targetSceneId);
+      if (targetShotId !== undefined) setShotId(targetShotId);
+      if (input.objectId !== undefined || input.viewportMode !== undefined || input.frame !== undefined) {
+        setPrevisOpened(true);
+        const deadline = Date.now() + 4_000;
+        while (!stageController.current && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+        if (!stageController.current) throw new Error("3D previs stage is not available right now.");
+        if (doFocus) stageController.current.focus(input);
+        else stageController.current.select(input);
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      if (doFocus && targetShotId) {
+        const button = workspaceElement.current?.querySelector<HTMLElement>(`[data-shot-id="${CSS.escape(targetShotId)}"]`);
+        button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      return readState();
+    };
+    onControllerReady({
+      getState: readState,
+      select: (input) => applySelection(input, false),
+      focus: (input) => applySelection(input, true),
+      async controlPlayback(input) {
+        if (input.shotId) {
+          const foundShot = latestFilm.current.film?.shots.find((item) => item.id === input.shotId);
+          if (!foundShot) throw new Error(`Film shot not found: ${input.shotId}`);
+          setSceneId(foundShot.sceneId);
+          setShotId(foundShot.id);
+        }
+        const deadline = Date.now() + 4_000;
+        while (!playbackController.current && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+        if (!playbackController.current) throw new Error("Film playback controls are not mounted yet.");
+        return playbackController.current.controlPlayback(input);
+      },
+    });
+    return () => onControllerReady(undefined);
+  }, [onControllerReady]);
 
   useEffect(() => {
     if (!film || dirty || loading || operation) return;
@@ -454,7 +531,8 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
           onStageChange={(stage) => editScene({ stage })}
           onShotOverridesChange={(objectOverrides) => editShot({ objectOverrides: objectOverrides.length ? objectOverrides : undefined })}
           onTrackChange={(cameraTrack) => editShot({ cameraTrack })} onPlaceModel={placeStageModel} onApplyTemplate={applyStageTemplate} onCapture={capturePrevis}
-          onExportClip={exportPrevisClip} />
+          onExportClip={exportPrevisClip}
+          onStageControllerReady={(controller) => { stageController.current = controller; }} />
       </fieldset>
     </> : loadStatus}
   </div>, previs.target) : null;
@@ -470,7 +548,7 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
       edit((current) => ({ ...current, script }));
     },
   };
-  return <><div className="film-workspace">
+  return <><div className="film-workspace" ref={workspaceElement}>
     {toolbar}
     {notices}
     <fieldset disabled={editingDisabled} className="film-editor">
@@ -535,7 +613,7 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
               const title = item.title || t("filmWorkspace.newShot", { count: index + 1 });
               const label = t("filmWorkspace.timelineShot", { count: index + 1, title });
               return <li key={item.id}>
-                <button type="button" className="film-strip-shot" aria-label={label} aria-controls={inspectorId}
+                <button type="button" className="film-strip-shot" data-shot-id={item.id} aria-label={label} aria-controls={inspectorId}
                   aria-pressed={item.id === shot?.id} onClick={() => selectShot(item)}>
                   <span>{t("filmWorkspace.newShot", { count: index + 1 })}</span>
                   <strong>{title}</strong>
@@ -631,7 +709,13 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
     </fieldset>
     <section className="film-section" aria-label={t("filmWorkspace.cut")}>
       <div className="film-list">
-        <FilmPlayback projectId={projectId} shots={film.shots} allowPlayback={ready && !operation && !loading} />
+        <FilmPlayback
+          projectId={projectId}
+          shots={film.shots}
+          allowPlayback={ready && !operation && !loading}
+          selectedShotId={shot?.id}
+          onControllerReady={(controller) => { playbackController.current = controller; }}
+        />
         <Button size="sm" variant="primary" icon={<Download size="sm" />} disabled={!ready || Boolean(operation) || loading} onClick={() => {
           void run(t("filmWorkspace.exporting"), async (current, signal) => {
             setOutput(await exportFilm(projectId, current.revision, signal));

@@ -1,4 +1,4 @@
-import type { StageCameraKey, StageCameraPose, StageObject } from "../shared/film-stage.js";
+import type { StageCameraKey, StageCameraPose, StageObject, StageObjectTrack } from "../shared/film-stage.js";
 import type { PrevisRenderView } from "../shared/previs-render.js";
 
 export interface FilmStageView {
@@ -7,7 +7,7 @@ export interface FilmStageView {
   getPose(): StageCameraPose;
   capture(): Promise<Blob>;
   capturePreviews(views: readonly PrevisRenderView[], width: number, height: number, showGrid: boolean, objectsByView?: readonly (readonly StageObject[])[]): string[];
-  encodeClip(track: readonly StageCameraKey[], duration: number, signal: AbortSignal): Promise<Blob>;
+  encodeClip(track: readonly StageCameraKey[], duration: number, signal: AbortSignal, objectTracks?: readonly StageObjectTrack[]): Promise<Blob>;
   dispose(): void;
 }
 

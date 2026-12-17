@@ -133,6 +133,7 @@ import { trimmedVideoFile, VideoTrimmer } from "./video-trimmer.js";
 import type { VideoTrim } from "./video-trim.js";
 import type { CanvasBoardStorage } from "./canvas-board-storage.js";
 import { CanvasNotice } from "./canvas-notice.js";
+import type { CanvasBoardController } from "./editor-control-types.js";
 import { useDesktopClosing } from "./desktop-close-guard.js";
 import { isDesktopClosing } from "./desktop-save.js";
 import { Button, Dialog, Empty, Field, IconButton, Input, Loading, Textarea, useToast } from "./ui/index.js";
@@ -234,7 +235,7 @@ function CanvasGroupNode({ data, selected }: Pick<NodeProps<AssetCanvasFlowNode>
   </div>;
 }
 
-export function CanvasBoardEditor({ project, hidden = false, storage, documents, tables, assets: localAssets, onAssetsAdded, conflicted = false, overlay, noticeTarget, onSaveReady, onSyncReady, onResolveReady, onSyncFailedChange, onSelectionChange, expandedDocument }: {
+export function CanvasBoardEditor({ project, hidden = false, storage, documents, tables, assets: localAssets, onAssetsAdded, conflicted = false, overlay, noticeTarget, onSaveReady, onSyncReady, onResolveReady, onSyncFailedChange, onSelectionChange, onBoardControllerReady, expandedDocument }: {
   project: ProjectState;
   hidden?: boolean;
   storage: CanvasBoardStorage;
@@ -253,6 +254,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   /** Whether reading the board's latest changes from disk is failing. */
   onSyncFailedChange?: (failed: boolean) => void;
   onSelectionChange?: (nodes: AssetCanvasNode[]) => void;
+  onBoardControllerReady?: (controller: CanvasBoardController | undefined) => void;
   expandedDocument?: { id: string; nodeId?: string; busy?: boolean; onClose(): void };
 }) {
   const projectId = project.id;
@@ -799,6 +801,65 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       return next.size === current.size ? current : next;
     });
   }, [selectedNodeIdsJson]);
+
+  const editorLayoutRef = useRef(editorLayout);
+  editorLayoutRef.current = editorLayout;
+  useEffect(() => {
+    if (!onBoardControllerReady) return;
+    const selectNodes = (nodeIds: readonly string[]) => {
+      const wanted = new Set(nodeIds);
+      const existing = new Set(nodesRef.current.map((node) => node.id));
+      const selectedNodeIds = [...wanted].filter((id) => existing.has(id));
+      const missingNodeIds = [...wanted].filter((id) => !existing.has(id));
+      setNodes((current) => current.map((node) => ({ ...node, selected: wanted.has(node.id) })));
+      setMarqueeSelectedIds(new Set());
+      return { selectedNodeIds, missingNodeIds };
+    };
+    const controller: CanvasBoardController = {
+      boardId: storage.boardId,
+      getState() {
+        const vp = flowInstance.current?.getViewport() ?? editorLayoutRef.current.viewport;
+        return {
+          selectedNodeIds: nodesRef.current.filter((node) => node.selected).map((node) => node.id),
+          ...(vp ? { viewport: { x: Math.round(vp.x), y: Math.round(vp.y), zoom: Math.round(vp.zoom * 1000) / 1000 } } : {}),
+        };
+      },
+      selectNodes,
+      async focusNodes(nodeIds, fitAll) {
+        let selectedNodeIds: string[];
+        let missingNodeIds: string[] = [];
+        if (nodeIds && nodeIds.length > 0) {
+          const selection = selectNodes(nodeIds);
+          selectedNodeIds = selection.selectedNodeIds;
+          missingNodeIds = selection.missingNodeIds;
+        } else {
+          selectedNodeIds = nodesRef.current.filter((node) => node.selected).map((node) => node.id);
+        }
+        const flow = flowInstance.current;
+        if (flow) {
+          const targets = fitAll
+            ? undefined
+            : (nodeIds?.length ? nodesRef.current.filter((node) => nodeIds.includes(node.id)) : undefined);
+          if (fitAll || (targets && targets.length > 0)) {
+            await flow.fitView({
+              ...(targets ? { nodes: targets } : {}),
+              maxZoom: 1.2,
+              duration: 200,
+              padding: 0.35,
+            });
+          }
+        }
+        const vp = flowInstance.current?.getViewport() ?? editorLayoutRef.current.viewport;
+        return {
+          selectedNodeIds,
+          missingNodeIds,
+          ...(vp ? { viewport: { x: Math.round(vp.x), y: Math.round(vp.y), zoom: Math.round(vp.zoom * 1000) / 1000 } } : {}),
+        };
+      },
+    };
+    onBoardControllerReady(controller);
+    return () => onBoardControllerReady(undefined);
+  }, [onBoardControllerReady, storage.boardId]);
   const imageModelsRef = useRef(imageModels); imageModelsRef.current = imageModels;
   const videoModelsRef = useRef(videoModels); videoModelsRef.current = videoModels;
   function reconcileCanvas(submitted: AssetCanvasDocument, saved: AssetCanvasDocument) {

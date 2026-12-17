@@ -5,7 +5,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { DEFAULT_STAGE_CAMERA, FILM_STAGE_COORDINATE_LIMIT, FILM_STAGE_FOCAL_LENGTHS, sampleStageCamera } from "../shared/film-stage.js";
+import { DEFAULT_STAGE_CAMERA, FILM_STAGE_COORDINATE_LIMIT, FILM_STAGE_FOCAL_LENGTHS, composeShotStageAt, sampleStageCamera } from "../shared/film-stage.js";
 import { encodeFilmStageClip, STAGE_CLIP_HEIGHT, STAGE_CLIP_WIDTH } from "./film-stage-encode.js";
 
 const ASPECT = 16 / 9;
@@ -98,7 +98,9 @@ export function createFilmStageView(host, onModelState) {
             if (entries.get(prop.id) === owner) onModelState(prop.id, "failed");
           });
         } else if (prop.kind !== "model") {
-          group.add(primitive(prop.kind, prop.color, prop.size));
+          const built = primitive(prop.kind, prop.color, prop.size);
+          group.userData.rig = built.userData.rig;
+          group.add(built);
         }
       }
       placeStageObject(entry.group, prop);
@@ -167,17 +169,22 @@ export function createFilmStageView(host, onModelState) {
         resize();
       }
     },
-    async encodeClip(track, duration, signal) {
+    async encodeClip(track, duration, signal, objectTracks) {
       if (disposed || encoding) throw new Error("The scene is unavailable for video export.");
       encoding = true;
       const before = this.getPose(), orbit = controls.enabled;
+      const animated = Array.isArray(objectTracks) && objectTracks.length > 0;
       try {
         controls.enabled = false;
         renderer.setSize(STAGE_CLIP_WIDTH, STAGE_CLIP_HEIGHT, false);
-        return await encodeFilmStageClip(renderer.domElement, duration, (fraction) => setView(sampleStageCamera(track, fraction), false), signal);
+        return await encodeFilmStageClip(renderer.domElement, duration, (fraction) => {
+          if (animated) setPreviewObjects(composeShotStageAt({ version: 1, objects: baseObjects }, undefined, objectTracks, fraction).objects);
+          setView(sampleStageCamera(track, fraction), false);
+        }, signal);
       } finally {
         encoding = false;
         if (!disposed) {
+          if (animated) setPreviewObjects(baseObjects);
           setView(before, orbit);
           resize();
         }
@@ -202,6 +209,9 @@ function placeStageObject(group, prop) {
   const radians = Math.PI / 180;
   group.rotation.set((prop.pitch ?? 0) * radians, prop.yaw * radians, (prop.roll ?? 0) * radians, "YXZ");
   group.scale.setScalar(prop.scale);
+  if (group.userData.rig) {
+    applyPersonPose(group.userData.rig, prop.pose ?? "standing", prop.headYaw ?? 0, prop.headPitch ?? 0);
+  }
 }
 
 function previewCamera(pose, aspect) {
@@ -279,14 +289,172 @@ function primitive(kind, color, size) {
     return mesh;
   }
   const figure = new Group();
-  const body = new Mesh(new CylinderGeometry(0.23, 0.28, 1.35, 14), base);
-  body.position.y = 0.675;
-  const head = new Mesh(new SphereGeometry(0.21, 18, 12), base);
-  head.position.y = 1.56;
-  const facing = new Mesh(new SphereGeometry(0.07, 12, 8), new MeshStandardMaterial({ color: 0xd9e4ee }));
-  facing.position.set(0, 1.54, 0.19);
-  figure.add(body, head, facing);
+  const accent = new MeshStandardMaterial({ color: new Color(color).multiplyScalar(0.84), roughness: 0.85 });
+  const visorMat = new MeshStandardMaterial({ color: 0xd9e4ee, roughness: 0.45 });
+
+  const pelvis = new Group();
+  pelvis.position.y = 0.88;
+  const hipMesh = new Mesh(new CylinderGeometry(0.16, 0.15, 0.16, 12), accent);
+  pelvis.add(hipMesh);
+
+  const torso = new Group();
+  torso.position.y = 0.04;
+  const chest = new Mesh(new CylinderGeometry(0.19, 0.14, 0.5, 14), base);
+  chest.position.y = 0.25;
+  const shoulders = new Mesh(new BoxGeometry(0.46, 0.11, 0.18), base);
+  shoulders.position.y = 0.45;
+  torso.add(chest, shoulders);
+
+  const headGroup = new Group();
+  headGroup.position.y = 0.54;
+  const neck = new Mesh(new CylinderGeometry(0.06, 0.07, 0.09, 10), accent);
+  neck.position.y = 0.03;
+  const head = new Mesh(new SphereGeometry(0.16, 18, 12), base);
+  head.position.y = 0.16;
+  const visor = new Mesh(new BoxGeometry(0.18, 0.06, 0.06), visorMat);
+  visor.position.set(0, 0.17, 0.14);
+  const nose = new Mesh(new SphereGeometry(0.045, 10, 8), visorMat);
+  nose.position.set(0, 0.15, 0.19);
+  headGroup.add(neck, head, visor, nose);
+  torso.add(headGroup);
+
+  const buildArm = (x) => {
+    const upper = new Group();
+    upper.position.set(x, 0.45, 0);
+    const upperMesh = new Mesh(new CylinderGeometry(0.055, 0.048, 0.28, 10), base);
+    upperMesh.position.y = -0.14;
+    const forearm = new Group();
+    forearm.position.y = -0.28;
+    const lowerMesh = new Mesh(new CylinderGeometry(0.046, 0.038, 0.27, 10), accent);
+    lowerMesh.position.y = -0.135;
+    const hand = new Mesh(new SphereGeometry(0.045, 10, 8), visorMat);
+    hand.position.y = -0.28;
+    forearm.add(lowerMesh, hand);
+    upper.add(upperMesh, forearm);
+    return { upper, forearm };
+  };
+
+  const buildLeg = (x) => {
+    const upper = new Group();
+    upper.position.set(x, -0.02, 0);
+    const thigh = new Mesh(new CylinderGeometry(0.075, 0.06, 0.43, 10), accent);
+    thigh.position.y = -0.215;
+    const knee = new Group();
+    knee.position.y = -0.43;
+    const shin = new Mesh(new CylinderGeometry(0.058, 0.046, 0.43, 10), base);
+    shin.position.y = -0.215;
+    const foot = new Mesh(new BoxGeometry(0.1, 0.06, 0.19), accent);
+    foot.position.set(0, -0.42, 0.04);
+    knee.add(shin, foot);
+    upper.add(thigh, knee);
+    return { upper, knee };
+  };
+
+  const leftArmRig = buildArm(0.24);
+  const rightArmRig = buildArm(-0.24);
+  torso.add(leftArmRig.upper, rightArmRig.upper);
+  pelvis.add(torso);
+
+  const leftLegRig = buildLeg(0.1);
+  const rightLegRig = buildLeg(-0.1);
+  pelvis.add(leftLegRig.upper, rightLegRig.upper);
+  figure.add(pelvis);
+
+  figure.userData.rig = {
+    pelvis,
+    torso,
+    headGroup,
+    leftArm: leftArmRig.upper,
+    leftForearm: leftArmRig.forearm,
+    rightArm: rightArmRig.upper,
+    rightForearm: rightArmRig.forearm,
+    leftLeg: leftLegRig.upper,
+    leftKnee: leftLegRig.knee,
+    rightLeg: rightLegRig.upper,
+    rightKnee: rightLegRig.knee,
+  };
+  applyPersonPose(figure.userData.rig, "standing", 0, 0);
   return figure;
+}
+
+function applyPersonPose(rig, pose, headYaw, headPitch) {
+  const rad = Math.PI / 180;
+  rig.pelvis.position.set(0, 0.88, 0);
+  rig.torso.rotation.set(0, 0, 0, "YXZ");
+  rig.leftArm.rotation.set(0, 0, 0.08, "YXZ");
+  rig.leftForearm.rotation.set(-0.08, 0, 0, "YXZ");
+  rig.rightArm.rotation.set(0, 0, -0.08, "YXZ");
+  rig.rightForearm.rotation.set(-0.08, 0, 0, "YXZ");
+  rig.leftLeg.rotation.set(0, 0, 0, "YXZ");
+  rig.leftKnee.rotation.set(0, 0, 0, "YXZ");
+  rig.rightLeg.rotation.set(0, 0, 0, "YXZ");
+  rig.rightKnee.rotation.set(0, 0, 0, "YXZ");
+
+  let baseHeadYaw = 0;
+  switch (pose) {
+    case "sitting":
+      rig.pelvis.position.y = 0.46;
+      rig.torso.rotation.x = 0.06;
+      rig.leftLeg.rotation.x = -1.48;
+      rig.leftKnee.rotation.x = 1.48;
+      rig.rightLeg.rotation.x = -1.48;
+      rig.rightKnee.rotation.x = 1.48;
+      rig.leftArm.rotation.set(-0.35, 0, 0.08, "YXZ");
+      rig.leftForearm.rotation.x = -0.78;
+      rig.rightArm.rotation.set(-0.35, 0, -0.08, "YXZ");
+      rig.rightForearm.rotation.x = -0.78;
+      break;
+    case "crouching":
+      rig.pelvis.position.y = 0.5;
+      rig.torso.rotation.x = 0.34;
+      rig.leftLeg.rotation.x = -1.15;
+      rig.leftKnee.rotation.x = 1.92;
+      rig.rightLeg.rotation.x = -0.82;
+      rig.rightKnee.rotation.x = 1.5;
+      rig.leftArm.rotation.set(-0.42, 0, 0.12, "YXZ");
+      rig.leftForearm.rotation.x = -0.55;
+      rig.rightArm.rotation.set(-0.42, 0, -0.12, "YXZ");
+      rig.rightForearm.rotation.x = -0.55;
+      break;
+    case "walking":
+      rig.pelvis.position.y = 0.86;
+      rig.torso.rotation.x = 0.08;
+      rig.leftLeg.rotation.x = -0.45;
+      rig.leftKnee.rotation.x = 0.24;
+      rig.rightLeg.rotation.x = 0.42;
+      rig.rightKnee.rotation.x = 0.36;
+      rig.rightArm.rotation.set(-0.42, 0, -0.06, "YXZ");
+      rig.rightForearm.rotation.x = -0.32;
+      rig.leftArm.rotation.set(0.36, 0, 0.06, "YXZ");
+      rig.leftForearm.rotation.x = -0.25;
+      break;
+    case "pointing":
+      rig.rightArm.rotation.set(-1.48, 0, -0.05, "YXZ");
+      rig.rightForearm.rotation.x = -0.08;
+      break;
+    case "waving":
+      rig.rightArm.rotation.set(-0.25, 0, -2.35, "YXZ");
+      rig.rightForearm.rotation.set(-0.32, 0, 0.45, "YXZ");
+      break;
+    case "arms-crossed":
+      rig.leftArm.rotation.set(-0.62, 0, -0.32, "YXZ");
+      rig.leftForearm.rotation.set(-1.12, -1.15, 0, "YXZ");
+      rig.rightArm.rotation.set(-0.62, 0, 0.32, "YXZ");
+      rig.rightForearm.rotation.set(-1.12, 1.15, 0, "YXZ");
+      break;
+    case "looking-back":
+      rig.torso.rotation.y = 0.42;
+      rig.leftLeg.rotation.x = -0.12;
+      rig.rightLeg.rotation.x = 0.14;
+      baseHeadYaw = 48;
+      break;
+    default:
+      break;
+  }
+
+  const totalHeadYaw = Math.max(-95, Math.min(95, baseHeadYaw + headYaw));
+  const totalHeadPitch = Math.max(-45, Math.min(45, headPitch));
+  rig.headGroup.rotation.set(totalHeadPitch * rad, totalHeadYaw * rad, 0, "YXZ");
 }
 
 async function loadModel(source, scaleMode) {

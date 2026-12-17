@@ -3,19 +3,18 @@ import path from "node:path";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import sharp from "sharp";
 import { Type } from "typebox";
-import { canvasNodeAssetIds } from "../shared/canvas-assets.js";
 import type { ProjectState } from "../shared/contracts.js";
 import { LIBRARY_UPLOAD_MAX_BYTES } from "../shared/media-files.js";
 import { ASSET_PREVIEWS_DIRECTORY, CONVERSATION_REFERENCES_DIRECTORY, PROJECT_MEDIA_DIRECTORY, PROJECT_PLUGINS_DIRECTORY } from "../shared/project-layout.js";
 import { readAssetMetadata } from "./asset-metadata.js";
 import { readCanvasAssets } from "./canvas-assets.js";
-import { readCanvasBoard, readCanvasDocuments, readCanvasIndex, readCanvasJobHistory } from "./canvas-workspace.js";
-import { readFilm } from "./film-store.js";
 import { FILM_MAX_SOURCE_BYTES, readFilmVideoInfo } from "./film-video.js";
+import { mapConcurrent } from "./map-concurrent.js";
 import { readMediaDimensions } from "./media-dimensions.js";
+import { assertMediaUnused, assertNoRecoveryReference, collectMediaReferences, hashFileSha256, matchesMediaPath, replaceMediaReferences } from "./media-references.js";
 import type { ProjectWrites } from "./project-writes.js";
 import { ProjectAssetError, workspaceEntryName, type ProjectManager } from "./projects.js";
-import { getWorkspaceMedia, listWorkspaceFiles, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, workspaceTextRevision } from "./workspace.js";
+import { getWorkspaceMedia, listWorkspaceFiles, MAX_LARGE_TEXT_FILE_BYTES, MAX_WORKSPACE_FILE_BYTES, readWorkspaceTextFile, searchWorkspaceFiles } from "./workspace.js";
 import { listWorkspaceGitChanges, readWorkspaceGitFile } from "./workspace-git.js";
 
 const projectPath = Type.String({ minLength: 1, maxLength: 1024, description: "Path relative to the selected project, using forward slashes." });
@@ -44,7 +43,7 @@ function page<T>(items: T[], offset = 0, limit = 50) {
   return { items: shown, total: items.length, nextOffset: offset + shown.length < items.length ? offset + shown.length : null };
 }
 
-function scopedPath(value: string, panel: "media" | "code"): boolean {
+export function scopedPath(value: string, panel: "media" | "code"): boolean {
   const parts = value.toLowerCase().split("/");
   if (parts.some((part) => !part || part === "." || part === ".." || /[\\<>:"|?*\x00-\x1F]|[. ]$/.test(part))) return false;
   if (parts.some((part) => /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/.test(part))) return false;
@@ -60,52 +59,6 @@ function scopedPath(value: string, panel: "media" | "code"): boolean {
 function checkedPath(value: string, panel: "media" | "code"): string {
   if (!scopedPath(value, panel)) throw new ProjectAssetError("Use a visible, project-relative path in this panel", 400);
   return value;
-}
-
-function matchesPath(value: string, candidate: string): boolean {
-  const normalize = (entry: string) => process.platform === "win32" ? entry.replaceAll("\\", "/").toLowerCase() : entry;
-  const base = normalize(value);
-  const target = normalize(candidate);
-  return target === base || target.startsWith(`${base}/`);
-}
-
-function canvasLinkPath(link: string): string | undefined {
-  try {
-    const decoded = decodeURIComponent(link);
-    return decoded.startsWith("../../") ? path.posix.normalize(decoded.slice(6)) : undefined;
-  } catch { return undefined; }
-}
-
-async function assertUnused(project: ProjectState, entry: string): Promise<void> {
-  const use = (candidate: string) => matchesPath(entry, candidate);
-  const workspace = project.workspacePath;
-  const [film, manifest, index, jobs] = await Promise.all([
-    readFilm(workspace), readCanvasAssets(workspace), readCanvasIndex(workspace), readCanvasJobHistory(workspace),
-  ]);
-  if (film.shots.some((shot) => shot.candidates.some((candidate) => use(candidate.path)))
-    || film.scenes.some((scene) => scene.stage?.objects.some((object) => object.kind === "model" && object.path && use(object.path)))
-    || film.jobs?.some((job) => job.status !== "succeeded" && job.videoRecoveryInput?.request.references?.some((reference) => use(reference.path)))) {
-    throw new ProjectAssetError("The Film panel references this path. Remove the candidate, stage model or recovery reference first", 409);
-  }
-  const ids = new Set(Object.entries(manifest.assets).filter(([, asset]) => use(asset.path)).map(([id]) => id));
-  if (jobs.some((job) => job.status !== "succeeded" && job.status !== "cancelled" && job.videoRecovery?.request.references?.some((reference) => use(reference.path)))) {
-    throw new ProjectAssetError("A recoverable Canvas generation references this path", 409);
-  }
-  if (!index) return;
-  for (const entry of index.boards) {
-    const detail = await readCanvasBoard(workspace, entry.id);
-    if (!detail) throw new ProjectAssetError("A Canvas board could not be checked for references", 409);
-    if (detail.board.nodes.some((node) => node.type === "file" && use(node.data.path))
-      || canvasNodeAssetIds(detail.board.nodes).some((id) => ids.has(id))) {
-      throw new ProjectAssetError("A Canvas board references this path. Remove its references first", 409);
-    }
-  }
-  for (const { document } of await readCanvasDocuments(workspace, index)) {
-    for (const [, link] of document.markdown.matchAll(/\]\(<?(\.\.\/\.\.\/[^)\n>]+)>?\)/g)) {
-      const candidate = canvasLinkPath(link!);
-      if (candidate && use(candidate)) throw new ProjectAssetError("A Canvas document links to this path. Remove its link first", 409);
-    }
-  }
 }
 
 async function selectedMedia(workspace: string, selector: { path?: string; assetId?: string }) {
@@ -124,8 +77,9 @@ async function mediaThumbnail(file: string): Promise<Buffer | undefined> {
 }
 
 export const PROJECT_PANEL_READ_TOOLS = [
-  "list_project_media", "inspect_project_media", "list_project_files", "read_project_file",
-  "get_project_git_changes", "get_project_git_file",
+  "list_project_media", "inspect_project_media", "query_media_references", "list_unused_media",
+  "find_duplicate_media", "list_project_files", "read_project_file",
+  "search_project_files", "get_project_git_changes", "get_project_git_file",
 ] as const;
 
 export function createProjectPanelTools(
@@ -134,7 +88,7 @@ export function createProjectPanelTools(
 ): ToolDefinition[] {
   const { onChanged, writes } = options;
   const workspace = project.workspacePath;
-  const unused = ({ relativePath }: { relativePath: string }) => assertUnused(project, relativePath);
+  const unused = ({ relativePath }: { relativePath: string }) => assertMediaUnused(workspace, relativePath);
   const unusedMedia = async (entry: { absolutePath: string; relativePath: string }) => {
     await unused(entry);
     if (!(await lstat(entry.absolutePath)).isFile()) throw new ProjectAssetError("The media path is no longer a regular file", 409);
@@ -223,6 +177,209 @@ export function createProjectPanelTools(
       return result({ path: media.relativePath, deleted: true });
     },
   }), defineTool({
+    name: "query_media_references", label: "Query media references",
+    description: "Find every Film shot candidate, 3D stage model, timeline audio track, Canvas board node, Canvas document link, or recovery job referencing a project media asset (by path or assetId). Omit both path and assetId to list all referenced media paths in the project.",
+    parameters: Type.Object({ ...mediaSelector, ...pages }, { additionalProperties: false }),
+    execute: async (_callId, { path: requestedPath, assetId, offset, limit }) => {
+      if (requestedPath !== undefined && assetId !== undefined) {
+        throw new ProjectAssetError("Specify at most one of path or assetId", 400);
+      }
+      const scan = await collectMediaReferences(workspace);
+      if (requestedPath === undefined && assetId === undefined) {
+        const grouped = new Map<string, typeof scan.references>();
+        for (const ref of scan.references) {
+          const list = grouped.get(ref.path) ?? [];
+          list.push(ref);
+          grouped.set(ref.path, list);
+        }
+        const summary = [...grouped.entries()]
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([mediaPath, refs]) => ({ path: mediaPath, referenceCount: refs.length, references: refs }));
+        const { items, ...pagination } = page(summary, offset, limit);
+        return result<unknown>({ ...pagination, unreadableBoards: scan.unreadableBoards, items });
+      }
+      const media = await selectedMedia(workspace, { path: requestedPath, assetId });
+      const matching = scan.references.filter((ref) => matchesMediaPath(media.relativePath, ref.path));
+      const { items, ...pagination } = page(matching, offset, limit);
+      return result<unknown>({
+        path: media.relativePath,
+        assetIds: media.assetIds,
+        referenced: matching.length > 0,
+        referenceCount: matching.length,
+        unreadableBoards: scan.unreadableBoards,
+        ...pagination,
+        items,
+      });
+    },
+  }), defineTool({
+    name: "list_unused_media", label: "List unused project media",
+    description: "List Assets panel media files that have zero active references in Film, 3D stages, Canvas boards, Canvas documents, or recovery jobs. Useful for auditing and safely cleaning up obsolete files.",
+    parameters: Type.Object({
+      mediaType: Type.Optional(Type.Union([Type.Literal("image"), Type.Literal("video"), Type.Literal("audio"), Type.Literal("model")])),
+      query: Type.Optional(Type.String({ maxLength: 200 })),
+      ...pages,
+    }, { additionalProperties: false }),
+    execute: async (_callId, { mediaType, query, offset, limit }) => {
+      const [files, manifest, scan] = await Promise.all([
+        listWorkspaceFiles(workspace),
+        readCanvasAssets(workspace),
+        collectMediaReferences(workspace),
+      ]);
+      const idsByPath = new Map<string, string[]>();
+      for (const [id, asset] of Object.entries(manifest.assets)) {
+        const ids = idsByPath.get(asset.path) ?? [];
+        ids.push(id);
+        idsByPath.set(asset.path, ids);
+      }
+      const unusedFiles = files.filter((entry) =>
+        entry.mediaType &&
+        (!mediaType || entry.mediaType === mediaType) &&
+        (!query || entry.path.toLowerCase().includes(query.toLowerCase())) &&
+        scopedPath(entry.path, "media") &&
+        !scan.references.some((ref) => matchesMediaPath(entry.path, ref.path)),
+      );
+      const totalUnusedBytes = unusedFiles.reduce((sum, entry) => sum + entry.size, 0);
+      const { items, ...pagination } = page(unusedFiles, offset, limit);
+      return result({
+        ...pagination,
+        totalUnusedBytes,
+        unreadableBoards: scan.unreadableBoards,
+        items: items.map(({ path: entry, size, mediaType: type, modifiedAt, origin, purpose }) => ({
+          path: entry,
+          size,
+          mediaType: type,
+          modifiedAt,
+          origin: !origin || origin === "unknown" ? "workspace" : origin,
+          purpose: purpose ?? "asset",
+          assetIds: idsByPath.get(entry) ?? [],
+        })),
+      });
+    },
+  }), defineTool({
+    name: "find_duplicate_media", label: "Find duplicate project media",
+    description: "Find exact byte-identical duplicate media files in the Assets panel by grouping on file size and streaming SHA-256 hashes. Annotates each copy with its active reference count so unused duplicates can be cleaned up safely.",
+    parameters: Type.Object({
+      mediaType: Type.Optional(Type.Union([Type.Literal("image"), Type.Literal("video"), Type.Literal("audio"), Type.Literal("model")])),
+      ...pages,
+    }, { additionalProperties: false }),
+    execute: async (_callId, { mediaType, offset, limit }, signal) => {
+      const [files, scan] = await Promise.all([listWorkspaceFiles(workspace), collectMediaReferences(workspace)]);
+      const mediaFiles = files.filter((entry) =>
+        entry.mediaType &&
+        entry.size > 0 &&
+        (!mediaType || entry.mediaType === mediaType) &&
+        scopedPath(entry.path, "media"),
+      );
+      const bySize = new Map<number, typeof mediaFiles>();
+      for (const entry of mediaFiles) {
+        const bucket = bySize.get(entry.size) ?? [];
+        bucket.push(entry);
+        bySize.set(entry.size, bucket);
+      }
+      const candidates = [...bySize.values()].filter((bucket) => bucket.length > 1).flat();
+      const hashed = await mapConcurrent(candidates, 4, async (entry) => {
+        signal?.throwIfAborted();
+        const resolved = await getWorkspaceMedia(workspace, entry.path).catch(() => undefined);
+        if (!resolved) return undefined;
+        const sha256 = await hashFileSha256(resolved.absolutePath, signal);
+        const refCount = scan.references.filter((ref) => matchesMediaPath(entry.path, ref.path)).length;
+        return { path: entry.path, size: entry.size, mediaType: entry.mediaType!, sha256, referenced: refCount > 0, referenceCount: refCount };
+      });
+      const byHash = new Map<string, Array<NonNullable<(typeof hashed)[number]>>>();
+      for (const item of hashed) {
+        if (!item) continue;
+        const list = byHash.get(item.sha256) ?? [];
+        list.push(item);
+        byHash.set(item.sha256, list);
+      }
+      const groups = [...byHash.entries()]
+        .filter(([, group]) => group.length > 1)
+        .map(([sha256, group]) => ({
+          sha256,
+          size: group[0]!.size,
+          mediaType: group[0]!.mediaType,
+          reclaimableBytes: group[0]!.size * (group.length - 1),
+          files: group
+            .sort((left, right) => right.referenceCount - left.referenceCount || left.path.localeCompare(right.path))
+            .map(({ path: filePath, referenced, referenceCount }) => ({ path: filePath, referenced, referenceCount })),
+        }))
+        .sort((left, right) => right.reclaimableBytes - left.reclaimableBytes);
+      const totalReclaimableBytes = groups.reduce((sum, group) => sum + group.reclaimableBytes, 0);
+      const { items, ...pagination } = page(groups, offset, limit);
+      return result({ ...pagination, totalReclaimableBytes, items });
+    },
+  }), defineTool({
+    name: "batch_manage_media", label: "Batch move or delete media",
+    description: "Move or permanently delete multiple Assets panel media files in one call. Deletion always protects referenced media. Moving creates targetDirectory if needed and updates Film and Canvas references automatically when updateReferences is true (default).",
+    parameters: Type.Object({
+      operation: Type.Union([Type.Literal("move"), Type.Literal("delete")]),
+      paths: Type.Array(projectPath, { minItems: 1, maxItems: 100 }),
+      targetDirectory: Type.Optional(Type.String({ maxLength: 1024, description: "Destination project-relative folder for operation: \"move\". Empty string moves to project root." })),
+      updateReferences: Type.Optional(Type.Boolean({ description: "When moving, also update Film and Canvas references to the new path. Defaults to true." })),
+    }, { additionalProperties: false }),
+    execute: async (_callId, { operation, paths, targetDirectory, updateReferences = true }, signal) => {
+      if (operation === "move" && targetDirectory === undefined) {
+        throw new ProjectAssetError("targetDirectory is required for operation: \"move\"", 400);
+      }
+      const normalizedTarget = targetDirectory?.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+      if (operation === "move" && normalizedTarget) checkedPath(normalizedTarget, "media");
+      const uniquePaths = [...new Set(paths)];
+      const succeeded: Array<{ path: string; newPath?: string; updatedReferences?: number }> = [];
+      const failed: Array<{ path: string; error: string }> = [];
+      const changed: string[] = [];
+
+      for (const requestedPath of uniquePaths) {
+        signal?.throwIfAborted();
+        try {
+          const media = await selectedMedia(workspace, { path: requestedPath });
+          if (operation === "delete") {
+            await projects.deleteWorkspaceEntry(project.id, media.relativePath, unusedMedia);
+            changed.push(media.relativePath);
+            succeeded.push({ path: media.relativePath });
+          } else {
+            const precondition = updateReferences
+              ? async ({ relativePath, absolutePath }: { relativePath: string; absolutePath: string }) => {
+                  await assertNoRecoveryReference(workspace, relativePath);
+                  if (!(await lstat(absolutePath)).isFile()) throw new ProjectAssetError("The media path is no longer a regular file", 409);
+                }
+              : unusedMedia;
+            const movedPath = await projects.moveWorkspaceEntry(project.id, media.relativePath, normalizedTarget ?? "", precondition);
+            let updatedReferences = 0;
+            if (updateReferences && movedPath !== media.relativePath) {
+              const replaced = await replaceMediaReferences(workspace, media.relativePath, movedPath);
+              updatedReferences = replaced.total;
+            }
+            if (movedPath !== media.relativePath) changed.push(media.relativePath, movedPath);
+            succeeded.push({ path: media.relativePath, newPath: movedPath, ...(updateReferences ? { updatedReferences } : {}) });
+          }
+        } catch (cause) {
+          failed.push({ path: requestedPath, error: cause instanceof Error ? cause.message : String(cause) });
+        }
+      }
+      if (changed.length) onChanged?.(changed);
+      return result({ operation, succeeded, failed, succeededCount: succeeded.length, failedCount: failed.length });
+    },
+  }), defineTool({
+    name: "replace_media_references", label: "Replace media references",
+    description: "Replace all Film (shot candidates, 3D stage models, audio tracks) and Canvas (asset manifest, file nodes, document links) references from one media asset to another existing media asset of the same media type.",
+    parameters: Type.Object({
+      sourcePath: Type.Optional(projectPath),
+      sourceAssetId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+      targetPath: Type.Optional(projectPath),
+      targetAssetId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    }, { additionalProperties: false }),
+    execute: async (_callId, { sourcePath, sourceAssetId, targetPath, targetAssetId }, signal) => {
+      signal?.throwIfAborted();
+      const source = await selectedMedia(workspace, { path: sourcePath, assetId: sourceAssetId });
+      const target = await selectedMedia(workspace, { path: targetPath, assetId: targetAssetId });
+      if (source.mediaType !== target.mediaType) {
+        throw new ProjectAssetError(`Cannot replace ${source.mediaType} references with a ${target.mediaType} file`, 400);
+      }
+      const replaced = await replaceMediaReferences(workspace, source.relativePath, target.relativePath);
+      if (replaced.total > 0) onChanged?.([source.relativePath, target.relativePath]);
+      return result(replaced);
+    },
+  }), defineTool({
     name: "list_project_files", label: "List project files",
     description: "List visible files and folders in the Code panel. An explicit directory (empty for the project root) lists its immediate children. Omit directory to search recursively.",
     parameters: Type.Object({ directory: Type.Optional(Type.String({ maxLength: 1024 })), query: Type.Optional(Type.String({ maxLength: 200 })), ...pages }, { additionalProperties: false }),
@@ -234,21 +391,106 @@ export function createProjectPanelTools(
     },
   }), defineTool({
     name: "read_project_file", label: "Read project file",
-    description: "Read a project file as UTF-8. Provides a SHA-256 revision for full text files. Binary and truncated files can be inspected but are not eligible for text overwrite.",
-    parameters: Type.Object({ path: projectPath }, { additionalProperties: false }),
-    execute: async (_callId, request) => {
-      const file = await readWorkspaceFile(workspace, checkedPath(request.path, "code"));
-      return result({ ...file, revision: file.content !== undefined && !file.truncated ? workspaceTextRevision(file.content) : undefined });
+    description: "Read a project file as UTF-8, optionally by 1-based line range (startLine/endLine) or charOffset for large files. Provides a full-file SHA-256 revision for valid UTF-8 text files up to 8 MiB so large files can be inspected in chunks and edited with patch_project_file.",
+    parameters: Type.Object({
+      path: projectPath,
+      startLine: Type.Optional(Type.Integer({ minimum: 1, description: "1-based first line to return." })),
+      endLine: Type.Optional(Type.Integer({ minimum: 1, description: "1-based inclusive last line to return." })),
+      charOffset: Type.Optional(Type.Integer({ minimum: 0, description: "0-based character offset for reading very long or minified single-line files in chunks." })),
+    }, { additionalProperties: false }),
+    execute: async (_callId, { path: filePath, startLine, endLine, charOffset }) => {
+      const file = await readWorkspaceTextFile(workspace, checkedPath(filePath, "code"), { startLine, endLine, charOffset });
+      return result(file);
     },
   }), defineTool({
     name: "write_project_file", label: "Save project text file",
-    description: "Replace one existing project text file. Supply the revision from read_project_file to prevent overwriting intervening changes. Limit 256 KiB. Use create_project_entry for a new file.",
+    description: "Replace one existing project text file (up to 256 KiB). Supply the revision from read_project_file to prevent overwriting intervening changes. For larger files or targeted edits, use patch_project_file. Use create_project_entry for a new file.",
     parameters: Type.Object({ path: projectPath, content: Type.String({ maxLength: MAX_WORKSPACE_FILE_BYTES }), revision: Type.String({ pattern: "^[a-f0-9]{64}$" }) }, { additionalProperties: false }),
     execute: async (_callId, { path, content, revision }, signal) => {
       signal?.throwIfAborted();
       const saved = await projects.writeWorkspaceText(project.id, checkedPath(path, "code"), content, revision);
       if (saved.revision !== revision) onChanged?.([saved.path]);
       return result(saved);
+    },
+  }), defineTool({
+    name: "patch_project_file", label: "Patch project text file",
+    description: `Apply targeted edits to an existing project UTF-8 text file up to ${Math.round(MAX_LARGE_TEXT_FILE_BYTES / (1024 * 1024))} MiB without rewriting the whole file. Supply the full-file revision from read_project_file and either exact text replacements (edits) or a 1-based inclusive lineRange replacement.`,
+    parameters: Type.Object({
+      path: projectPath,
+      revision: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+      edits: Type.Optional(Type.Array(Type.Object({
+        oldText: Type.String({ minLength: 1, maxLength: MAX_WORKSPACE_FILE_BYTES }),
+        newText: Type.String({ maxLength: MAX_WORKSPACE_FILE_BYTES }),
+        replaceAll: Type.Optional(Type.Boolean()),
+      }, { additionalProperties: false }), { minItems: 1, maxItems: 50 })),
+      lineRange: Type.Optional(Type.Object({
+        startLine: Type.Integer({ minimum: 1 }),
+        endLine: Type.Integer({ minimum: 1 }),
+        newText: Type.String({ maxLength: MAX_WORKSPACE_FILE_BYTES }),
+      }, { additionalProperties: false })),
+    }, { additionalProperties: false }),
+    execute: async (_callId, { path: filePath, revision, edits, lineRange }, signal) => {
+      if (Boolean(edits) === Boolean(lineRange)) {
+        throw new ProjectAssetError("Specify exactly one of edits or lineRange", 400);
+      }
+      signal?.throwIfAborted();
+      const saved = await projects.patchWorkspaceText(project.id, checkedPath(filePath, "code"), revision, (current) => {
+        if (edits) {
+          let next = current;
+          for (let index = 0; index < edits.length; index++) {
+            const { oldText, newText, replaceAll } = edits[index]!;
+            const parts = next.split(oldText);
+            const count = parts.length - 1;
+            if (count === 0) throw new ProjectAssetError(`Edit ${index + 1}: oldText was not found in the file`, 400);
+            if (!replaceAll && count > 1) {
+              throw new ProjectAssetError(`Edit ${index + 1}: oldText matched ${count} times; provide more surrounding context or set replaceAll: true`, 400);
+            }
+            next = parts.join(newText);
+          }
+          return next;
+        }
+        const { startLine, endLine, newText } = lineRange!;
+        if (endLine < startLine) throw new ProjectAssetError("lineRange.endLine must be greater than or equal to startLine", 400);
+        const eol = current.includes("\r\n") ? "\r\n" : "\n";
+        const lines = current === "" ? [] : current.split(/\r?\n/);
+        if (lines.length === 0) {
+          if (startLine !== 1 || endLine !== 1) throw new ProjectAssetError("lineRange is out of bounds for an empty file", 400);
+          return newText.replace(/\r?\n/g, eol);
+        }
+        if (startLine > lines.length || endLine > lines.length) {
+          throw new ProjectAssetError(`lineRange ${startLine}-${endLine} exceeds file line count (${lines.length})`, 400);
+        }
+        const replacement = newText === "" ? [] : newText.replace(/\r?\n/g, "\n").split("\n");
+        lines.splice(startLine - 1, endLine - startLine + 1, ...replacement);
+        return lines.join(eol);
+      });
+      if (saved.revision !== revision) onChanged?.([saved.path]);
+      return result({ ...saved, changed: saved.revision !== revision });
+    },
+  }), defineTool({
+    name: "search_project_files", label: "Search project text files",
+    description: "Search visible text files in the Code panel by substring or regular expression. Returns matching file paths, 1-based line and column numbers, and line excerpts.",
+    parameters: Type.Object({
+      query: Type.String({ minLength: 1, maxLength: 500 }),
+      regex: Type.Optional(Type.Boolean()),
+      caseSensitive: Type.Optional(Type.Boolean()),
+      directory: Type.Optional(Type.String({ maxLength: 1024 })),
+      fileQuery: Type.Optional(Type.String({ maxLength: 200, description: "Optional case-insensitive path substring filter." })),
+      ...pages,
+    }, { additionalProperties: false }),
+    execute: async (_callId, { query, regex, caseSensitive, directory, fileQuery, offset, limit }, signal) => {
+      const searched = await searchWorkspaceFiles(workspace, {
+        query,
+        regex,
+        caseSensitive,
+        directory: directory ? checkedPath(directory, "code") : undefined,
+        fileQuery,
+        maxMatches: 500,
+        filterPath: (entryPath) => scopedPath(entryPath, "code"),
+        signal,
+      });
+      const { items, ...pagination } = page(searched.matches, offset, limit);
+      return result({ ...pagination, truncated: searched.truncated, filesSearched: searched.filesSearched, items });
     },
   }), defineTool({
     name: "create_project_entry", label: "Create project file or folder",

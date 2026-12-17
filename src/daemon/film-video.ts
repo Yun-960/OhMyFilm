@@ -12,6 +12,7 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
   hasAudio: boolean;
   width: number;
   height: number;
+  fps?: number;
 }> {
   signal?.throwIfAborted();
   const input = new Input({ source: new FilePathSource(file), formats: ALL_FORMATS });
@@ -22,12 +23,40 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
     if (!video) throw new Error("Missing video track");
     const duration = await video.computeDuration() - await video.getFirstTimestamp();
     if (!Number.isFinite(duration) || duration <= 0) throw new Error("Missing video duration");
-    const [width, height, audio] = await Promise.all([video.getDisplayWidth(), video.getDisplayHeight(), input.getPrimaryAudioTrack()]);
+    const [width, height, audio, metrics] = await Promise.all([
+      video.getDisplayWidth(),
+      video.getDisplayHeight(),
+      input.getPrimaryAudioTrack(),
+      video.computeFrameRateMetrics().catch(() => undefined),
+    ]);
     signal?.throwIfAborted();
-    return { duration, hasAudio: Boolean(audio), width, height };
+    const rawFps = metrics?.bestGuessFrameRate;
+    const fps = typeof rawFps === "number" && Number.isFinite(rawFps) && rawFps >= 1 && rawFps <= 240
+      ? Math.round(rawFps * 1000) / 1000
+      : undefined;
+    return { duration, hasAudio: Boolean(audio), width, height, ...(fps !== undefined ? { fps } : {}) };
   } catch (cause) {
     signal?.throwIfAborted();
     throw cause;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    input.dispose();
+  }
+}
+
+export async function readFilmAudioDuration(file: string, signal?: AbortSignal): Promise<number | undefined> {
+  signal?.throwIfAborted();
+  const input = new Input({ source: new FilePathSource(file), formats: ALL_FORMATS });
+  const abort = () => input.dispose();
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const audio = await input.getPrimaryAudioTrack();
+    if (!audio) return undefined;
+    const duration = await audio.computeDuration() - await audio.getFirstTimestamp();
+    signal?.throwIfAborted();
+    return Number.isFinite(duration) && duration > 0 ? duration : undefined;
+  } catch {
+    return undefined;
   } finally {
     signal?.removeEventListener("abort", abort);
     input.dispose();

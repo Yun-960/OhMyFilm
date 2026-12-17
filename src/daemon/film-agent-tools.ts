@@ -1,17 +1,28 @@
+import path from "node:path";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { VIDEO_ASPECT_RATIOS, VIDEO_MAX_DURATION_SECONDS, VIDEO_REFERENCE_MODES, VIDEO_RESOLUTIONS } from "../shared/contracts.js";
-import { FILM_ANALYSIS_MAX_SECONDS, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS } from "../shared/film.js";
+import { FILM_ANALYSIS_MAX_SECONDS, FILM_MAX_AUDIO_OFFSET_SECONDS, FILM_MAX_AUDIO_TRACKS, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, type FilmAudioTrack } from "../shared/film.js";
 import { filmPrevisInput, shotObjectOverridesInput } from "./film-previs-input.js";
 import { sampleFilmReferenceFrames } from "./film-reference-frames.js";
 import { filmStoryboardRequest } from "./film-storyboard.js";
 import type { FilmStore } from "./film-store.js";
+import { getWorkspaceMedia } from "./workspace.js";
 
 const revision = Type.Integer({ minimum: 0, description: "Current revision returned by get_film" });
 const id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,100}$" });
 const optionalText = Type.Optional(Type.String());
 const seconds = Type.Number({ minimum: 0 });
 const volume = Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Mix level, from 0 (mute) to 1 (full volume)." }));
+const audioOffset = Type.Optional(Type.Union([
+  Type.Number({ minimum: -FILM_MAX_AUDIO_OFFSET_SECONDS, maximum: FILM_MAX_AUDIO_OFFSET_SECONDS }),
+  Type.Null(),
+], { description: "Separate audio track offset in seconds (positive delays audio, negative trims its start). Pass null to clear." }));
+const exportFps = Type.Optional(Type.Union([
+  Type.Literal("source"),
+  Type.Number({ minimum: 1, maximum: 120 }),
+], { description: "Output frame rate (1-120) or \"source\" to keep the first shot's original frame rate. Defaults to 30." }));
+const exportDimension = Type.Optional(Type.Integer({ minimum: 16, maximum: 4096, multipleOf: 2 }));
 const model = Type.Object({ provider: Type.String(), id: Type.String() });
 const result = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], details: {} });
 
@@ -100,6 +111,94 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
       },
     }),
     defineTool({
+      name: "update_film_shot",
+      label: "Update one film shot",
+      description: "Update a single existing Film shot's title, prompt, duration, subtitle, scene assignment, audio offset, or order without resubmitting the whole storyboard. Preserves all candidates, selections, trims, camera tracks and object overrides.",
+      parameters: Type.Object({
+        revision,
+        shotId: id,
+        sceneId: Type.Optional(id),
+        title: Type.Optional(Type.String({ maxLength: 200 })),
+        prompt: Type.Optional(Type.String({ maxLength: 20_000 })),
+        durationSeconds: Type.Optional(Type.Number({ minimum: 1, maximum: VIDEO_MAX_DURATION_SECONDS })),
+        subtitle: Type.Optional(Type.Union([Type.String({ maxLength: 2000 }), Type.Null()])),
+        audioOffsetSeconds: audioOffset,
+        insertAtIndex: Type.Optional(Type.Integer({ minimum: 0, description: "Optional 0-based target index to reorder this shot in the film timeline." })),
+      }, { additionalProperties: false }),
+      execute: async (_callId, input) => {
+        const document = await current(input.revision);
+        const index = document.shots.findIndex((shot) => shot.id === input.shotId);
+        if (index < 0) throw new Error("Film shot not found.");
+        if (input.sceneId !== undefined && !document.scenes.some((scene) => scene.id === input.sceneId)) {
+          throw new Error("Target Film scene not found.");
+        }
+        const shot = document.shots[index]!;
+        const { subtitle: _oldSub, audioOffsetSeconds: _oldOffset, ...base } = shot;
+        const nextSubtitle = input.subtitle === undefined ? shot.subtitle : input.subtitle ?? undefined;
+        const nextAudioOffset = input.audioOffsetSeconds === undefined ? shot.audioOffsetSeconds : input.audioOffsetSeconds ?? undefined;
+        const updatedShot = {
+          ...base,
+          ...(input.sceneId !== undefined ? { sceneId: input.sceneId } : {}),
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
+          ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
+          ...(nextSubtitle !== undefined ? { subtitle: nextSubtitle } : {}),
+          ...(nextAudioOffset !== undefined ? { audioOffsetSeconds: nextAudioOffset } : {}),
+        };
+        const shots = document.shots.filter((_, currentIndex) => currentIndex !== index);
+        const targetIndex = input.insertAtIndex === undefined
+          ? index
+          : Math.max(0, Math.min(shots.length, input.insertAtIndex));
+        shots.splice(targetIndex, 0, updatedShot);
+        const updated = await film.save(projectId, { ...document, shots });
+        return result({ revision: updated.revision, shot: updated.shots.find((item) => item.id === input.shotId), index: targetIndex });
+      },
+    }),
+    defineTool({
+      name: "set_film_audio_tracks",
+      label: "Set timeline audio tracks",
+      description: "Set the Film's global timeline audio tracks (narration, BGM, sound effects) mixed during export_film with independent start times, trims, volumes and fades. Pass an empty list to clear global audio tracks.",
+      parameters: Type.Object({
+        revision,
+        audioTracks: Type.Array(Type.Object({
+          id,
+          path: Type.String({ minLength: 1, maxLength: 1000 }),
+          name: Type.Optional(Type.String({ minLength: 1, maxLength: 250 })),
+          startSeconds: Type.Number({ minimum: 0, maximum: 3600 }),
+          trimStartSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 3600 })),
+          trimEndSeconds: Type.Optional(Type.Number({ minimum: 0.01, maximum: 3600 })),
+          volume: Type.Optional(Type.Number({ minimum: 0, maximum: 2 })),
+          fadeInSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 60 })),
+          fadeOutSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 60 })),
+        }, { additionalProperties: false }), { maxItems: FILM_MAX_AUDIO_TRACKS }),
+      }, { additionalProperties: false }),
+      execute: async (_callId, input) => {
+        const document = await current(input.revision);
+        const validated: FilmAudioTrack[] = [];
+        for (const track of input.audioTracks) {
+          const media = await getWorkspaceMedia(workspacePath, track.path);
+          if (media.mediaType !== "audio") throw new Error(`“${track.path}” is not an audio file.`);
+          validated.push({
+            id: track.id,
+            path: media.relativePath,
+            name: track.name ?? path.basename(media.relativePath),
+            startSeconds: track.startSeconds,
+            ...(track.trimStartSeconds !== undefined ? { trimStartSeconds: track.trimStartSeconds } : {}),
+            ...(track.trimEndSeconds !== undefined ? { trimEndSeconds: track.trimEndSeconds } : {}),
+            ...(track.volume !== undefined ? { volume: track.volume } : {}),
+            ...(track.fadeInSeconds !== undefined ? { fadeInSeconds: track.fadeInSeconds } : {}),
+            ...(track.fadeOutSeconds !== undefined ? { fadeOutSeconds: track.fadeOutSeconds } : {}),
+          });
+        }
+        const { audioTracks: _oldTracks, ...rest } = document;
+        const updated = await film.save(projectId, {
+          ...rest,
+          ...(validated.length ? { audioTracks: validated } : {}),
+        });
+        return result({ revision: updated.revision, audioTracks: updated.audioTracks ?? [] });
+      },
+    }),
+    defineTool({
       name: "save_film_previs",
       label: "Save stage and camera tracks",
       description: "Apply a requested 3D stage arrangement and/or named camera tracks to one Film scene in a single save. First use get_film for the current revision, scene and shot IDs. Preserve existing objects and keys within each supplied list unless the person wants those changed. Omit untouched stage or shots and use null to clear explicitly. For model objects, use real workspace-relative GLB paths. This does not generate media or change takes.",
@@ -112,7 +211,7 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
     defineTool({
       name: "set_shot_object_overrides",
       label: "Set shot object states",
-      description: "Save object visibility, position, yaw, pitch, roll, or scale for one shot. Use object IDs from its scene and the current revision from get_film. Entries merge with that shot's saved overrides. Use an object ID alone to reset it, or replace=true and an empty list to clear the shot. Saved shot previews use these states.",
+      description: "Save object visibility, position, yaw, pitch, roll, scale, person pose/headYaw/headPitch, or automatic lookAt orientation for one shot. Use object IDs from its scene and the current revision from get_film. Entries merge with that shot's saved overrides. Use an object ID alone to reset it, or replace=true and an empty list to clear the shot. Saved shot previews use these states.",
       parameters: shotObjectOverridesInput,
       execute: async (_callId, input, signal) => {
         const document = await film.setShotObjectOverrides(projectId, input, signal);
@@ -182,6 +281,7 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
         trimEndSeconds: Type.Optional(Type.Union([seconds, Type.Null()])),
         videoVolume: volume,
         audioVolume: volume,
+        audioOffsetSeconds: audioOffset,
       }),
       execute: async (_callId, input) => {
         const document = await current(input.revision);
@@ -189,8 +289,10 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
         if (!shot) throw new Error("Film shot not found.");
         const selectedVideoId = input.videoId === undefined ? shot.selectedVideoId : input.videoId ?? undefined;
         const sameVideo = selectedVideoId === shot.selectedVideoId;
+        const nextAudioOffset = input.audioOffsetSeconds === undefined ? shot.audioOffsetSeconds : input.audioOffsetSeconds ?? undefined;
+        const { audioOffsetSeconds: _oldOffset, ...shotWithoutOffset } = shot;
         const next = {
-          ...shot,
+          ...shotWithoutOffset,
           selectedImageId: input.imageId === undefined ? shot.selectedImageId : input.imageId ?? undefined,
           selectedVideoId,
           selectedAudioId: input.audioId === undefined ? shot.selectedAudioId : input.audioId ?? undefined,
@@ -198,6 +300,7 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
           trimEndSeconds: input.trimEndSeconds === undefined && sameVideo ? shot.trimEndSeconds : input.trimEndSeconds ?? undefined,
           videoVolume: input.videoVolume ?? shot.videoVolume,
           audioVolume: input.audioVolume ?? shot.audioVolume,
+          ...(nextAudioOffset !== undefined ? { audioOffsetSeconds: nextAudioOffset } : {}),
         };
         const updated = await film.save(projectId, {
           ...document,
@@ -220,9 +323,18 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
     defineTool({
       name: "export_film",
       label: "Export film",
-      description: "Render the saved cut as an MP4 in this Film project's assets. Every shot needs a selected video candidate.",
-      parameters: Type.Object({ revision }),
-      execute: async (_callId, input, signal) => result(await film.export(projectId, input.revision, signal)),
+      description: "Render the saved cut (including any saved global audio tracks) as an MP4 in this Film project's assets. Supports optional custom or \"source\" frame rate (fps) and output dimensions. Every shot needs a selected video candidate.",
+      parameters: Type.Object({
+        revision,
+        fps: exportFps,
+        width: exportDimension,
+        height: exportDimension,
+      }, { additionalProperties: false }),
+      execute: async (_callId, input, signal) => result(await film.export(projectId, input.revision, signal, {
+        fps: input.fps,
+        width: input.width,
+        height: input.height,
+      })),
     }),
     defineTool({
       name: "export_film_subtitles",

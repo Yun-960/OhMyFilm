@@ -1,4 +1,4 @@
-import { composeShotStage } from "../shared/film-stage.js";
+import { composeShotStage, composeShotStageAt } from "../shared/film-stage.js";
 import { isPrevisRenderClipMediaType, PREVIS_RENDER_MAX_CLIP_BYTES, PREVIS_RENDER_MAX_IMAGE_CHARS, type PrevisWorkerReply, type PrevisWorkerRequest } from "../shared/previs-render.js";
 import { createFilmStageView } from "./film-stage-webgl.js";
 
@@ -22,7 +22,9 @@ async function render({ request, daemonUrl, token }: PrevisWorkerRequest): Promi
   const { projectId, stage, views, width, height, showGrid, builtinModelIds = [], clip } = request;
   const host = document.querySelector<HTMLDivElement>("#stage");
   if (!host) throw new Error("The whitebox renderer is missing its viewport.");
-  const objectsByView = views.map((view) => composeShotStage(stage, view.kind === "shot" ? view.objectOverrides : undefined).objects);
+  const objectsByView = views.map((view) => view.kind === "shot"
+    ? composeShotStageAt(stage, view.objectOverrides, view.objectTracks, view.frame ?? 0).objects
+    : composeShotStage(stage).objects);
   const shownIds = new Set(objectsByView.flatMap((objects) => objects.map(({ id }) => id)));
   const objects = clip ? stage.objects : stage.objects.filter(({ id }) => shownIds.has(id));
   const models = objects.filter(({ kind }) => kind === "model");
@@ -68,7 +70,7 @@ async function render({ request, daemonUrl, token }: PrevisWorkerRequest): Promi
       scene.setObjects(objects, sources);
       await ready;
       if (clip) {
-        const blob = await scene.encodeClip(clip.cameraTrack, clip.durationSeconds, new AbortController().signal);
+        const blob = await scene.encodeClip(clip.cameraTrack, clip.durationSeconds, new AbortController().signal, clip.objectTracks);
         if (!isPrevisRenderClipMediaType(blob.type) || !blob.size || blob.size > PREVIS_RENDER_MAX_CLIP_BYTES) {
           throw new Error("The rendered whitebox clip has an unsupported format or exceeds its size limit.");
         }

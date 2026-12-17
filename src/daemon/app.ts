@@ -147,6 +147,8 @@ import { panelStateIssue } from "../shared/plugin-panel-state.js";
 import { isPluginId, networkCovers, PLUGIN_MEDIA_KINDS, PROJECT_PUBLISHER, pluginApiIssue, type PluginMediaKind, type PluginSave3DModel } from "../shared/plugin-manifest.js";
 import { PageToolError, PluginPageTools, type PageToolAnswer } from "./plugin-page-tools.js";
 import { PanelScreenshots, type PanelScreenshotAnswer } from "./panel-screenshots.js";
+import { createEditorControlTools, EditorControl } from "./editor-control.js";
+import type { EditorControlAnswer } from "../shared/editor-control.js";
 import { createPluginFolder, deletePluginFile, listPluginFiles, movePluginFile, openPluginFile, PLUGIN_FILE_MAX_BYTES, PluginFileError, writablePath, writePluginFile } from "./plugin-files.js";
 import { isOwned, ownedFolders, PluginPendingWrites, ProjectIdle } from "./plugin-pending-writes.js";
 import { PluginModelError, PluginModels } from "./plugin-models.js";
@@ -1048,6 +1050,11 @@ export function createApp(options: AppOptions = {}) {
       return project ? (await pagePanels(project)).map(({ plugin, id, title }) => ({ plugin, id, title })) : [];
     },
   });
+  /** Unified live UI state & control bridge between agents/MCP clients and open desktop windows. */
+  const editorControl = new EditorControl({
+    publish: (projectId, type, data) => events.publish(projectId, type, data),
+    windows: (projectId) => openStreams.get(projectId) ?? 0,
+  });
   const projectPanelTools = (project: ProjectState) => [
     ...createCanvasAgentTools(project.id, canvasStore, projectWrites, ({ target, ...input }, signal) =>
       projectWrites.write(project.id, async () => {
@@ -1066,6 +1073,7 @@ export function createApp(options: AppOptions = {}) {
       onChanged: (paths) => events.publish(project.id, "project.files.changed", { paths }),
     }),
     ...filmAgentTools(project),
+    ...createEditorControlTools(project.id, editorControl),
   ];
   /** OhMyGame's own tools for a conversation, the same for Pi and for a coding agent. */
   const projectAgentTools = async (project: ProjectState, conversation: StoredConversation) => {
@@ -2716,6 +2724,32 @@ export function createApp(options: AppOptions = {}) {
       },
     },
   }, async (request, reply) => panelScreenshots.answer(request.params.projectId, request.params.request, request.body)
+    ? reply.code(204).send()
+    : reply.code(404).send({ error: "Nothing waits for this answer" }));
+
+  // The window's answers to an agent's live editor state read, panel switch,
+  // selection/focus, panel screenshot, or Film playback control command.
+  app.post<{ Params: { projectId: string; request: string }; Body: EditorControlAnswer }>("/projects/:projectId/editor-control/:request", {
+    bodyLimit: 12 * 1024 * 1024,
+    schema: {
+      body: {
+        oneOf: [
+          { type: "object", additionalProperties: false, required: ["started"], properties: { started: { const: true } } },
+          { type: "object", additionalProperties: false, required: ["declined"], properties: { declined: { type: "string", minLength: 1, maxLength: 1000 } } },
+          { type: "object", additionalProperties: false, required: ["error"], properties: { error: { type: "string", minLength: 1, maxLength: 2000 } } },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["result"],
+            properties: {
+              result: {},
+              image: PANEL_CAPTURE_SCHEMA,
+            },
+          },
+        ],
+      },
+    },
+  }, async (request, reply) => editorControl.answer(request.params.projectId, request.params.request, request.body)
     ? reply.code(204).send()
     : reply.code(404).send({ error: "Nothing waits for this answer" }));
 

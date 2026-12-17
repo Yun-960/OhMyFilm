@@ -1,4 +1,4 @@
-import type { FilmStage, StageCameraKey, StageCameraPose, StageObjectOverride } from "./film-stage.js";
+import type { FilmStage, StageCameraKey, StageCameraPose, StageObjectOverride, StageObjectTrack } from "./film-stage.js";
 
 export const PREVIS_RENDER_MAX_VIEWS = 12;
 export const PREVIS_RENDER_MAX_WIDTH = 1280;
@@ -11,7 +11,14 @@ export const PREVIS_RENDER_CHANNEL = "ohmygame:previs-render";
 export type PrevisRenderView =
   | { kind: "overview"; pose?: StageCameraPose }
   | { kind: "top" }
-  | { kind: "shot"; pose: StageCameraPose; avoidNearOcclusion?: boolean; objectOverrides?: StageObjectOverride[] };
+  | {
+    kind: "shot";
+    pose: StageCameraPose;
+    avoidNearOcclusion?: boolean;
+    objectOverrides?: StageObjectOverride[];
+    objectTracks?: StageObjectTrack[];
+    frame?: number;
+  };
 
 export interface PrevisRenderRequest {
   projectId: string;
@@ -22,8 +29,8 @@ export interface PrevisRenderRequest {
   showGrid: boolean;
   /** Catalog IDs the caller resolved for an unsaved template preview. */
   builtinModelIds?: string[];
-  /** Render a saved camera track as a clip instead of requesting still views. */
-  clip?: { cameraTrack: StageCameraKey[]; durationSeconds: number };
+  /** Render a saved camera track (and optional animated object tracks) as a clip instead of requesting still views. */
+  clip?: { cameraTrack: StageCameraKey[]; durationSeconds: number; objectTracks?: StageObjectTrack[] };
 }
 
 export type PrevisRenderClipMediaType = "video/mp4" | "video/webm";

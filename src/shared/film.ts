@@ -1,5 +1,5 @@
 import { AUDIO_KINDS, type AudioKind } from "./audio.js";
-import { isFilmStage, isStageCameraTrack, isStageObjectOverrides, type FilmStage, type StageCameraKey, type StageObjectOverride } from "./film-stage.js";
+import { isFilmStage, isStageCameraTrack, isStageObjectOverrides, isStageObjectTracks, type FilmStage, type StageCameraKey, type StageObjectOverride, type StageObjectTrack } from "./film-stage.js";
 import {
   VIDEO_ASPECT_RATIOS, VIDEO_MAX_DURATION_SECONDS, VIDEO_REFERENCE_MODES, VIDEO_RESOLUTIONS, type ModelRef, type RunVideoToolRequest,
   type VideoAspectRatio, type VideoReferenceMode, type VideoResolution,
@@ -10,6 +10,8 @@ export const FILM_BODY_BYTES = 4 * 1024 * 1024;
 export const FILM_MAX_SHOTS = 80;
 export const FILM_MAX_CANDIDATES = 24;
 export const FILM_MAX_TRIM_SECONDS = 120;
+export const FILM_MAX_AUDIO_TRACKS = 16;
+export const FILM_MAX_AUDIO_OFFSET_SECONDS = 120;
 export const FILM_ANALYSIS_MAX_SECONDS = FILM_MAX_TRIM_SECONDS;
 export const LOCAL_TOONFLOW_PUBLISHER = "toonflow-local";
 export const FILM_PREINSTALLED_PLUGIN_IDS = [
@@ -56,8 +58,23 @@ export interface FilmShot {
   subtitle?: string;
   videoVolume?: number;
   audioVolume?: number;
+  /** Offset of the shot's separate audio track in seconds (positive delays audio, negative trims start). */
+  audioOffsetSeconds?: number;
   cameraTrack?: StageCameraKey[];
   objectOverrides?: StageObjectOverride[];
+  objectTracks?: StageObjectTrack[];
+}
+
+export interface FilmAudioTrack {
+  id: string;
+  path: string;
+  name: string;
+  startSeconds: number;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
+  volume?: number;
+  fadeInSeconds?: number;
+  fadeOutSeconds?: number;
 }
 
 interface FilmVideoOptions {
@@ -94,6 +111,7 @@ export interface FilmDocument {
   script: string;
   scenes: FilmScene[];
   shots: FilmShot[];
+  audioTracks?: FilmAudioTrack[];
   jobs?: FilmGenerationJob[];
 }
 
@@ -127,6 +145,10 @@ export interface FilmResumeRequest {
 export interface FilmExportResult {
   path: string;
   name: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  durationSeconds?: number;
 }
 
 export interface FilmSubtitleExportResult {
@@ -234,8 +256,21 @@ function isShot(value: unknown): value is FilmShot {
     (value.subtitle === undefined || boundedString(value.subtitle, 2000)) &&
     (value.videoVolume === undefined || inRange(value.videoVolume, 0, 1)) &&
     (value.audioVolume === undefined || inRange(value.audioVolume, 0, 1)) &&
+    (value.audioOffsetSeconds === undefined || inRange(value.audioOffsetSeconds, -FILM_MAX_AUDIO_OFFSET_SECONDS, FILM_MAX_AUDIO_OFFSET_SECONDS)) &&
     (value.cameraTrack === undefined || isStageCameraTrack(value.cameraTrack)) &&
-    (value.objectOverrides === undefined || isStageObjectOverrides(value.objectOverrides));
+    (value.objectOverrides === undefined || isStageObjectOverrides(value.objectOverrides)) &&
+    (value.objectTracks === undefined || isStageObjectTracks(value.objectTracks));
+}
+
+function isAudioTrack(value: unknown): value is FilmAudioTrack {
+  if (!filmObject(value) || !isFilmId(value.id) || !isFilmMediaPath(value.path) ||
+    !boundedString(value.name, 250) || !inRange(value.startSeconds, 0, 3600)) return false;
+  const { trimStartSeconds: start, trimEndSeconds: end } = value;
+  return (start === undefined || inRange(start, 0, 3600)) &&
+    (end === undefined || inRange(end, 0.01, 3600) && end > (typeof start === "number" ? start : 0)) &&
+    (value.volume === undefined || inRange(value.volume, 0, 2)) &&
+    (value.fadeInSeconds === undefined || inRange(value.fadeInSeconds, 0, 60)) &&
+    (value.fadeOutSeconds === undefined || inRange(value.fadeOutSeconds, 0, 60));
 }
 
 function isGenerationJob(value: unknown): value is FilmGenerationJob {
@@ -259,19 +294,27 @@ export function isFilmDocument(value: unknown): value is FilmDocument {
     !value.shots.every(isShot) || !uniqueIds(value.shots)) return false;
   const sceneIds = new Set(value.scenes.map(({ id }) => id));
   return value.shots.every((shot) => sceneIds.has(shot.sceneId)) &&
+    (value.audioTracks === undefined || Array.isArray(value.audioTracks) && value.audioTracks.length <= FILM_MAX_AUDIO_TRACKS &&
+      value.audioTracks.every(isAudioTrack) && uniqueIds(value.audioTracks)) &&
     (value.jobs === undefined || Array.isArray(value.jobs) && value.jobs.length <= 20 &&
       value.jobs.every(isGenerationJob) && uniqueIds(value.jobs));
 }
 
 export function pruneShotObjectOverrides(document: FilmDocument): FilmDocument {
-  if (!document.shots.some(({ objectOverrides }) => objectOverrides?.length)) return document;
+  if (!document.shots.some(({ objectOverrides, objectTracks }) => objectOverrides?.length || objectTracks?.length)) return document;
   const objectIds = new Map(document.scenes.map(({ id, stage }) => [id, new Set(stage?.objects.map((prop) => prop.id))]));
   const shots = document.shots.map((shot) => {
-    const { objectOverrides, ...original } = shot;
-    if (!objectOverrides?.length) return shot;
-    const remaining = objectOverrides.filter(({ objectId }) => objectIds.get(shot.sceneId)?.has(objectId));
-    if (remaining.length === objectOverrides.length) return shot;
-    return remaining.length ? { ...original, objectOverrides: remaining } : original;
+    const { objectOverrides, objectTracks, ...original } = shot;
+    if (!objectOverrides?.length && !objectTracks?.length) return shot;
+    const valid = objectIds.get(shot.sceneId);
+    const remainingOverrides = objectOverrides?.filter(({ objectId }) => valid?.has(objectId));
+    const remainingTracks = objectTracks?.filter(({ objectId }) => valid?.has(objectId));
+    if (remainingOverrides?.length === objectOverrides?.length && remainingTracks?.length === objectTracks?.length) return shot;
+    return {
+      ...original,
+      ...(remainingOverrides?.length ? { objectOverrides: remainingOverrides } : {}),
+      ...(remainingTracks?.length ? { objectTracks: remainingTracks } : {}),
+    };
   });
   return { ...document, shots };
 }

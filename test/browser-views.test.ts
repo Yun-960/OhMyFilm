@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createBrowserUseTool } from "../src/daemon/browser-tools.js";
 import { ElectronBrowserDriver } from "../src/desktop/browser-driver.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserState } from "../src/shared/browser.js";
@@ -36,8 +40,8 @@ const electron = vi.hoisted(() => {
     downloadURL = vi.fn();
     isLoading = () => this.loading;
     isLoadingMainFrame = () => this.loading;
-    executeJavaScript = vi.fn(async () => ({ url: "https://example.com/", title: "Example", viewport: { width: 600, height: 500 }, text: "Hello", elements: [] }));
-    debugger = { isAttached: vi.fn(() => false), attach: vi.fn(), detach: vi.fn(), sendCommand: vi.fn(async () => ({})) };
+    executeJavaScript = vi.fn(async (_script: string, _userGesture?: boolean): Promise<any> => ({ url: "https://example.com/", title: "Example", viewport: { width: 600, height: 500 }, text: "Hello", elements: [] }));
+    debugger = { isAttached: vi.fn(() => false), attach: vi.fn(), detach: vi.fn(), sendCommand: vi.fn(async (_method: string, _params?: Record<string, unknown>): Promise<any> => ({})) };
     setWindowOpenHandler = vi.fn((handler) => {
       this.openHandler = handler;
     });
@@ -645,4 +649,76 @@ it("stops a batch after switching away and back during a wait", async () => {
   await assertion;
   expect(electron.views[0]!.webContents.debugger.sendCommand).not.toHaveBeenCalled();
   driver.close();
+});
+
+it("supports wait_for, drag, and CDP file upload actions with workspace-path enforcement", async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), "ohmyfilm-browser-upload-"));
+  try {
+    const sampleFile = path.join(workspace, "reference.png");
+    await writeFile(sampleFile, Buffer.from([137, 80, 78, 71]));
+    await writeFile(path.join(workspace, ".env"), "SECRET=1\n");
+
+    const { views, editor } = create();
+    views.attach("p1", "panel", editor, layout, saved, labels);
+    views.ready("p1", "panel");
+    const contents = electron.views[0]!.webContents;
+    let waitChecks = 0;
+    contents.executeJavaScript.mockImplementation(async (script: string) => {
+      if (script.includes("condition.state")) {
+        waitChecks += 1;
+        return waitChecks >= 2;
+      }
+      return { url: "https://example.com/", title: "Example", viewport: { width: 600, height: 500 }, text: "Loaded", elements: [] };
+    });
+    contents.debugger.sendCommand.mockImplementation(async (method: string) => {
+      if (method === "Runtime.evaluate") return { result: { objectId: "obj-file-1" } };
+      if (method === "DOM.requestNode") return { nodeId: 42 };
+      return {};
+    });
+
+    const driver = new ElectronBrowserDriver(views, () => {});
+    const tool = createBrowserUseTool("p1", driver, workspace);
+    try {
+      // Sensitive and escaping paths are rejected before hitting ElectronBrowserDriver.
+      await expect(tool.execute("u1", {
+        operation: "act",
+        tabId: "a",
+        actions: [{ type: "upload", target: { selector: 'input[type="file"]' }, paths: [".env"] }],
+      }, undefined, undefined, {} as never)).rejects.toThrow(/non-sensitive/i);
+      await expect(tool.execute("u2", {
+        operation: "act",
+        tabId: "a",
+        actions: [{ type: "upload", target: { selector: 'input[type="file"]' }, paths: ["../outside.png"] }],
+      }, undefined, undefined, {} as never)).rejects.toThrow(/project-relative/i);
+      await expect(tool.execute("w0", {
+        operation: "act",
+        tabId: "a",
+        actions: [{ type: "wait_for", state: "visible" }],
+      }, undefined, undefined, {} as never)).rejects.toThrow(/text or selector/i);
+
+      // Valid wait_for + drag + upload sequence runs end-to-end through CDP.
+      await tool.execute("ok", {
+        operation: "act",
+        tabId: "a",
+        actions: [
+          { type: "wait_for", text: "Loaded", timeoutMs: 2_000 },
+          { type: "drag", from: { x: 10, y: 20 }, to: { x: 110, y: 120 }, steps: 3 },
+          { type: "upload", target: { selector: 'input[type="file"]' }, paths: ["reference.png"] },
+        ],
+      }, undefined, undefined, {} as never);
+
+      expect(waitChecks).toBe(2);
+      expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.dispatchMouseEvent", expect.objectContaining({ type: "mousePressed", x: 10, y: 20, button: "left" }));
+      expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.dispatchMouseEvent", expect.objectContaining({ type: "mouseMoved", x: 110, y: 120, buttons: 1 }));
+      expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.dispatchMouseEvent", expect.objectContaining({ type: "mouseReleased", x: 110, y: 120, button: "left" }));
+      expect(contents.debugger.sendCommand).toHaveBeenCalledWith("DOM.setFileInputFiles", {
+        nodeId: 42,
+        files: [expect.stringMatching(/reference\.png$/)],
+      });
+    } finally {
+      driver.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });

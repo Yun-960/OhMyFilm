@@ -6,7 +6,11 @@ import { AUDIO_KINDS } from "../shared/audio.js";
 import type { RunToolRequest, ToolRunFile, VideoGenerationReference, WorkspaceFile } from "../shared/contracts.js";
 import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../shared/film-stage-operation.js";
 import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
-import { composeShotStage, FILM_STAGE_AXES, FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack, type FilmStage, type StageObject } from "../shared/film-stage.js";
+import {
+  composeShotStage, FILM_STAGE_AXES, FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack,
+  isStageObjectTracks, stageLookAtAngles,
+  type FilmStage, type StageObject, type StageObjectKey, type StageObjectTrack, type StagePersonPose, type StagePoint,
+} from "../shared/film-stage.js";
 import type { FilmStoryboardDraft } from "../shared/film-storyboard.js";
 import {
   emptyFilm, FILM_BODY_BYTES, FILM_FILE, FILM_MAX_CANDIDATES, FILM_MAX_SHOTS, filmObject,
@@ -18,8 +22,8 @@ import {
 import { PROJECT_DATA_DIRECTORY } from "../shared/project-layout.js";
 import { isPrevisRenderClip, PREVIS_RENDER_MAX_CLIP_BYTES, PREVIS_RENDER_MAX_HEIGHT, PREVIS_RENDER_MAX_WIDTH, type PrevisRender } from "../shared/previs-render.js";
 import { detectFilmShots } from "./film-analysis.js";
-import { exportFilm, exportFilmSubtitles } from "./film-export.js";
-import { editStageObjectsInput, filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput, shotObjectOverridesInput } from "./film-previs-input.js";
+import { exportFilm, exportFilmSubtitles, type FilmExportOptions } from "./film-export.js";
+import { editStageObjectsInput, filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput, shotObjectOverridesInput, shotObjectTracksInput } from "./film-previs-input.js";
 import type { FilmStageLibrary } from "./film-stage-library.js";
 import { inspectStageModelInput, splitStageModelInput } from "./film-stage-model-input.js";
 import { inspectStageModel, planStageModelSplit, readStageModel, stagePartPosition, STAGE_GLB_MAX_BYTES, writeStageModelSplit } from "./film-stage-model.js";
@@ -84,6 +88,7 @@ export class FilmStore {
       }
       return this.#write(projectId, {
         version: 1, revision: current.revision, script: next.script, scenes: next.scenes, shots: next.shots,
+        ...(next.audioTracks?.length ? { audioTracks: next.audioTracks } : {}),
         ...(current.jobs ? { jobs: current.jobs } : {}),
       });
     });
@@ -142,16 +147,110 @@ export class FilmStore {
       signal?.throwIfAborted();
       const shot = filmShot(current, body.shotId);
       const scene = current.scenes.find(({ id }) => id === shot.sceneId);
-      const objectIds = new Set(scene?.stage?.objects.map(({ id }) => id));
-      const stored = body.replace ? [] : shot.objectOverrides?.filter(({ objectId }) => objectIds.has(objectId)) ?? [];
+      const sceneObjects = new Map(scene?.stage?.objects.map((item) => [item.id, item]));
+      const stored = body.replace ? [] : shot.objectOverrides?.filter(({ objectId }) => sceneObjects.has(objectId)) ?? [];
       const next = new Map(stored.map((override) => [override.objectId, override]));
-      for (const { objectId, ...state } of body.overrides) {
-        if (!objectIds.has(objectId)) throw new FilmError(`Stage object ${objectId} does not belong to the shot's scene.`, 404);
-        if (Object.values(state).every((value) => value === undefined)) next.delete(objectId);
-        else next.set(objectId, { ...next.get(objectId), objectId, ...state });
+      // Keep a live composed view so lookAt resolves against updated positions within the same batch.
+      const composed = new Map<string, StageObject>(
+        (scene?.stage ? composeShotStage(scene.stage, stored).objects : []).map((item) => [item.id, item]),
+      );
+      for (const { objectId, lookAt, ...state } of body.overrides) {
+        const base = sceneObjects.get(objectId);
+        if (!base) throw new FilmError(`Stage object ${objectId} does not belong to the shot's scene.`, 404);
+        if ((state.pose !== undefined || state.headYaw !== undefined || state.headPitch !== undefined) && base.kind !== "person") {
+          throw new FilmError("Pose and head angles apply only to person objects.");
+        }
+        if (lookAt === undefined && Object.values(state).every((value) => value === undefined)) {
+          next.delete(objectId);
+          composed.set(objectId, base);
+          continue;
+        }
+        const merged = { ...next.get(objectId), objectId, ...state };
+        if (lookAt) {
+          const sourcePos = merged.position ?? base.position;
+          const sourceScale = merged.scale ?? base.scale;
+          const sourcePose = merged.pose ?? base.pose;
+          const aimed = resolveStageLookAt(objectId, base.kind, sourcePos, sourceScale, sourcePose, lookAt, composed, sceneObjects);
+          if (state.yaw === undefined) merged.yaw = aimed.yaw;
+          if (lookAt.includeHeadPitch && base.kind === "person" && state.headPitch === undefined) {
+            merged.headPitch = aimed.headPitch;
+          }
+        }
+        next.set(objectId, merged);
+        composed.set(objectId, { ...base, ...merged });
       }
       const { objectOverrides: _previous, ...original } = shot;
       const updated = next.size ? { ...original, objectOverrides: [...next.values()] } : original;
+      return this.#write(projectId, replaceShot(current, updated));
+    });
+  }
+
+  async setShotObjectTracks(projectId: string, body: unknown, signal?: AbortSignal): Promise<FilmDocument> {
+    if (!Check(shotObjectTracksInput, body)) throw new FilmError("Invalid shot object tracks.");
+    if (new Set(body.tracks.map(({ objectId }) => objectId)).size !== body.tracks.length)
+      throw new FilmError("Specify each animated object only once.");
+    if (this.#project(projectId).type !== "film") throw new FilmError("Choose a film project.");
+    return this.#mutate(projectId, async () => {
+      const current = await this.#atRevision(projectId, body.revision);
+      signal?.throwIfAborted();
+      const shot = filmShot(current, body.shotId);
+      const scene = current.scenes.find(({ id }) => id === shot.sceneId);
+      const sceneObjects = new Map(scene?.stage?.objects.map((item) => [item.id, item]));
+      const composed = new Map<string, StageObject>(
+        (scene?.stage ? composeShotStage(scene.stage, shot.objectOverrides).objects : []).map((item) => [item.id, item]),
+      );
+      const stored = body.replace ? [] : shot.objectTracks?.filter(({ objectId }) => sceneObjects.has(objectId)) ?? [];
+      const next = new Map<string, StageObjectTrack>(stored.map((track) => [track.objectId, track]));
+      for (const { objectId, keys } of body.tracks) {
+        const base = sceneObjects.get(objectId);
+        if (!base) throw new FilmError(`Stage object ${objectId} does not belong to the shot's scene.`, 404);
+        if (!keys.length) {
+          next.delete(objectId);
+          continue;
+        }
+        const activeBase = composed.get(objectId) ?? base;
+        const resolvedKeys: StageObjectKey[] = keys.map(({ lookAt, yaw, ...rest }) => {
+          if ((rest.pose !== undefined || rest.headYaw !== undefined || rest.headPitch !== undefined) && base.kind !== "person") {
+            throw new FilmError("Pose and head angles apply only to person objects.");
+          }
+          let resolvedYaw = yaw ?? activeBase.yaw;
+          let resolvedHeadPitch = rest.headPitch;
+          if (lookAt) {
+            const aimed = resolveStageLookAt(
+              objectId,
+              base.kind,
+              rest.position,
+              rest.scale ?? activeBase.scale,
+              rest.pose ?? activeBase.pose,
+              lookAt,
+              composed,
+              sceneObjects,
+            );
+            if (yaw === undefined) resolvedYaw = aimed.yaw;
+            if (lookAt.includeHeadPitch && base.kind === "person" && resolvedHeadPitch === undefined) {
+              resolvedHeadPitch = aimed.headPitch;
+            }
+          }
+          return {
+            at: rest.at,
+            position: rest.position,
+            yaw: resolvedYaw,
+            ...(rest.pitch !== undefined ? { pitch: rest.pitch } : {}),
+            ...(rest.roll !== undefined ? { roll: rest.roll } : {}),
+            ...(rest.scale !== undefined ? { scale: rest.scale } : {}),
+            ...(rest.pose !== undefined ? { pose: rest.pose } : {}),
+            ...(rest.headYaw !== undefined ? { headYaw: rest.headYaw } : {}),
+            ...(resolvedHeadPitch !== undefined ? { headPitch: resolvedHeadPitch } : {}),
+          };
+        });
+        next.set(objectId, { objectId, keys: resolvedKeys });
+      }
+      const tracks = [...next.values()];
+      if (!isStageObjectTracks(tracks)) {
+        throw new FilmError("Invalid shot object tracks. Use strictly ascending keyframe times (0..1) and valid coordinates.");
+      }
+      const { objectTracks: _previous, ...original } = shot;
+      const updated = tracks.length ? { ...original, objectTracks: tracks } : original;
       return this.#write(projectId, replaceShot(current, updated));
     });
   }
@@ -271,18 +370,41 @@ export class FilmStore {
       if (!scene?.stage) throw new FilmError("Choose a scene with a saved 3D stage.", 404);
       const objects = new Map(scene.stage.objects.map((object) => [object.id, object]));
       const createdObjectIds: string[] = [];
-      for (const { objectId, action, ...patch } of body.operations) {
-        const object = objects.get(objectId);
-        if (!object) throw new FilmError(`Stage object ${objectId} was not found in this scene.`, 404);
-        if (action === "delete") {
-          objects.delete(objectId);
-        } else if (action === "duplicate") {
+      for (const operation of body.operations) {
+        const object = objects.get(operation.objectId);
+        if (!object) throw new FilmError(`Stage object ${operation.objectId} was not found in this scene.`, 404);
+        if (operation.action === "delete") {
+          objects.delete(operation.objectId);
+          continue;
+        }
+        const { objectId, action, lookAt, ...patch } = operation;
+        if ((patch.pose !== undefined || patch.headYaw !== undefined || patch.headPitch !== undefined) && object.kind !== "person") {
+          throw new FilmError("Pose and head angles apply only to person objects.");
+        }
+        const nextObj: StageObject = { ...object, ...patch };
+        if (lookAt) {
+          const aimed = resolveStageLookAt(
+            action === "duplicate" ? "" : objectId,
+            object.kind,
+            nextObj.position,
+            nextObj.scale,
+            nextObj.pose,
+            lookAt,
+            objects,
+            objects,
+          );
+          if (patch.yaw === undefined) nextObj.yaw = aimed.yaw;
+          if (lookAt.includeHeadPitch && object.kind === "person" && patch.headPitch === undefined) {
+            nextObj.headPitch = aimed.headPitch;
+          }
+        }
+        if (action === "duplicate") {
           const id = randomUUID();
-          objects.set(id, { ...object, ...patch, id });
+          objects.set(id, { ...nextObj, id });
           createdObjectIds.push(id);
         } else {
-          if (!Object.keys(patch).length) throw new FilmError("Include at least one field to update.");
-          objects.set(objectId, { ...object, ...patch });
+          if (!Object.keys(patch).length && !lookAt) throw new FilmError("Include at least one field to update.");
+          objects.set(objectId, nextObj);
         }
       }
       if (objects.size > FILM_STAGE_MAX_OBJECTS) throw new FilmError(`A stage can contain at most ${FILM_STAGE_MAX_OBJECTS} objects.`, 409);
@@ -442,7 +564,11 @@ export class FilmStore {
         width: PREVIS_RENDER_MAX_WIDTH,
         height: PREVIS_RENDER_MAX_HEIGHT,
         showGrid: false,
-        clip: { cameraTrack: shot.cameraTrack, durationSeconds: shot.durationSeconds },
+        clip: {
+          cameraTrack: shot.cameraTrack,
+          durationSeconds: shot.durationSeconds,
+          ...(shot.objectTracks?.length ? { objectTracks: shot.objectTracks } : {}),
+        },
       }, signal);
       if (!isPrevisRenderClip(clip)) throw new FilmError("The whitebox renderer returned an invalid clip.", 502);
       const bytes = Buffer.from(clip.data, "base64");
@@ -596,14 +722,19 @@ export class FilmStore {
     }).catch(() => { /* Keep the original generation failure. */ });
   }
 
-  async export(projectId: string, revision: unknown, externalSignal?: AbortSignal): Promise<FilmExportResult> {
+  async export(
+    projectId: string,
+    revision: unknown,
+    externalSignal?: AbortSignal,
+    options: Omit<FilmExportOptions, "audioTracks"> = {},
+  ): Promise<FilmExportResult> {
     return this.#operateAtRevision(projectId, revision, externalSignal, (workspace, document, signal) =>
-      exportFilm(workspace, document.shots, signal, async (file) => {
+      exportFilm(workspace, document.shots, signal, async (file, metadata) => {
         signal.throwIfAborted();
         const name = "Film export.mp4";
         const assetPath = await this.options.projects.addMedia(projectId, name, { file }, { origin: "generated" });
-        return { name: path.basename(assetPath), path: assetPath };
-      }));
+        return { name: path.basename(assetPath), path: assetPath, ...metadata };
+      }, { ...options, audioTracks: document.audioTracks }));
   }
 
   async exportSubtitles(projectId: string, revision: unknown, externalSignal?: AbortSignal): Promise<FilmSubtitleExportResult> {
@@ -909,6 +1040,48 @@ function reviseJob(document: FilmDocument, job: FilmGenerationJob): FilmDocument
 function generatedName(file: ToolRunFile, runId: string): string {
   const stem = path.parse(file.title ?? file.name).name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 80).trim();
   return `${stem || "Shot"}-${runId.slice(0, 8)}${path.extname(file.name)}`;
+}
+
+function personEyeHeight(pose: StagePersonPose | undefined): number {
+  if (pose === "sitting") return 1.14;
+  if (pose === "crouching") return 1.06;
+  return 1.56;
+}
+
+function objectFocusHeight(object: StageObject): number {
+  if (object.kind === "person") return personEyeHeight(object.pose) * object.scale;
+  if (object.kind === "block") return ((object.size?.y ?? 1) * 0.5) * object.scale;
+  if (object.kind === "sphere") return 0.55 * object.scale;
+  return (object.scaleMode === "native" ? 0.5 : 0.9) * object.scale;
+}
+
+function resolveStageLookAt(
+  sourceId: string,
+  sourceKind: StageObject["kind"],
+  sourcePos: StagePoint,
+  sourceScale: number,
+  sourcePose: StagePersonPose | undefined,
+  lookAt: { objectId?: string; position?: StagePoint; includeHeadPitch?: boolean },
+  composed: ReadonlyMap<string, StageObject>,
+  sceneObjects: ReadonlyMap<string, StageObject>,
+): { yaw: number; headPitch: number } {
+  const hasId = lookAt.objectId !== undefined;
+  const hasPos = lookAt.position !== undefined;
+  if (hasId === hasPos) {
+    throw new FilmError("Specify either lookAt.objectId or lookAt.position, not both.");
+  }
+  const sourceEyeOffset = sourceKind === "person" ? personEyeHeight(sourcePose) * sourceScale : 0;
+  if (lookAt.objectId !== undefined) {
+    if (lookAt.objectId === sourceId) {
+      throw new FilmError("An object cannot lookAt itself.");
+    }
+    const target = composed.get(lookAt.objectId) ?? sceneObjects.get(lookAt.objectId);
+    if (!target) {
+      throw new FilmError(`lookAt target object ${lookAt.objectId} was not found in this scene.`, 404);
+    }
+    return stageLookAtAngles(sourcePos, target.position, sourceEyeOffset, objectFocusHeight(target));
+  }
+  return stageLookAtAngles(sourcePos, lookAt.position!, sourceEyeOffset, 0);
 }
 
 function errorMessage(cause: unknown): string {

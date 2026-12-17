@@ -30,6 +30,7 @@ import { createFilmCostTools } from "./film-cost-tools.js";
 import { createFilmEditTools } from "./film-edit-tools.js";
 import { createFilmReviewTools } from "./film-review-tools.js";
 import { createFilmScriptTools } from "./film-script-tools.js";
+import { EDITOR_CONTROL_READ_TOOLS } from "./editor-control.js";
 import { PROJECT_PANEL_READ_TOOLS } from "./project-panel-tools.js";
 
 const PI_TOOL_NAMES: Record<ToolId, string> = {
@@ -65,8 +66,8 @@ export function projectPiToolNames(
 ): string[] {
   return mode === "planning"
     ? [...planningPiToolNames(webSearchEnabled), ...["canvas_check", "project_guide", "panel_screenshot", MEDIA_MODEL_QUERY, "asset_search",
-      "search_3d_library", "search_stage_templates", "inspect_stage_model", "list_canvas_jobs", "get_canvas_job", "inspect_film_video",
-      "get_film", "get_canvas_workspace", "get_canvas_board", "get_canvas_document", "get_canvas_table", ...PROJECT_PANEL_READ_TOOLS].filter((name) => registeredToolNames.includes(name))]
+      "search_3d_library", "search_stage_templates", "inspect_stage_model", "inspect_stage_spatial", "list_canvas_jobs", "get_canvas_job", "inspect_film_video",
+      "get_film", "get_canvas_workspace", "get_canvas_board", "get_canvas_document", "get_canvas_table", ...PROJECT_PANEL_READ_TOOLS, ...EDITOR_CONTROL_READ_TOOLS].filter((name) => registeredToolNames.includes(name))]
     : activePiToolNames(enabledTools, registeredToolNames, webSearchEnabled);
 }
 
@@ -196,7 +197,7 @@ export function createAgentTools(
     description: "Read the current Studio authoring contract before adding a panel or other tool for this project, or changing a plugin for it (plugins). Read-only; does not create or change files.",
     parameters: Type.Object({ topic: Type.Literal("plugins") }),
     execute: async (_toolCallId, input) => ({ content: [{ type: "text" as const, text: PROJECT_GUIDES[input.topic] }], details: { topic: input.topic } }),
-  }), ...(browser ? [createBrowserUseTool(project.id, browser)] : []), ...(panelScreenshots ? [createPanelScreenshotTool(project.id, panelScreenshots)] : []), defineTool({
+  }), ...(browser ? [createBrowserUseTool(project.id, browser, project.workspacePath)] : []), ...(panelScreenshots ? [createPanelScreenshotTool(project.id, panelScreenshots)] : []), defineTool({
     name: "questionnaire",
     label: "Ask Questions",
     description: "Ask the user to clarify a choice or confirm a next step. The UI provides free-text input.",

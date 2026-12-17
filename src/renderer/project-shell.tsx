@@ -118,10 +118,19 @@ import {
   updateAgentRuntime,
   makeProjectPluginShared,
   answerDraftCapture,
+  answerEditorControl,
   answerPluginPanelCapture,
   answerPluginPageTool,
   runDraftPageCommand,
 } from "./api.js";
+import type { BrowserState } from "../shared/browser.js";
+import type { EditorStateSnapshot } from "../shared/editor-control.js";
+import type {
+  AssetsEditorController,
+  CanvasEditorController,
+  CodeEditorController,
+  FilmEditorController,
+} from "./editor-control-types.js";
 import { AgentAccountMenu } from "./agent-account-menu.js";
 import { PluginLogDialog } from "./plugin-log.js";
 import { ConversationMenu } from "./conversation-menu.js";
@@ -321,6 +330,18 @@ export function ProjectShell({
   const pageToolCalls = useRef(new Map<string, AbortController>()).current;
   /** Panel captures this window took for agents, by request, so one an agent gave up on stops. */
   const panelCaptures = useRef(new Map<string, AbortController>()).current;
+  /** Live editor control requests claimed by this window, by request ID. */
+  const editorControlCalls = useRef(new Map<string, AbortController>()).current;
+  const filmController = useRef<FilmEditorController | undefined>(undefined);
+  const canvasController = useRef<CanvasEditorController | undefined>(undefined);
+  const assetsController = useRef<AssetsEditorController | undefined>(undefined);
+  const codeController = useRef<CodeEditorController | undefined>(undefined);
+  const browserStateRef = useRef<BrowserState | undefined>(undefined);
+  const registerFilmController = useCallback((controller: FilmEditorController | undefined) => { filmController.current = controller; }, []);
+  const registerCanvasController = useCallback((controller: CanvasEditorController | undefined) => { canvasController.current = controller; }, []);
+  const registerAssetsController = useCallback((controller: AssetsEditorController | undefined) => { assetsController.current = controller; }, []);
+  const registerCodeController = useCallback((controller: CodeEditorController | undefined) => { codeController.current = controller; }, []);
+  const reportBrowserState = useCallback((next: BrowserState | undefined) => { browserStateRef.current = next; }, []);
   // What each plugin page says the person is looking at, and what the person removed from the composer.
   const [panelContexts, setPanelContexts] = useState<ReadonlyMap<PanelId, { label: string; text: string }>>(() => new Map());
   const [dismissedPanelContexts, setDismissedPanelContexts] = useState<ReadonlySet<string>>(() => new Set());
@@ -336,8 +357,8 @@ export function ProjectShell({
   useEffect(() => window.ohMyGameDesktop?.browser?.onCommand((id, command) => {
     if (command === "reveal" && id === state.project?.id) revealPanel("browser");
   }), [state.project?.id]);
-  const latestLayout = useRef({ current, offered, layout, homes });
-  latestLayout.current = { current, offered, layout, homes };
+  const latestLayout = useRef({ current, offered, layout, homes, visible, activeWorkPanel });
+  latestLayout.current = { current, offered, layout, homes, visible, activeWorkPanel };
   function changeLayout(next: Layout): void {
     const { current, offered, layout } = latestLayout.current;
     if (!offered.length || !layout) return;
@@ -572,6 +593,8 @@ export function ProjectShell({
         if (event.type === "plugin.panel.capture.cancel") panelCaptures.get(event.data.request)?.abort();
         if (event.type === "plugin.page.tool") void pageToolCall.current?.(event.data);
         if (event.type === "plugin.page.tool.cancel") pageToolCalls.get(event.data.request)?.abort();
+        if (event.type === "editor.control") void editorControlCall.current?.(event.data);
+        if (event.type === "editor.control.cancel") editorControlCalls.get(event.data.request)?.abort();
         // An installed plugin's native code showing one of its panels; one this project doesn't show is left alone.
         // Only while fresh: a window that reconnects later doesn't bring it forward again.
         if (event.type === "plugin.panel.open" && Date.now() <= event.data.expires) {
@@ -1538,6 +1561,7 @@ export function ProjectShell({
   const draftCapture = useRef<((request: RuntimeEventData["plugin.draft.capture"]) => Promise<void>) | undefined>(undefined);
   const panelCapture = useRef<((request: RuntimeEventData["plugin.panel.capture"]) => Promise<void>) | undefined>(undefined);
   const pageToolCall = useRef<((request: RuntimeEventData["plugin.page.tool"]) => Promise<void>) | undefined>(undefined);
+  const editorControlCall = useRef<((request: RuntimeEventData["editor.control"]) => Promise<void>) | undefined>(undefined);
   const latestPanels = useRef(plugins.panels);
   latestPanels.current = plugins.panels;
   draftCapture.current = async ({ setupId, request, panel, revision, expires }) => {
@@ -1625,6 +1649,206 @@ export function ProjectShell({
     } catch (cause) {
       // Said rather than left to time out, such as for an answer the daemon refused.
       await answer({ error: `${plugin}'s ${tool} answered, but its answer couldn't be delivered: ${errorMessage(cause)}` }).catch(() => {});
+    }
+  };
+  editorControlCall.current = async ({ request, command, expires }) => {
+    if (Date.now() > expires || !state.project) return;
+    const activeProjectId = state.project.id;
+    const answer = (value: Parameters<typeof answerEditorControl>[2]) => answerEditorControl(activeProjectId, request, value);
+    if (command.command === "capture_panel" && !window.ohMyGameDesktop?.capturePage) {
+      return void await answer({ declined: "Panels can only be captured in the desktop app; this window is a browser." }).catch(() => {});
+    }
+    if (!await answer({ started: true }).catch(() => false)) return;
+    const controller = new AbortController();
+    editorControlCalls.set(request, controller);
+
+    const readSnapshot = (): EditorStateSnapshot => {
+      const snap = latestLayout.current;
+      const visibleList = snap.layout ? visiblePanels(snap.layout, new Set(snap.offered)) : snap.visible;
+      const activePanel = (snap.activeWorkPanel && visibleList.includes(snap.activeWorkPanel))
+        ? snap.activeWorkPanel
+        : visibleList.find((id) => id !== "chat") ?? visibleList[0];
+      const browserState = browserStateRef.current;
+      const activeTab = browserState?.tabs.find((tab) => tab.id === browserState.active);
+      return {
+        projectId: activeProjectId,
+        ...(activePanel ? { activePanel } : {}),
+        visiblePanels: visibleList,
+        offeredPanels: [...snap.offered],
+        ...(filmController.current ? { film: filmController.current.getState() } : {}),
+        ...(canvasController.current ? { canvas: canvasController.current.getState() } : {}),
+        ...(assetsController.current ? { assets: assetsController.current.getState() } : {}),
+        ...(codeController.current ? { code: codeController.current.getState() } : {}),
+        ...(browserState ? {
+          browser: {
+            ...(browserState.active ? { activeTabId: browserState.active } : {}),
+            tabCount: browserState.tabs.length,
+            ...(activeTab?.url ? { url: activeTab.url } : {}),
+            ...(activeTab?.title ? { title: activeTab.title } : {}),
+          },
+        } : {}),
+      };
+    };
+
+    const ensurePanelOffered = (panelId: string): PanelId => {
+      const { offered: available } = latestLayout.current;
+      if (!available.includes(panelId as PanelId)) {
+        throw new Error(`Panel "${panelId}" is not available in this project. Available panels: ${available.join(", ")}`);
+      }
+      return panelId as PanelId;
+    };
+
+    const waitUntil = async <T,>(getter: () => T | undefined, timeoutMs: number, label: string): Promise<T> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (controller.signal.aborted) throw new Error("Cancelled");
+        const value = getter();
+        if (value !== undefined) return value;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      throw new Error(`${label} did not finish mounting in time.`);
+    };
+
+    let outcome: Parameters<typeof answerEditorControl>[2];
+    try {
+      if (command.command === "get_state") {
+        outcome = { result: readSnapshot() };
+      } else if (command.command === "switch_panel") {
+        const panelId = ensurePanelOffered(command.panel);
+        revealPanel(panelId);
+        await nextPaint();
+        const after = readSnapshot();
+        outcome = { result: { panel: panelId, activePanel: after.activePanel, visiblePanels: after.visiblePanels } };
+      } else if (command.command === "select_items" || command.command === "focus_item") {
+        const isFocus = command.command === "focus_item";
+        const targetPanel = ensurePanelOffered(command.panel);
+        if (isFocus || !latestLayout.current.visible.includes(targetPanel)) revealPanel(targetPanel);
+        if (targetPanel === "film" || targetPanel === "previs") {
+          const ctrl = await waitUntil(() => filmController.current, 6_000, "Film workspace");
+          const filmState = isFocus
+            ? await ctrl.focus({
+                sceneId: command.sceneId,
+                shotId: command.shotId,
+                objectId: command.objectId,
+                viewportMode: command.viewportMode,
+                frame: command.frame,
+              })
+            : await ctrl.select({
+                sceneId: command.sceneId,
+                shotId: command.shotId,
+                objectId: command.objectId,
+                viewportMode: command.viewportMode,
+                frame: command.frame,
+              });
+          outcome = { result: { panel: targetPanel, film: filmState } };
+        } else if (targetPanel === "canvas") {
+          const ctrl = await waitUntil(() => canvasController.current, 6_000, "Canvas workspace");
+          const canvasOutcome = isFocus
+            ? await ctrl.focus({ boardId: command.boardId, nodeIds: command.nodeIds, fitAll: command.fitAll })
+            : await ctrl.select({ boardId: command.boardId, nodeIds: command.nodeIds });
+          outcome = { result: { panel: targetPanel, ...canvasOutcome } };
+        } else if (targetPanel === "assets") {
+          const ctrl = await waitUntil(() => assetsController.current, 6_000, "Assets panel");
+          const assetsState = ctrl.select({
+            path: command.path,
+            ...(command.command === "select_items" ? { mediaFilter: command.mediaFilter, query: command.query } : {}),
+          });
+          outcome = { result: { panel: targetPanel, assets: assetsState } };
+        } else {
+          const ctrl = await waitUntil(() => codeController.current, 6_000, "Code panel");
+          const codeState = await ctrl.select({ path: command.path, line: command.line });
+          outcome = { result: { panel: targetPanel, code: codeState } };
+        }
+      } else if (command.command === "control_playback") {
+        const filmPanel = ensurePanelOffered("film");
+        if (!latestLayout.current.visible.includes(filmPanel)) revealPanel(filmPanel);
+        const ctrl = await waitUntil(() => filmController.current, 6_000, "Film workspace");
+        const playback = await ctrl.controlPlayback({
+          action: command.action,
+          shotId: command.shotId,
+          seconds: command.seconds,
+          deltaFrames: command.deltaFrames,
+          fps: command.fps,
+        });
+        outcome = { result: { playback } };
+      } else if (command.command === "capture_panel") {
+        const runCapture = async (): Promise<Parameters<typeof answerEditorControl>[2]> => {
+          if (controller.signal.aborted) return { error: "Cancelled" };
+          const maxWidth = command.maxWidth ?? PANEL_CAPTURE_MAX_WIDTH;
+          if (command.panel === "window") {
+            const root = document.querySelector(".project-frame") ?? document.body;
+            await nextPaint();
+            const image = await captureElement(root, maxWidth);
+            if (!image) return { error: "The project window has no size to capture." };
+            return {
+              result: { panel: "window" },
+              image: {
+                panel: "window",
+                mediaType: image.blob.type === "image/png" ? "image/png" : "image/webp",
+                data: await blobBase64(image.blob),
+                width: image.width,
+                height: image.height,
+                theme: currentTheme().appearance,
+              },
+            };
+          }
+          const snap = readSnapshot();
+          const requested = command.panel === "active"
+            ? (snap.activePanel ?? snap.visiblePanels[0] ?? "chat")
+            : command.panel;
+          const panelId = ensurePanelOffered(requested);
+          const before = latestLayout.current.current;
+          const wasVisible = snap.visiblePanels.includes(panelId);
+          if (!wasVisible) revealPanel(panelId);
+          const shown = latestLayout.current.current;
+          try {
+            const element = pluginNodes.has(panelId)
+              ? pluginNodes.get(panelId)!.body
+              : nodes[panelId as WorkspacePanel]?.body;
+            if (!element) return { error: `Panel "${panelId}" container is not mounted.` };
+            if (pluginNodes.has(panelId)) {
+              await waitFor(() => controller.signal.aborted ? null : element.querySelector<HTMLIFrameElement>("iframe[data-ready]") ?? undefined, Date.now() + 8_000);
+            }
+            await nextPaint();
+            await new Promise((resolve) => setTimeout(resolve, PANEL_CAPTURE_SETTLE_MS));
+            if (controller.signal.aborted) return { error: "Cancelled" };
+            const image = await captureElement(element, maxWidth);
+            if (!image) return { error: `Panel "${panelId}" has no visible area to capture.` };
+            return {
+              result: { panel: panelId, wasVisible },
+              image: {
+                panel: panelId,
+                mediaType: image.blob.type === "image/png" ? "image/png" : "image/webp",
+                data: await blobBase64(image.blob),
+                width: image.width,
+                height: image.height,
+                theme: currentTheme().appearance,
+              },
+            };
+          } finally {
+            if (!command.keepOpen && !wasVisible && before && shown !== before && latestLayout.current.current === shown) {
+              latestLayout.current = { ...latestLayout.current, current: before };
+              setSaved(before);
+              saveLayout(projectId, before);
+            }
+          }
+        };
+        const queued = captureQueue.current.then(runCapture);
+        captureQueue.current = queued.catch(() => {});
+        outcome = await queued;
+      } else {
+        outcome = { error: "Unsupported editor control command." };
+      }
+    } catch (cause) {
+      outcome = { error: errorMessage(cause) };
+    } finally {
+      editorControlCalls.delete(request);
+    }
+    if (controller.signal.aborted) return;
+    try {
+      await answer(outcome);
+    } catch (cause) {
+      await answer({ error: `Editor control result could not be delivered: ${errorMessage(cause)}` }).catch(() => {});
     }
   };
   const waitingPrompt = useRef<string | undefined>(undefined);
@@ -1901,27 +2125,29 @@ export function ProjectShell({
         onProjectUpdated={(updated) => dispatch({ type: "project-updated", project: updated })}
         onSaveReady={registerDesignSave}
         onContextChange={setDesignContext}
+        onControllerReady={registerCanvasController}
         headerActionsTarget={nodes.canvas.toolbar}
       /></Suspense></ErrorBoundary>, nodes.canvas.body) : null}
       {project?.type === "film" ? createPortal(<ErrorBoundary label={panelTitle("film")} resetKey={project.id}>
         <Suspense fallback={<Loading />}><FilmWorkspace projectId={project.id} projectVideoModel={project.mediaModelDefaults?.video}
           workspaceRevision={workspaceRevision + filmFilesRevision} onAssetsChanged={panelFilesChanged} onSaveReady={registerFilmSave}
+          onControllerReady={registerFilmController}
           previs={{ target: nodes.previs.body, visible: visible.includes("previs"), assetsRevision: workspaceRevision + panelFilesRevision,
             modelReset: previsModelChanges.reset, modelVersions: previsModelChanges.versions, onContextChange: setPrevisContext, open: () => revealPanel("previs") }} /></Suspense>
       </ErrorBoundary>, nodes.film.body) : null}
       {project && browserOpenedIn === project.id && window.ohMyGameDesktop?.browser ? createPortal(<ErrorBoundary label={panelTitle("browser")} resetKey={project.id}>
-        <BrowserPanel key={project.id} bridge={window.ohMyGameDesktop.browser} projectId={project.id} visible={visible.includes("browser")} pluginsRevision={capabilitiesRevision} openRequests={browserOpenRequests.filter((request) => request.projectId === project.id)} onOpened={(opened) => setBrowserOpenRequests((requests) => requests.filter((request) => request !== opened))} />
+        <BrowserPanel key={project.id} bridge={window.ohMyGameDesktop.browser} projectId={project.id} visible={visible.includes("browser")} pluginsRevision={capabilitiesRevision} openRequests={browserOpenRequests.filter((request) => request.projectId === project.id)} onOpened={(opened) => setBrowserOpenRequests((requests) => requests.filter((request) => request !== opened))} onStateChange={reportBrowserState} />
       </ErrorBoundary>, nodes.browser.body) : null}
       {project && workspace && workspaceTop ? workspace.render({
         busy: agentBusy, revision: workspaceRevision, ask: requestPrompt, openFile: openWorkspaceFile, top: workspaceTop, panel: nodes.plugin,
       }) : null}
       {project && visible.includes("code") ? createPortal(<main className="canvas-code-view" aria-label={panelTitle("code")}>
         <ErrorBoundary label={panelTitle("code")} resetKey={project.id}>
-          <WorkspaceCodeView projectId={project.id} revision={workspaceRevision + canvasCodeRevision + panelFilesRevision} openFileRequest={openFileRequest} onFilesChanged={panelFilesChanged} />
+          <WorkspaceCodeView projectId={project.id} revision={workspaceRevision + canvasCodeRevision + panelFilesRevision} openFileRequest={openFileRequest} onFilesChanged={panelFilesChanged} onControllerReady={registerCodeController} />
         </ErrorBoundary>
       </main>, nodes.code.body) : null}
       {project && hasCanvas ? createPortal(<ErrorBoundary label={panelTitle("assets")} resetKey={project.id}>
-        <AssetsPanel key={project.id} projectId={project.id} shown={visible.includes("assets")} revision={workspaceRevision + panelFilesRevision} onShowInCode={openWorkspaceFile} onFilesChanged={panelFilesChanged} />
+        <AssetsPanel key={project.id} projectId={project.id} shown={visible.includes("assets")} revision={workspaceRevision + panelFilesRevision} onShowInCode={openWorkspaceFile} onFilesChanged={panelFilesChanged} onControllerReady={registerAssetsController} />
       </ErrorBoundary>, nodes.assets.body) : null}
       </ErrorBoundary>
       {/* Outside the workspace's boundary, which a restore remounts: a page follows the files itself, and reloading would stop its assistant's run. */}

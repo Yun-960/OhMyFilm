@@ -7,11 +7,11 @@ import { promisify } from "node:util";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ProjectState } from "../shared/contracts.js";
-import type { FilmShot } from "../shared/film.js";
+import { FILM_MAX_AUDIO_TRACKS, type FilmAudioTrack, type FilmShot } from "../shared/film.js";
 import { MAX_MEDIA_TOTAL_PIXELS } from "../shared/media-tools.js";
 import { readCanvasAssets } from "./canvas-assets.js";
-import { exportFilm } from "./film-export.js";
-import { FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmVideoInfo } from "./film-video.js";
+import { buildAudioMixFilter, exportFilm, type ResolvedAudioOverlay } from "./film-export.js";
+import { FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmAudioDuration, readFilmVideoInfo } from "./film-video.js";
 import { ffmpegExecutable, withMediaTask } from "./media-tools.js";
 import type { ProjectManager } from "./projects.js";
 import { getWorkspaceMedia } from "./workspace.js";
@@ -28,6 +28,23 @@ const videoInput = {
   path: Type.Optional(Type.String({ minLength: 1, maxLength: 1024, description: "Video path relative to the current project." })),
   assetId: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Canvas video asset ID in the current project." })),
 };
+const audioInput = {
+  path: Type.Optional(Type.String({ minLength: 1, maxLength: 1024, description: "Audio path relative to the current project." })),
+  assetId: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Canvas audio asset ID in the current project." })),
+};
+const fpsOption = Type.Optional(Type.Union([
+  Type.Literal("source"),
+  Type.Number({ minimum: 1, maximum: 120 }),
+], { description: "Output frame rate (1-120) or \"source\" to keep the first clip's original frame rate. Defaults to 30." }));
+const mixTrackSchema = Type.Object({
+  ...audioInput,
+  startSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 3600, description: "Timeline start position in seconds. Defaults to 0." })),
+  trimStartSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 3600 })),
+  trimEndSeconds: Type.Optional(Type.Number({ minimum: 0.01, maximum: 3600 })),
+  volume: Type.Optional(Type.Number({ minimum: 0, maximum: 2, description: "Mix level from 0 (mute) to 2 (boost). Defaults to 1." })),
+  fadeInSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 60 })),
+  fadeOutSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 60 })),
+}, shape);
 const evenFrame = "pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0";
 
 export function createFilmEditTools(project: ProjectState, projects: Pick<ProjectManager, "addMedia">): ToolDefinition[] {
@@ -44,7 +61,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
   };
   return [defineTool({
     name: "inspect_film_video", label: "Inspect project video",
-    description: "Read a project video's source duration, display width and height in square pixels after rotation, and audio-track availability. Supply exactly one project-relative path or Canvas assetId. Use these values to choose a trim or crop. Creates no files.",
+    description: "Read a project video's source duration, display width and height in square pixels after rotation, frame rate (fps), and audio-track availability. Supply exactly one project-relative path or Canvas assetId. Use these values to choose a trim, crop, or export frame rate. Creates no files.",
     parameters: Type.Object(videoInput, shape),
     execute: async (_callId, input, cancel) => withMediaTask(async () => {
       const source = await videoSource(project.workspacePath, input, deadline(cancel));
@@ -89,11 +106,23 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "join_film_clips", label: "Join edited video clips",
-    description: "Join project videos in the supplied order with optional per-clip trims. Keep source audio, normalize all clips to 1080p/30fps, and save an MP4. Maximum total length is five minutes.",
+    description: "Join project videos in the supplied order with optional per-clip trims, custom or source frame rate (fps), custom output dimensions, and optional multi-track audio overlays (narration, BGM, SFX). Maximum total length is five minutes.",
     parameters: Type.Object({
       clips: Type.Array(Type.Object({ path: videoPath, startSeconds: Type.Optional(seconds), endSeconds: Type.Optional(seconds) }, shape), { minItems: 1, maxItems: 36 }),
+      fps: fpsOption,
+      width: Type.Optional(dimension),
+      height: Type.Optional(dimension),
+      audioTracks: Type.Optional(Type.Array(Type.Object({
+        path: videoPath,
+        startSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 3600 })),
+        trimStartSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 3600 })),
+        trimEndSeconds: Type.Optional(Type.Number({ minimum: 0.01, maximum: 3600 })),
+        volume: Type.Optional(Type.Number({ minimum: 0, maximum: 2 })),
+        fadeInSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 60 })),
+        fadeOutSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 60 })),
+      }, shape), { maxItems: FILM_MAX_AUDIO_TRACKS })),
     }, shape),
-    execute: async (_callId, { clips }, cancel) => withMediaTask(async () => {
+    execute: async (_callId, { clips, fps, width, height, audioTracks }, cancel) => withMediaTask(async () => {
       const signal = deadline(cancel);
       const time = new Date().toISOString();
       const shots: FilmShot[] = clips.map((clip, index) => {
@@ -106,8 +135,86 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
           candidates: [{ id, kind: "video", path: clip.path, name: path.basename(clip.path), createdAt: time }],
         };
       });
-      const output = await exportFilm(project.workspacePath, shots, signal, (file) => save("joined-clips", file));
-      return result({ path: output, clipCount: clips.length, width: 1920, height: 1080, fps: 30 });
+      const tracks: FilmAudioTrack[] | undefined = audioTracks?.map((track, index) => ({
+        id: `track-${index + 1}`,
+        path: track.path,
+        name: path.basename(track.path),
+        startSeconds: track.startSeconds ?? 0,
+        ...(track.trimStartSeconds !== undefined ? { trimStartSeconds: track.trimStartSeconds } : {}),
+        ...(track.trimEndSeconds !== undefined ? { trimEndSeconds: track.trimEndSeconds } : {}),
+        ...(track.volume !== undefined ? { volume: track.volume } : {}),
+        ...(track.fadeInSeconds !== undefined ? { fadeInSeconds: track.fadeInSeconds } : {}),
+        ...(track.fadeOutSeconds !== undefined ? { fadeOutSeconds: track.fadeOutSeconds } : {}),
+      }));
+      const saved = await exportFilm(
+        project.workspacePath,
+        shots,
+        signal,
+        async (file, metadata) => ({ path: await save("joined-clips", file), ...metadata }),
+        { fps, width, height, ...(tracks?.length ? { audioTracks: tracks } : {}) },
+      );
+      return result({ ...saved, clipCount: clips.length });
+    }),
+  }), defineTool({
+    name: "mix_film_audio", label: "Mix audio tracks into video",
+    description: "Mix one or more project audio tracks (narration, BGM, SFX) onto an existing project video with independent timeline start times, trims, volumes, and fades. Copies the source video stream without re-encoding so original frame rate, frame count, and visual quality stay intact.",
+    parameters: Type.Object({
+      ...videoInput,
+      videoVolume: Type.Optional(Type.Number({ minimum: 0, maximum: 2, description: "Volume of the base video's original audio (0 mutes it). Defaults to 1." })),
+      audioTracks: Type.Array(mixTrackSchema, { minItems: 1, maxItems: FILM_MAX_AUDIO_TRACKS }),
+    }, shape),
+    execute: async (_callId, { videoVolume = 1, audioTracks, ...input }, cancel) => withMediaTask(async () => {
+      const signal = deadline(cancel);
+      const source = await videoSource(project.workspacePath, input, signal);
+      const overlays: ResolvedAudioOverlay[] = [];
+      for (let index = 0; index < audioTracks.length; index++) {
+        const track = audioTracks[index]!;
+        const trimStart = track.trimStartSeconds ?? 0;
+        if (track.trimEndSeconds !== undefined && track.trimEndSeconds <= trimStart) {
+          throw new Error(`Audio track ${index + 1} has an empty trim range.`);
+        }
+        const resolved = await audioSource(project.workspacePath, track, signal);
+        const sourceDuration = track.fadeOutSeconds && track.trimEndSeconds === undefined
+          ? await readFilmAudioDuration(resolved.file, signal)
+          : undefined;
+        overlays.push({
+          file: resolved.file,
+          startSeconds: track.startSeconds ?? 0,
+          trimStartSeconds: trimStart,
+          trimEndSeconds: track.trimEndSeconds,
+          volume: track.volume ?? 1,
+          fadeInSeconds: track.fadeInSeconds ?? 0,
+          fadeOutSeconds: track.fadeOutSeconds ?? 0,
+          sourceDuration,
+        });
+      }
+      const activeOverlays = overlays.filter((overlay) => overlay.volume > 0);
+      const { filterComplex, outputLabel } = buildAudioMixFilter({
+        baseAudioInput: source.hasAudio && videoVolume > 0 ? { index: 0, volume: videoVolume } : undefined,
+        overlays: activeOverlays,
+        overlayStartIndex: 1,
+        baseDurationSeconds: source.duration,
+      });
+      const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-mix-"));
+      const file = path.join(directory, "mixed.mp4");
+      try {
+        await execute(ffmpegExecutable(), [
+          "-nostdin", "-hide_banner", "-loglevel", "error", "-max_alloc", "134217728", "-threads", "2",
+          ...filmMediaInput(source.file),
+          ...activeOverlays.flatMap((overlay) => filmMediaInput(overlay.file)),
+          "-filter_complex_threads", "2", "-filter_complex", filterComplex,
+          "-map", "0:v:0", "-map", `[${outputLabel}]`,
+          "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+          "-map_metadata", "-1", "-movflags", "+faststart", "-t", source.duration.toFixed(6), file,
+        ], { signal, windowsHide: true, maxBuffer: 32_000 });
+        if (!(await stat(file)).size) throw new Error("FFmpeg did not produce an output.");
+        signal.throwIfAborted();
+        const saved = await saveEdit("mixed-audio", source.relativePath, signal)(file);
+        return result({ ...saved, trackCount: audioTracks.length });
+      } finally {
+        await rm(file, { force: true });
+        await rmdir(directory);
+      }
     }),
   }), defineTool({
     name: "mask_film_video_regions", label: "Cover marked video regions",
@@ -170,9 +277,25 @@ async function videoSource(workspace: string, input: string | { path?: string; a
   return { file: source.absolutePath, relativePath: source.relativePath, ...info };
 }
 
-const videoDetails = ({ width, height, duration, hasAudio }: Awaited<ReturnType<typeof readFilmVideoInfo>>) => ({
-  width, height, durationSeconds: duration, hasAudio,
+const videoDetails = ({ width, height, duration, hasAudio, fps }: Awaited<ReturnType<typeof readFilmVideoInfo>>) => ({
+  width, height, durationSeconds: duration, hasAudio, ...(fps !== undefined ? { fps } : {}),
 });
+
+async function audioSource(workspace: string, input: { path?: string; assetId?: string }, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if ((input.path === undefined) === (input.assetId === undefined)) {
+    throw new Error("Provide exactly one audio path or Canvas assetId.");
+  }
+  const requestedPath = input.assetId === undefined
+    ? input.path
+    : (await readCanvasAssets(workspace)).assets[input.assetId]?.path;
+  if (requestedPath === undefined) throw new Error("Canvas audio asset not found in this project.");
+  const source = await getWorkspaceMedia(workspace, requestedPath);
+  if (source.mediaType !== "audio" || source.size > FILM_MAX_SOURCE_BYTES) {
+    throw new Error("Choose a project audio file up to 1 GiB.");
+  }
+  return { file: source.absolutePath, relativePath: source.relativePath };
+}
 
 async function renderVideo<T>(source: string, filters: string[], signal: AbortSignal, save: (file: string) => Promise<T>,
   range?: { startSeconds: number; durationSeconds: number }) {

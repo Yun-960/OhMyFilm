@@ -8,6 +8,7 @@ import { emptyFilm, FILM_FILE } from "../src/shared/film.js";
 import { readCanvasAssets, registerCanvasAsset } from "../src/daemon/canvas-assets.js";
 import { writeCanvasJson } from "../src/daemon/canvas-files.js";
 import { createProjectPanelTools } from "../src/daemon/project-panel-tools.js";
+import { createEditorControlTools, EditorControl } from "../src/daemon/editor-control.js";
 import { ProjectWrites } from "../src/daemon/project-writes.js";
 import { ProjectManager } from "../src/daemon/projects.js";
 
@@ -93,5 +94,229 @@ describe("project panel MCP tools", () => {
       await expect(run("delete_project_media", { assetId: spareAsset.id })).resolves.toMatchObject({ details: { path: rename.path, deleted: true } });
       expect((await readCanvasAssets(workspace)).assets[spareAsset.id]).toBeUndefined();
     } finally { await cleanup(); }
+  });
+
+  it("reads, searches, and patches large text files beyond 256 KiB with full-file revisions", async () => {
+    const { run, workspace, cleanup } = await fixture();
+    try {
+      await mkdir(path.join(workspace, "production"), { recursive: true });
+      const lines = Array.from({ length: 4_000 }, (_, index) =>
+        `{"shot":${index + 1},"note":"${"A".repeat(80)}","marker":"ITEM_${index + 1}"}`,
+      );
+      const largeFile = "production/shot-plan.json";
+      await writeFile(path.join(workspace, largeFile), lines.join("\n"), "utf8");
+      await writeFile(path.join(workspace, "production/readme.txt"), "Shot plan overview\nITEM_3500 reference\n", "utf8");
+
+      const firstChunk = await run<{
+        content: string;
+        truncated?: boolean;
+        hasMore?: boolean;
+        revision?: string;
+        totalLines?: number;
+        startLine?: number;
+        endLine?: number;
+      }>("read_project_file", { path: largeFile });
+      expect(firstChunk.details.truncated).toBe(true);
+      expect(firstChunk.details.hasMore).toBe(true);
+      expect(firstChunk.details.totalLines).toBe(4_000);
+      expect(firstChunk.details.startLine).toBe(1);
+      expect(firstChunk.details.endLine).toBeLessThan(4_000);
+      expect(firstChunk.details.revision).toMatch(/^[a-f0-9]{64}$/);
+
+      const tail = await run<{ content: string; startLine: number; endLine: number; hasMore: boolean; revision: string }>(
+        "read_project_file",
+        { path: largeFile, startLine: 3_500, endLine: 3_502 },
+      );
+      expect(tail.details.revision).toBe(firstChunk.details.revision);
+      expect(tail.details.startLine).toBe(3_500);
+      expect(tail.details.endLine).toBe(3_502);
+      expect(tail.details.hasMore).toBe(true);
+      expect(tail.details.content).toContain("ITEM_3500");
+      expect(tail.details.content.split("\n")).toHaveLength(3);
+
+      const searched = await run<{ items: Array<{ path: string; line: number; text: string }>; total: number }>(
+        "search_project_files",
+        { query: "ITEM_3500", directory: "production" },
+      );
+      expect(searched.details.total).toBe(2);
+      expect(searched.details.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ path: largeFile, line: 3_500 }),
+        expect.objectContaining({ path: "production/readme.txt", line: 2 }),
+      ]));
+
+      // Patch by exact text on the >350 KiB file.
+      const patched = await run<{ revision: string; changed: boolean; lines: number }>("patch_project_file", {
+        path: largeFile,
+        revision: tail.details.revision,
+        edits: [{ oldText: '"marker":"ITEM_3500"', newText: '"marker":"ITEM_3500_UPDATED"' }],
+      });
+      expect(patched.details.changed).toBe(true);
+      expect(patched.details.lines).toBe(4_000);
+      // Stale revision must be rejected with 409.
+      await expect(run("patch_project_file", {
+        path: largeFile,
+        revision: tail.details.revision,
+        edits: [{ oldText: "ITEM_1", newText: "ITEM_1_BAD" }],
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Patch by 1-based lineRange using the new revision.
+      const patchedLine = await run<{ revision: string; changed: boolean }>("patch_project_file", {
+        path: largeFile,
+        revision: patched.details.revision,
+        lineRange: { startLine: 3_501, endLine: 3_501, newText: '{"shot":3501,"patched":true}' },
+      });
+      expect(patchedLine.details.changed).toBe(true);
+      const reread = await run<{ content: string }>("read_project_file", { path: largeFile, startLine: 3_500, endLine: 3_501 });
+      expect(reread.details.content).toContain("ITEM_3500_UPDATED");
+      expect(reread.details.content).toContain('{"shot":3501,"patched":true}');
+    } finally { await cleanup(); }
+  });
+
+  it("audits media references, finds unused and duplicate media, batch moves/deletes, and replaces references", async () => {
+    const { run, workspace, cleanup } = await fixture();
+    try {
+      const redPng = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#cc2222" } }).png().toBuffer();
+      const bluePng = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#2244cc" } }).png().toBuffer();
+      await writeFile(path.join(workspace, "hero.png"), redPng);
+      await writeFile(path.join(workspace, "hero-copy.png"), redPng);
+      await writeFile(path.join(workspace, "alt.png"), bluePng);
+      await writeFile(path.join(workspace, "unused.png"), bluePng);
+
+      // Reference hero.png in both Film (shot candidate) and Canvas (asset node + document link).
+      const asset = await registerCanvasAsset(workspace, { name: "hero.png", path: "hero.png" });
+      const board = createCanvasBoard();
+      board.nodes.push({ id: "img-node", type: "asset", position: { x: 0, y: 0 }, data: { assetId: asset.id, mediaType: "image" } });
+      board.editorLayout.nodes["img-node"] = { x: 0, y: 0 };
+      const { editorLayout, ...boardContent } = board;
+      await writeCanvasJson(workspace, `boards/${board.id}.json`, { ...boardContent, nodes: boardContent.nodes.map(({ position: _, ...node }) => node) });
+      await writeCanvasJson(workspace, `editor/${board.id}.json`, editorLayout);
+      await mkdir(path.join(workspace, "canvas", "documents"), { recursive: true });
+      await writeFile(path.join(workspace, "canvas", "documents", "doc-1.md"), "# Notes\n![Hero](../../hero.png)\n", "utf8");
+      await writeCanvasJson(workspace, "index.json", {
+        version: 1,
+        boards: [{ id: board.id, name: "Main" }],
+        documents: [{ id: "doc-1", title: "Notes" }],
+      });
+      const film = emptyFilm();
+      film.scenes.push({ id: "scene-1", title: "S1", summary: "" });
+      film.shots.push({
+        id: "shot-1", sceneId: "scene-1", title: "Shot 1", prompt: "", durationSeconds: 3,
+        candidates: [{ id: "cand-1", kind: "image", path: "hero.png", name: "Hero", createdAt: new Date().toISOString() }],
+      });
+      await mkdir(path.dirname(path.join(workspace, FILM_FILE)), { recursive: true });
+      await writeFile(path.join(workspace, FILM_FILE), JSON.stringify(film));
+
+      const refs = await run<{ referenced: boolean; referenceCount: number; items: Array<{ panel: string; kind: string }> }>(
+        "query_media_references",
+        { path: "hero.png" },
+      );
+      expect(refs.details.referenced).toBe(true);
+      expect(refs.details.referenceCount).toBe(3);
+      expect(refs.details.items.map((item) => `${item.panel}:${item.kind}`).sort()).toEqual([
+        "canvas:board-node",
+        "canvas:document-link",
+        "film:shot-candidate",
+      ]);
+
+      const unused = await run<{ items: Array<{ path: string }>; totalUnusedBytes: number }>("list_unused_media");
+      expect(unused.details.items.map((item) => item.path).sort()).toEqual(["alt.png", "hero-copy.png", "unused.png"]);
+      expect(unused.details.totalUnusedBytes).toBeGreaterThan(0);
+
+      const duplicates = await run<{ items: Array<{ files: Array<{ path: string; referenced: boolean }> }> }>("find_duplicate_media");
+      expect(duplicates.details.items).toHaveLength(2);
+      const redGroup = duplicates.details.items.find((group) => group.files.some((file) => file.path === "hero.png"))!;
+      expect(redGroup.files).toEqual([
+        { path: "hero.png", referenced: true, referenceCount: 3 },
+        { path: "hero-copy.png", referenced: false, referenceCount: 0 },
+      ]);
+
+      // Batch move hero.png into library/ and automatically keep Film + Canvas references valid.
+      const moved = await run<{ succeededCount: number; failedCount: number; succeeded: Array<{ newPath: string; updatedReferences: number }> }>(
+        "batch_manage_media",
+        { operation: "move", paths: ["hero.png", "hero-copy.png"], targetDirectory: "shots/scene-1", updateReferences: true },
+      );
+      expect(moved.details.succeededCount).toBe(2);
+      expect(moved.details.failedCount).toBe(0);
+      expect((await run<{ referenceCount: number }>("query_media_references", { path: "shots/scene-1/hero.png" })).details.referenceCount).toBe(3);
+
+      // Replace references from shots/scene-1/hero.png -> alt.png across Film & Canvas.
+      const replaced = await run<{ filmCandidates: number; canvasAssets: number; canvasDocumentLinks: number; total: number }>(
+        "replace_media_references",
+        { sourcePath: "shots/scene-1/hero.png", targetPath: "alt.png" },
+      );
+      expect(replaced.details).toMatchObject({ filmCandidates: 1, canvasAssets: 1, canvasDocumentLinks: 1, total: 3 });
+      expect((await run<{ referenced: boolean }>("query_media_references", { path: "shots/scene-1/hero.png" })).details.referenced).toBe(false);
+      expect((await run<{ referenceCount: number }>("query_media_references", { path: "alt.png" })).details.referenceCount).toBe(3);
+
+      // Batch delete: deletes unreferenced files and protects alt.png.
+      const deleted = await run<{ succeededCount: number; failedCount: number; failed: Array<{ path: string }> }>(
+        "batch_manage_media",
+        { operation: "delete", paths: ["shots/scene-1/hero.png", "unused.png", "alt.png"] },
+      );
+      expect(deleted.details.succeededCount).toBe(2);
+      expect(deleted.details.failedCount).toBe(1);
+      expect(deleted.details.failed[0]!.path).toBe("alt.png");
+    } finally { await cleanup(); }
+  });
+});
+
+describe("editor control MCP tools", () => {
+  it("coordinates live state reads, panel switching, selection/focus, screenshots, playback, and cancellation across windows", async () => {
+    const published: Array<{ projectId: string; type: string; data: unknown }> = [];
+    let openWindows = 0;
+    const control = new EditorControl({
+      publish: (projectId, type, data) => { published.push({ projectId, type, data }); },
+      windows: () => openWindows,
+    });
+    const tools = createEditorControlTools("proj-1", control);
+    const exec = (name: string, args: Record<string, unknown> = {}, signal?: AbortSignal) =>
+      tools.find((tool) => tool.name === name)!.execute("call", args, signal, undefined, {} as never);
+
+    // Fails clearly when no desktop window has the project open.
+    await expect(exec("get_editor_state")).rejects.toThrow(/open in the OhMyFilm desktop app/);
+
+    openWindows = 2;
+    const statePromise = exec("get_editor_state");
+    const stateEvent = published.at(-1)!;
+    expect(stateEvent.type).toBe("editor.control");
+    const stateReq = (stateEvent.data as { request: string; command: { command: string } });
+    expect(stateReq.command).toEqual({ command: "get_state" });
+    expect(control.answer("proj-1", stateReq.request, { started: true })).toBe(true);
+    expect(control.answer("proj-1", stateReq.request, {
+      result: { projectId: "proj-1", activePanel: "film", visiblePanels: ["chat", "film"], offeredPanels: ["chat", "film", "previs", "canvas", "assets", "code", "browser"] },
+    })).toBe(true);
+    const stateResult = await statePromise;
+    expect(JSON.parse((stateResult.content[0] as { text: string }).text)).toMatchObject({ activePanel: "film" });
+
+    // Alias "stage" normalizes to "previs".
+    const switchPromise = exec("switch_panel", { panel: "stage" });
+    const switchReq = published.at(-1)!.data as { request: string; command: { command: string; panel: string } };
+    expect(switchReq.command).toEqual({ command: "switch_panel", panel: "previs" });
+    control.answer("proj-1", switchReq.request, { started: true });
+    control.answer("proj-1", switchReq.request, { result: { panel: "previs", activePanel: "previs", visiblePanels: ["chat", "previs"] } });
+    expect(JSON.parse(((await switchPromise).content[0] as { text: string }).text)).toMatchObject({ panel: "previs" });
+
+    // Multi-window decline + desktop claim for capture_editor_panel returns both metadata and image block.
+    const capturePromise = exec("capture_editor_panel", { panel: "stage", keepOpen: true });
+    const captureReq = published.at(-1)!.data as { request: string; command: { command: string; panel: string; keepOpen?: boolean } };
+    expect(captureReq.command).toEqual({ command: "capture_panel", panel: "previs", keepOpen: true });
+    expect(control.answer("proj-1", captureReq.request, { declined: "Browser window cannot capture" })).toBe(true);
+    expect(control.answer("proj-1", captureReq.request, { started: true })).toBe(true);
+    expect(control.answer("proj-1", captureReq.request, {
+      result: { panel: "previs", wasVisible: true },
+      image: { panel: "previs", mediaType: "image/webp", data: "UklGRg==", width: 800, height: 450, theme: "dark" },
+    })).toBe(true);
+    const captureResult = await capturePromise;
+    expect(JSON.parse((captureResult.content[0] as { text: string }).text)).toMatchObject({ panel: "previs", width: 800, height: 450 });
+    expect(captureResult.content[1]).toEqual({ type: "image", data: "UklGRg==", mimeType: "image/webp" });
+
+    // Playback control and cancellation broadcast editor.control.cancel.
+    const abort = new AbortController();
+    const playbackPromise = exec("control_playback", { action: "seek", shotId: "shot-1", seconds: 3 }, abort.signal);
+    const playbackReq = published.at(-1)!.data as { request: string; command: { command: string; action: string; shotId?: string; seconds?: number } };
+    expect(playbackReq.command).toEqual({ command: "control_playback", action: "seek", shotId: "shot-1", seconds: 3 });
+    abort.abort();
+    await expect(playbackPromise).rejects.toThrow();
+    expect(published.at(-1)).toMatchObject({ projectId: "proj-1", type: "editor.control.cancel", data: { request: playbackReq.request } });
   });
 });

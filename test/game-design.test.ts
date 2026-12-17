@@ -122,6 +122,48 @@ describe("Markdown design workspace", () => {
       tables: [{ id: table.table.id, title: "Shot timing" }],
       assets: [{ id: asset.id, name: "lantern.png", path: "lantern.png" }],
     });
+
+    // Incremental patch + automatic DAG layout on the remaining board.
+    const boardBefore = await call<CanvasBoardDetail>("get_canvas_board", { boardId: secondBoard.id });
+    const patched = await call<{ revision: string; addedNodes: number; nodeCount: number }>("patch_canvas_board", {
+      boardId: secondBoard.id,
+      revision: boardBefore.revision,
+      addNodes: [
+        { id: "prompt-1", type: "text", title: "Scene prompt", data: { text: "A misty courtyard", instruction: "" } },
+        { id: "shot-img", type: "image", title: "Keyframe", data: { prompt: "", promptSource: { type: "node", nodeId: "prompt-1" }, images: [], aspectRatio: "16:9", resolution: "1K" } },
+        { id: "shot-vid", type: "video", title: "Clip", data: { prompt: "Slow push in", references: [{ type: "node", nodeId: "shot-img" }], duration: 5, aspectRatio: "16:9", resolution: "720p" } },
+      ],
+    });
+    expect(patched).toMatchObject({ addedNodes: 3, nodeCount: 3 });
+
+    const updatedNode = await call<{ revision: string; updatedNodes: number }>("patch_canvas_board", {
+      boardId: secondBoard.id,
+      revision: patched.revision,
+      updateNodes: [{ id: "prompt-1", data: { text: "A misty paper-horse courtyard" } }],
+    });
+    expect(updatedNode.updatedNodes).toBe(1);
+
+    const laidOut = await call<{ revision: string; laidOutCount: number; layerCount: number }>("layout_canvas_board", {
+      boardId: secondBoard.id,
+      revision: updatedNode.revision,
+      direction: "horizontal",
+    });
+    expect(laidOut).toMatchObject({ laidOutCount: 3, layerCount: 3 });
+    const afterLayout = await call<CanvasBoardDetail>("get_canvas_board", { boardId: secondBoard.id });
+    const pos = new Map(afterLayout.board.nodes.map((item) => [item.id, item.position]));
+    expect(pos.get("prompt-1")!.x).toBeLessThan(pos.get("shot-img")!.x);
+    expect(pos.get("shot-img")!.x).toBeLessThan(pos.get("shot-vid")!.x);
+
+    // Removing an upstream node cleans up dangling node references automatically.
+    const removed = await call<{ revision: string; removedNodes: number; nodeCount: number }>("patch_canvas_board", {
+      boardId: secondBoard.id,
+      revision: laidOut.revision,
+      removeNodes: ["prompt-1"],
+    });
+    expect(removed).toMatchObject({ removedNodes: 1, nodeCount: 2 });
+    const finalBoard = await call<CanvasBoardDetail>("get_canvas_board", { boardId: secondBoard.id });
+    const imgNode = finalBoard.board.nodes.find((item) => item.id === "shot-img")!;
+    expect((imgNode.data as { promptSource?: unknown }).promptSource).toBeUndefined();
   });
 
   it("notifies both windows and follows atomic writes after replacing the canvas directory", async () => {

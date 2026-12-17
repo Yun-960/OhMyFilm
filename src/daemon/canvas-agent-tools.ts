@@ -1,10 +1,11 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { ASSET_CANVAS_SCHEMA, MAX_ASSET_CANVAS_NODES } from "../shared/asset-canvas-schema.js";
+import { applyCanvasBoardPatch, layoutCanvasBoard } from "../shared/canvas-auto-layout.js";
 import { GAME_DESIGN_SCHEMA } from "../shared/canvas-document-schema.js";
 import { CANVAS_TABLE_SCHEMA } from "../shared/canvas-table.js";
 import { isCanvasBoard } from "../shared/canvas-workspace.js";
-import { AGENT_REASONING_LEVELS, type AssetCanvasTextGenerationRequest } from "../shared/contracts.js";
+import { AGENT_REASONING_LEVELS, type AssetCanvasEdge, type AssetCanvasTextGenerationRequest } from "../shared/contracts.js";
 import { CanvasError, type CanvasStore } from "./canvas-workspace.js";
 import type { ProjectWrites } from "./project-writes.js";
 
@@ -64,6 +65,119 @@ export function createCanvasAgentTools(projectId: string, store: CanvasStore, wr
         const board = input.board;
         return save(signal, () => store.saveBoard(projectId, board, input.revision));
       },
+    }),
+    defineTool({
+      name: "patch_canvas_board",
+      label: "Patch Canvas board",
+      description: "Apply incremental edits to a Canvas board at its current revision: add, update, or remove specific nodes and edges without sending the full board JSON. Newly added nodes without a position are placed automatically; updateNodes shallow-merges data by default (set mergeData: false to replace data).",
+      parameters: Type.Object({
+        boardId: id,
+        revision,
+        addNodes: Type.Optional(Type.Array(Type.Object({
+          id: nodeId,
+          type: Type.String({ minLength: 1, maxLength: 100 }),
+          position: Type.Optional(Type.Object({ x: Type.Number(), y: Type.Number() }, exact)),
+          width: Type.Optional(Type.Number({ minimum: 40, maximum: 4000 })),
+          height: Type.Optional(Type.Number({ minimum: 40, maximum: 4000 })),
+          title: Type.Optional(Type.String({ maxLength: 200 })),
+          description: Type.Optional(Type.String({ maxLength: 2000 })),
+          parentId: Type.Optional(nodeId),
+          data: Type.Record(Type.String(), Type.Unknown()),
+        }, exact), { maxItems: MAX_ASSET_CANVAS_NODES })),
+        updateNodes: Type.Optional(Type.Array(Type.Object({
+          id: nodeId,
+          position: Type.Optional(Type.Object({ x: Type.Number(), y: Type.Number() }, exact)),
+          width: Type.Optional(Type.Union([Type.Number({ minimum: 40, maximum: 4000 }), Type.Null()])),
+          height: Type.Optional(Type.Union([Type.Number({ minimum: 40, maximum: 4000 }), Type.Null()])),
+          title: Type.Optional(Type.Union([Type.String({ maxLength: 200 }), Type.Null()])),
+          description: Type.Optional(Type.Union([Type.String({ maxLength: 2000 }), Type.Null()])),
+          parentId: Type.Optional(Type.Union([nodeId, Type.Null()])),
+          data: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+          mergeData: Type.Optional(Type.Boolean()),
+        }, exact), { maxItems: MAX_ASSET_CANVAS_NODES })),
+        removeNodes: Type.Optional(Type.Array(nodeId, { maxItems: MAX_ASSET_CANVAS_NODES })),
+        addEdges: Type.Optional(Type.Array(Type.Object({
+          id: nodeId,
+          source: nodeId,
+          target: nodeId,
+          sourceHandle: Type.Optional(Type.String({ maxLength: 100 })),
+          targetHandle: Type.Optional(Type.String({ maxLength: 100 })),
+          label: Type.Optional(Type.String({ maxLength: 200 })),
+        }, { additionalProperties: true }), { maxItems: 500 })),
+        removeEdges: Type.Optional(Type.Array(nodeId, { maxItems: 500 })),
+        viewport: Type.Optional(Type.Object({ x: Type.Number(), y: Type.Number(), zoom: Type.Number({ exclusiveMinimum: 0 }) }, exact)),
+      }, exact),
+      execute: async (_id, input, signal) => save(signal, async () => {
+        const current = await store.board(projectId, input.boardId, { migrateMedia: false });
+        if (current.revision !== input.revision) {
+          throw new CanvasError("Canvas board changed since it was read. Call get_canvas_board and retry.", 409);
+        }
+        let patched: ReturnType<typeof applyCanvasBoardPatch>;
+        try {
+          patched = applyCanvasBoardPatch(current.board, {
+            addNodes: input.addNodes,
+            updateNodes: input.updateNodes,
+            removeNodes: input.removeNodes,
+            addEdges: input.addEdges as AssetCanvasEdge[] | undefined,
+            removeEdges: input.removeEdges,
+            viewport: input.viewport,
+          });
+        } catch (cause) {
+          throw new CanvasError(cause instanceof Error ? cause.message : String(cause));
+        }
+        if (!isCanvasBoard(patched.board)) {
+          throw new CanvasError("Patched Canvas board failed schema validation. Verify node types, required data fields, and asset references.");
+        }
+        const saved = await store.saveBoard(projectId, patched.board, input.revision);
+        return {
+          boardId: input.boardId,
+          revision: saved.revision,
+          addedNodes: patched.addedNodes,
+          updatedNodes: patched.updatedNodes,
+          removedNodes: patched.removedNodes,
+          addedEdges: patched.addedEdges,
+          removedEdges: patched.removedEdges,
+          nodeCount: saved.board.nodes.length,
+          edgeCount: saved.board.edges.length,
+        };
+      }),
+    }),
+    defineTool({
+      name: "layout_canvas_board",
+      label: "Auto-layout Canvas board",
+      description: "Automatically arrange nodes on a Canvas board into a clean non-overlapping layered graph following node references and explicit edges. Omit nodeIds to arrange all top-level nodes.",
+      parameters: Type.Object({
+        boardId: id,
+        revision,
+        direction: Type.Optional(Type.Union([Type.Literal("horizontal"), Type.Literal("vertical")])),
+        nodeIds: Type.Optional(Type.Array(nodeId, { minItems: 1, maxItems: MAX_ASSET_CANVAS_NODES })),
+        gapX: Type.Optional(Type.Integer({ minimum: 24, maximum: 400 })),
+        gapY: Type.Optional(Type.Integer({ minimum: 24, maximum: 400 })),
+      }, exact),
+      execute: async (_id, input, signal) => save(signal, async () => {
+        const current = await store.board(projectId, input.boardId, { migrateMedia: false });
+        if (current.revision !== input.revision) {
+          throw new CanvasError("Canvas board changed since it was read. Call get_canvas_board and retry.", 409);
+        }
+        let laidOut: ReturnType<typeof layoutCanvasBoard>;
+        try {
+          laidOut = layoutCanvasBoard(current.board, {
+            direction: input.direction,
+            nodeIds: input.nodeIds,
+            gapX: input.gapX,
+            gapY: input.gapY,
+          });
+        } catch (cause) {
+          throw new CanvasError(cause instanceof Error ? cause.message : String(cause));
+        }
+        const saved = await store.saveBoard(projectId, laidOut.board, input.revision);
+        return {
+          boardId: input.boardId,
+          revision: saved.revision,
+          laidOutCount: laidOut.laidOutIds.length,
+          layerCount: laidOut.layerCount,
+        };
+      }),
     }),
     defineTool({
       name: "manage_canvas_boards",
