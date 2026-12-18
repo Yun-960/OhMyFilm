@@ -13,6 +13,8 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
   width: number;
   height: number;
   fps?: number;
+  exactFps?: number;
+  frameCount?: number;
 }> {
   signal?.throwIfAborted();
   const input = new Input({ source: new FilePathSource(file), formats: ALL_FORMATS });
@@ -23,18 +25,31 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
     if (!video) throw new Error("Missing video track");
     const duration = await video.computeDuration() - await video.getFirstTimestamp();
     if (!Number.isFinite(duration) || duration <= 0) throw new Error("Missing video duration");
-    const [width, height, audio, metrics] = await Promise.all([
+    const [width, height, audio, metrics, packetStats] = await Promise.all([
       video.getDisplayWidth(),
       video.getDisplayHeight(),
       input.getPrimaryAudioTrack(),
       video.computeFrameRateMetrics().catch(() => undefined),
+      video.computePacketStats(Infinity).catch(() => undefined),
     ]);
     signal?.throwIfAborted();
     const rawFps = metrics?.bestGuessFrameRate;
-    const fps = typeof rawFps === "number" && Number.isFinite(rawFps) && rawFps >= 1 && rawFps <= 240
-      ? Math.round(rawFps * 1000) / 1000
+    const exactFps = typeof rawFps === "number" && Number.isFinite(rawFps) && rawFps >= 1 && rawFps <= 240
+      ? rawFps
       : undefined;
-    return { duration, hasAudio: Boolean(audio), width, height, ...(fps !== undefined ? { fps } : {}) };
+    const fps = exactFps !== undefined ? Math.round(exactFps * 1000) / 1000 : undefined;
+    const frameCount = packetStats && Number.isSafeInteger(packetStats.packetCount) && packetStats.packetCount > 0
+      ? packetStats.packetCount
+      : undefined;
+    return {
+      duration,
+      hasAudio: Boolean(audio),
+      width,
+      height,
+      ...(fps !== undefined ? { fps } : {}),
+      ...(exactFps !== undefined ? { exactFps } : {}),
+      ...(frameCount !== undefined ? { frameCount } : {}),
+    };
   } catch (cause) {
     signal?.throwIfAborted();
     throw cause;

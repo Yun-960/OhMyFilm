@@ -277,8 +277,10 @@ async function videoSource(workspace: string, input: string | { path?: string; a
   return { file: source.absolutePath, relativePath: source.relativePath, ...info };
 }
 
-const videoDetails = ({ width, height, duration, hasAudio, fps }: Awaited<ReturnType<typeof readFilmVideoInfo>>) => ({
-  width, height, durationSeconds: duration, hasAudio, ...(fps !== undefined ? { fps } : {}),
+const videoDetails = ({ width, height, duration, hasAudio, fps, frameCount }: Awaited<ReturnType<typeof readFilmVideoInfo>>) => ({
+  width, height, durationSeconds: duration, hasAudio,
+  ...(fps !== undefined ? { fps } : {}),
+  ...(frameCount !== undefined ? { frameCount } : {}),
 });
 
 async function audioSource(workspace: string, input: { path?: string; assetId?: string }, signal: AbortSignal) {

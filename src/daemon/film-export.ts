@@ -42,13 +42,38 @@ export interface FilmExportMetadata {
   width: number;
   height: number;
   fps: number;
+  frameCount: number;
   durationSeconds: number;
 }
+
+interface FrameRateSpec {
+  /** Exact rational numerator (e.g. `30000` for `30000/1001`, `24` for `24/1`). */
+  num: number;
+  /** Exact rational denominator (e.g. `1001` for `30000/1001`, `1` for `24/1`). */
+  den: number;
+  /** Full-precision floating-point rate (`num / den`). */
+  exact: number;
+  /** Display-rounded rate (`23.976`, `29.97`, `59.94`, `24`, `30`, etc.). */
+  display: number;
+  /** Exact FFmpeg rational expression (`"30000/1001"`, `"24"`, etc.). */
+  ffmpegExpr: string;
+  /** Video track timescale in ticks/sec where each frame has an exact integer tick duration. */
+  timescale: number;
+}
+
+const STANDARD_NTSC_RATES = [
+  { num: 24000, den: 1001, tol: 0.002 },
+  { num: 30000, den: 1001, tol: 0.002 },
+  { num: 48000, den: 1001, tol: 0.003 },
+  { num: 60000, den: 1001, tol: 0.004 },
+  { num: 120000, den: 1001, tol: 0.008 },
+] as const;
 
 interface Clip {
   video: string;
   sourceHasAudio: boolean;
   sourceFps?: number;
+  sourceFrameCount?: number;
   audio?: string;
   start: number;
   frames: number;
@@ -69,18 +94,18 @@ export async function exportFilm<T>(
   const { clips, totalFrames, frameRate } = await resolveFilmClips(workspace, shots, signal, options.fps);
   const overlays = await resolveAudioOverlays(workspace, options.audioTracks ?? [], signal);
   const temporary = await mkdtemp(path.join(tmpdir(), "ohmygame-film-"));
-  const timescale = videoTimescale(frameRate);
+  const timescale = frameRate.timescale;
   try {
     const concat = ["ffconcat version 1.0"];
     for (const [index, clip] of clips.entries()) {
       const name = `clip-${index}.mov`;
-      await ffmpeg(normalizeClip(clip, name, frameRate, width, height, timescale), temporary, signal);
+      await ffmpeg(normalizeClip(clip, name, frameRate, width, height), temporary, signal);
       concat.push(`file '${name}'`);
     }
     await writeFile(path.join(temporary, "film.ffconcat"), `${concat.join("\n")}\n`, "utf8");
     const captions = subtitles(clips, frameRate);
     if (captions) await writeFile(path.join(temporary, "film.srt"), captions, "utf8");
-    const totalDurationSeconds = totalFrames / frameRate;
+    const totalDurationSeconds = (totalFrames * frameRate.den) / frameRate.num;
     const args: string[] = [
       "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", "film.ffconcat",
     ];
@@ -120,7 +145,8 @@ export async function exportFilm<T>(
     return await save(result, {
       width,
       height,
-      fps: frameRate,
+      fps: frameRate.display,
+      frameCount: totalFrames,
       durationSeconds: Math.round(totalDurationSeconds * 1000) / 1000,
     });
   } finally {
@@ -195,8 +221,8 @@ export function buildAudioMixFilter(options: {
       }
     }
     if (track.volume !== 1) chain.push(`volume=${track.volume}`);
-    const delayMs = Math.max(0, Math.round(track.startSeconds * 1000));
-    if (delayMs > 0) chain.push(`adelay=${delayMs}:all=1`);
+    const delaySamples = Math.max(0, Math.round(track.startSeconds * 48_000));
+    if (delaySamples > 0) chain.push(`adelay=${delaySamples}S:all=1`);
     filters.push(`[${inputIdx}:a:0]${chain.join(",")}[${label}]`);
     inputs.push(`[${label}]`);
   }
@@ -252,13 +278,64 @@ async function resolveAudioOverlays(
   return overlays;
 }
 
-function validateFps(fps: number | "source" | undefined, firstSourceFps?: number): number {
-  if (fps === undefined) return DEFAULT_FILM_FRAME_RATE;
-  if (fps === "source") return firstSourceFps ?? DEFAULT_FILM_FRAME_RATE;
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
+  while (y !== 0) {
+    const r = x % y;
+    x = y;
+    y = r;
+  }
+  return x || 1;
+}
+
+function toFrameRateSpec(rawFps: number): FrameRateSpec {
+  for (const ntsc of STANDARD_NTSC_RATES) {
+    const exact = ntsc.num / ntsc.den;
+    if (Math.abs(rawFps - exact) <= ntsc.tol) {
+      return {
+        num: ntsc.num,
+        den: ntsc.den,
+        exact,
+        display: Math.round(exact * 1000) / 1000,
+        ffmpegExpr: `${ntsc.num}/${ntsc.den}`,
+        timescale: ntsc.num,
+      };
+    }
+  }
+  const roundedInt = Math.round(rawFps);
+  if (Math.abs(rawFps - roundedInt) < 1e-4) {
+    return {
+      num: roundedInt,
+      den: 1,
+      exact: roundedInt,
+      display: roundedInt,
+      ffmpegExpr: String(roundedInt),
+      timescale: Math.max(1000, roundedInt * 1000),
+    };
+  }
+  const scaled = Math.max(1000, Math.round(rawFps * 1000));
+  const divisor = gcd(scaled, 1000);
+  const num = scaled / divisor;
+  const den = 1000 / divisor;
+  const exact = num / den;
+  return {
+    num,
+    den,
+    exact,
+    display: Math.round(exact * 1000) / 1000,
+    ffmpegExpr: den === 1 ? String(num) : `${num}/${den}`,
+    timescale: scaled,
+  };
+}
+
+function validateFps(fps: number | "source" | undefined, firstSourceFps?: number): FrameRateSpec {
+  if (fps === undefined) return toFrameRateSpec(DEFAULT_FILM_FRAME_RATE);
+  if (fps === "source") return toFrameRateSpec(firstSourceFps ?? DEFAULT_FILM_FRAME_RATE);
   if (typeof fps !== "number" || !Number.isFinite(fps) || fps < 1 || fps > 120) {
     throw new FilmExportError("Choose an export frame rate between 1 and 120 fps, or \"source\".");
   }
-  return Math.round(fps * 1000) / 1000;
+  return toFrameRateSpec(fps);
 }
 
 async function resolveFilmClips(
@@ -268,23 +345,28 @@ async function resolveFilmClips(
   requestedFps?: number | "source",
 ) {
   if (!shots.length) throw new FilmExportError("Add a shot before exporting.");
-  const rawClips: Array<Omit<Clip, "frames"> & { end: number }> = [];
+  const rawClips: Array<Omit<Clip, "frames"> & { end: number; isFullEnd: boolean }> = [];
   for (const shot of shots) {
     signal.throwIfAborted();
     rawClips.push(await resolveRawClip(workspace, shot, signal));
   }
   const frameRate = validateFps(requestedFps, rawClips[0]?.sourceFps);
-  const maxFrames = Math.round(MAX_FILM_DURATION_SECONDS * frameRate);
+  const maxFrames = Math.round((MAX_FILM_DURATION_SECONDS * frameRate.num) / frameRate.den);
   const clips: Clip[] = [];
   let totalFrames = 0;
   for (let index = 0; index < rawClips.length; index++) {
     const raw = rawClips[index]!;
     const label = shots[index]!.title || shots[index]!.id;
-    const frames = Math.floor((raw.end - raw.start) * frameRate + 1e-6);
+    const isFullClip = raw.start <= 1e-6 && raw.isFullEnd;
+    const sameRate = raw.sourceFps !== undefined && Math.abs(raw.sourceFps - frameRate.exact) <= 0.005;
+    // Preserve exact frame count on full uncropped clips at matching FPS (avoids rounding loss on NTSC 23.976/29.97/59.94).
+    const frames = isFullClip && sameRate && raw.sourceFrameCount !== undefined
+      ? raw.sourceFrameCount
+      : Math.floor(((raw.end - raw.start) * frameRate.num) / frameRate.den + 1e-4);
     if (frames < 1) throw new FilmExportError(`“${label}” has no playable video in its trim range.`);
     totalFrames += frames;
     if (totalFrames > maxFrames) throw new FilmExportError("Film export supports up to five minutes.", 413);
-    const { end: _end, ...clip } = raw;
+    const { end: _end, isFullEnd: _isFullEnd, ...clip } = raw;
     clips.push({ ...clip, frames });
   }
   signal.throwIfAborted();
@@ -296,15 +378,24 @@ async function resolveRawClip(workspace: string, shot: FilmShot, signal: AbortSi
   const selectedVideo = shot.candidates.find((candidate) => candidate.id === shot.selectedVideoId);
   if (!selectedVideo) throw new FilmExportError(`Choose a video for “${label}”.`);
   const video = await sourceFile(workspace, selectedVideo, "video");
-  const { duration, hasAudio, fps } = await readFilmVideoInfo(video, signal).catch(() => {
+  const { duration, hasAudio, fps, exactFps, frameCount } = await readFilmVideoInfo(video, signal).catch(() => {
     throw new FilmExportError(`The video selected for “${label}” could not be read.`);
   });
   const start = shot.trimStartSeconds ?? 0;
-  const end = Math.min(shot.trimEndSeconds ?? start + shot.durationSeconds, duration);
+  const requestedEnd = shot.trimEndSeconds ?? start + shot.durationSeconds;
+  const end = Math.min(requestedEnd, duration);
+  const isFullEnd = requestedEnd >= duration - 1e-6;
   const selectedAudio = shot.candidates.find((candidate) => candidate.id === shot.selectedAudioId);
   const audio = selectedAudio ? await sourceFile(workspace, selectedAudio, "audio") : undefined;
   return {
-    video, sourceHasAudio: hasAudio, sourceFps: fps, ...(audio ? { audio } : {}), start, end,
+    video,
+    sourceHasAudio: hasAudio,
+    sourceFps: exactFps ?? fps,
+    ...(frameCount !== undefined ? { sourceFrameCount: frameCount } : {}),
+    ...(audio ? { audio } : {}),
+    start,
+    end,
+    isFullEnd,
     ...(shot.subtitle?.trim() ? { subtitle: shot.subtitle } : {}),
     videoVolume: shot.videoVolume ?? 1,
     audioVolume: shot.audioVolume ?? 1,
@@ -324,14 +415,10 @@ async function sourceFile(workspace: string, candidate: FilmCandidate, expected:
   }
 }
 
-function videoTimescale(frameRate: number): number {
-  return Math.max(1000, Math.round(frameRate * 1000));
-}
-
-function normalizeClip(clip: Clip, name: string, frameRate: number, width: number, height: number, timescale: number): string[] {
+function normalizeClip(clip: Clip, name: string, frameRate: FrameRateSpec, width: number, height: number): string[] {
   const audioInputs: string[] = [];
   const filters = [
-    `[0:v:0]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${frameRate},tpad=stop_mode=clone:stop_duration=0.1,format=yuv420p,setpts=PTS-STARTPTS[v]`,
+    `[0:v:0]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,fps=${frameRate.ffmpegExpr},tpad=stop_mode=clone:stop_duration=0.1,format=yuv420p[v]`,
   ];
   const audio = (index: number, volume: number, label: string, offsetSeconds = 0) => {
     const chain: string[] = [];
@@ -342,7 +429,10 @@ function normalizeClip(clip: Clip, name: string, frameRate: number, width: numbe
       "asetpts=PTS-STARTPTS",
       `volume=${volume}`,
     );
-    if (offsetSeconds > 0) chain.push(`adelay=${Math.round(offsetSeconds * 1000)}:all=1`);
+    if (offsetSeconds > 0) {
+      const delaySamples = Math.round(offsetSeconds * 48_000);
+      if (delaySamples > 0) chain.push(`adelay=${delaySamples}S:all=1`);
+    }
     chain.push("apad");
     filters.push(`[${index}:a:0]${chain.join(",")}[${label}]`);
     audioInputs.push(`[${label}]`);
@@ -358,7 +448,7 @@ function normalizeClip(clip: Clip, name: string, frameRate: number, width: numbe
     "-filter_complex_threads", "2", "-filter_complex", filters.join(";"),
     "-map", "[v]", "-map", "[a]", "-map_metadata", "-1",
     "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-bf", "0",
-    "-video_track_timescale", String(timescale), "-frames:v", String(clip.frames),
+    "-video_track_timescale", String(frameRate.timescale), "-frames:v", String(clip.frames),
     "-maxrate", "12M", "-bufsize", "24M", "-c:a", "pcm_s16le",
     "-t", seconds(clip.frames, frameRate), name,
   ];
@@ -384,11 +474,11 @@ function ffmpeg(args: string[], cwd: string, signal: AbortSignal): Promise<void>
   });
 }
 
-function seconds(frames: number, frameRate: number): string {
-  return (frames / frameRate).toFixed(6);
+function seconds(frames: number, frameRate: FrameRateSpec): string {
+  return ((frames * frameRate.den) / frameRate.num).toFixed(6);
 }
 
-function subtitles(clips: Clip[], frameRate: number): string {
+function subtitles(clips: Clip[], frameRate: FrameRateSpec): string {
   const captions: string[] = [];
   let frame = 0;
   for (const clip of clips) {
@@ -401,8 +491,8 @@ function subtitles(clips: Clip[], frameRate: number): string {
   return captions.join("\n");
 }
 
-function timecode(frame: number, frameRate: number): string {
-  const milliseconds = Math.round(frame * 1000 / frameRate);
+function timecode(frame: number, frameRate: FrameRateSpec): string {
+  const milliseconds = Math.round((frame * frameRate.den * 1000) / frameRate.num);
   const parts = [Math.floor(milliseconds / 3_600_000), Math.floor(milliseconds / 60_000) % 60, Math.floor(milliseconds / 1000) % 60];
   return `${parts.map((part) => String(part).padStart(2, "0")).join(":")},${String(milliseconds % 1000).padStart(3, "0")}`;
 }

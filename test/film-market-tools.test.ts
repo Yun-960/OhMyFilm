@@ -177,7 +177,8 @@ describe("Toonflow marketplace film tools", () => {
     expect(mixedInfo.hasAudio).toBe(true);
     expect(mixedInfo.duration).toBeCloseTo(2, 1);
 
-    // Impulse alignment check: alimiter=latency=1 eliminates the ~5ms lookahead shift on mixed overlays.
+    // Impulse alignment check: alimiter=latency=1 + sample-accurate adelay align even sub-ms 24fps cut times (11/24s = 458.333ms).
+    const subMsStart = 11 / 24;
     await execute(ffmpeg, [
       "-loglevel", "error", "-f", "lavfi",
       "-i", "aevalsrc=if(lt(t\\,0.01)\\,0.8\\,0):s=48000:c=stereo:d=0.05",
@@ -188,7 +189,7 @@ describe("Toonflow marketplace film tools", () => {
       videoVolume: 0,
       audioTracks: [
         { path: "bgm.wav", startSeconds: 0, volume: 0.0001 },
-        { path: "pulse.wav", startSeconds: 0.5, volume: 1 },
+        { path: "pulse.wav", startSeconds: subMsStart, volume: 1 },
       ],
     });
     const pulsedPath = (pulsed.details as { path: string }).path;
@@ -203,7 +204,7 @@ describe("Toonflow marketplace film tools", () => {
     }
     expect(firstHitSample).toBeGreaterThan(0);
     const onsetSeconds = firstHitSample / 48000;
-    expect(Math.abs(onsetSeconds - 0.5)).toBeLessThan(0.002);
+    expect(Math.abs(onsetSeconds - subMsStart)).toBeLessThan(0.0005);
 
     // Also accepts a video file containing an audio stream directly as an audioTrack (L-cut / J-cut bridge).
     const voicedClip = "voiced-bridge.mp4";
@@ -310,6 +311,58 @@ describe("Toonflow marketplace film tools", () => {
     });
     expect(await readdir(project.workspacePath)).toEqual([file]);
   }), 60_000);
+
+  it("preserves exact frame counts and last-frame markers for NTSC fractional frame rates (23.976, 29.97, 59.94)", async () => withWorkspace(async (project, media) => {
+    const dir = project.workspacePath;
+    const ffmpeg = ffmpegExecutable();
+    const tools = createFilmEditTools(project, media);
+    const cases = [
+      { label: "23976", rate: "24000/1001", displayFps: 23.976, framesPerClip: 120, tbn: "24k tbn" },
+      { label: "2997", rate: "30000/1001", displayFps: 29.97, framesPerClip: 150, tbn: "30k tbn" },
+      { label: "5994", rate: "60000/1001", displayFps: 59.94, framesPerClip: 300, tbn: "60k tbn" },
+    ] as const;
+
+    for (const item of cases) {
+      const clipName = `ntsc-${item.label}.mp4`;
+      await execute(ffmpeg, [
+        "-loglevel", "error",
+        "-f", "lavfi",
+        "-i", `color=c=black:s=64x36:r=${item.rate}`,
+        "-vf", `drawbox=x=0:y=0:w=64:h=36:color=white:t=fill:enable='eq(n,${item.framesPerClip - 1})'`,
+        "-frames:v", String(item.framesPerClip),
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        path.join(dir, clipName),
+      ]);
+
+      const info = await readFilmVideoInfo(path.join(dir, clipName));
+      expect(info.frameCount).toBe(item.framesPerClip);
+      expect(info.fps).toBe(item.displayFps);
+
+      const joined = await call(tools, "join_film_clips", {
+        clips: [{ path: clipName }, { path: clipName }],
+        fps: "source",
+        width: 64,
+        height: 36,
+      });
+      const joinedPath = (joined.details as { path: string; fps: number }).path;
+      expect((joined.details as { fps: number }).fps).toBe(item.displayFps);
+
+      const { stderr: showinfo } = await execute(ffmpeg, [
+        "-loglevel", "info", "-i", path.join(dir, joinedPath),
+        "-map", "0:v:0", "-vf", "showinfo", "-f", "null", "-",
+      ]);
+      const means = [...showinfo.matchAll(/mean:\[(\d+)/g)].map((m) => Number(m[1]));
+      expect(means).toHaveLength(item.framesPerClip * 2);
+      expect(showinfo).toContain(item.tbn);
+      expect(showinfo).toMatch(/duration:\s*1001\b/);
+      // Both clips' white last-frame markers must be preserved on exact last frames (and preceded by black).
+      expect(means[item.framesPerClip - 2]).toBeLessThan(30);
+      expect(means[item.framesPerClip - 1]).toBeGreaterThan(200);
+      expect(means[item.framesPerClip]).toBeLessThan(30);
+      expect(means[item.framesPerClip * 2 - 2]).toBeLessThan(30);
+      expect(means[item.framesPerClip * 2 - 1]).toBeGreaterThan(200);
+    }
+  }), 90_000);
 });
 
 async function zip(destination: string, contents: Record<string, string>) {
