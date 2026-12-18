@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/renderer/api.js";
@@ -205,5 +205,142 @@ describe("workspace Markdown preview", () => {
     await draw(2, { ...asset, modifiedAt: "2026-11-22T00:00:01Z" });
     expect(api.getWorkspaceAsset).toHaveBeenCalledTimes(2);
     expect(container.querySelector("img")).toBe(image);
+  });
+
+  it("preserves deep line selection on initial mount race and across unrelated workspace refreshes", async () => {
+    const targetPath = "production/h3-plan/shot-plan.json";
+    const totalLines = 7024;
+    const makeLines = (start: number, end: number) => Array.from(
+      { length: end - start + 1 },
+      (_, idx) => `  "line_${start + idx}": ${start + idx},`,
+    ).join("\n");
+
+    const rootListing = deferred<Array<{ path: string; size: number; directory?: true }>>();
+    const listSpy = vi.spyOn(api, "listWorkspaceFiles").mockImplementation((_projectId, directory) => {
+      if (directory === "") return rootListing.promise;
+      if (directory === "production") {
+        return Promise.resolve([{ path: "production/h3-plan", size: 0, directory: true }]);
+      }
+      if (directory === "production/h3-plan") {
+        return Promise.resolve([{ path: targetPath, size: 700_000 }]);
+      }
+      return Promise.resolve([]);
+    });
+
+    const getFileSpy = vi.spyOn(api, "getWorkspaceFile").mockImplementation(async (_projectId, path, range) => {
+      if (path !== targetPath) {
+        return { path, size: 20, binary: false, content: "# README\n", revision: "rev-readme", totalLines: 1, startLine: 1, endLine: 1 };
+      }
+      if (range?.startLine !== undefined) {
+        const startLine = Math.max(1, range.startLine);
+        const endLine = Math.min(totalLines, range.endLine ?? totalLines);
+        return {
+          path,
+          size: 700_000,
+          binary: false,
+          content: makeLines(startLine, endLine),
+          revision: "rev-shot-plan",
+          totalLines,
+          startLine,
+          endLine,
+        };
+      }
+      return {
+        path,
+        size: 700_000,
+        binary: false,
+        content: makeLines(1, 2622),
+        revision: "rev-shot-plan",
+        totalLines,
+        startLine: 1,
+        endLine: 2622,
+        truncated: true,
+      };
+    });
+
+    let codeCtrl: Parameters<NonNullable<ComponentProps<typeof WorkspaceCodeView>["onControllerReady"]>>[0];
+    await act(async () => root.render(
+      <WorkspaceCodeView
+        projectId="project"
+        revision={1}
+        onControllerReady={(ctrl) => { codeCtrl = ctrl; }}
+      />,
+    ));
+    expect(codeCtrl).toBeDefined();
+
+    // Simulate cross-panel MCP jump to line 6000 while initial directory listing is still in flight.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    const jumped = await codeCtrl!.select({ path: targetPath, line: 6000 });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    expect(jumped).toMatchObject({
+      selectedPath: targetPath,
+      requestedLine: 6000,
+      loadedStartLine: 5850,
+      loadedEndLine: 6350,
+      totalLines,
+    });
+    const preBefore = container.querySelector<HTMLElement>("pre.workspace-code")!;
+    expect(preBefore.dataset.filePath).toBe(targetPath);
+    expect(preBefore.dataset.startLine).toBe("5850");
+    // Ensure a realistic scrollTop is set and verify it stays intact after listing & unrelated refreshes.
+    preBefore.scrollTop = 148 * 20;
+
+    // Now finish the initial directory listing (as happens right after switching from Film/Previs to Code).
+    await act(async () => {
+      rootListing.resolve([
+        { path: "README.md", size: 20 },
+        { path: "production", size: 0, directory: true },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(container.querySelector<HTMLElement>("pre.workspace-code")).toBe(preBefore);
+    expect(preBefore.dataset.startLine).toBe("5850");
+    expect(preBefore.scrollTop).toBe(148 * 20);
+    expect(codeCtrl!.getState()).toMatchObject({
+      selectedPath: targetPath,
+      loadedStartLine: 5850,
+      loadedEndLine: 6350,
+    });
+
+    // Simulate an unrelated workspace change (e.g. deleting a temp video) bumping revision from 1 -> 2.
+    listSpy.mockImplementation((_projectId, directory) => {
+      if (directory === "") {
+        return Promise.resolve([
+          { path: "README.md", size: 20 },
+          { path: "production", size: 0, directory: true },
+        ]);
+      }
+      if (directory === "production") {
+        return Promise.resolve([{ path: "production/h3-plan", size: 0, directory: true }]);
+      }
+      if (directory === "production/h3-plan") {
+        return Promise.resolve([{ path: targetPath, size: 700_000 }]);
+      }
+      return Promise.resolve([]);
+    });
+    await act(async () => {
+      root.render(
+        <WorkspaceCodeView
+          projectId="project"
+          revision={2}
+          onControllerReady={(ctrl) => { codeCtrl = ctrl; }}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(container.querySelector<HTMLElement>("pre.workspace-code")).toBe(preBefore);
+    expect(preBefore.dataset.startLine).toBe("5850");
+    expect(preBefore.scrollTop).toBe(148 * 20);
+    expect(codeCtrl!.getState()).toMatchObject({
+      selectedPath: targetPath,
+      loadedStartLine: 5850,
+      loadedEndLine: 6350,
+    });
+    // Every fetch of shot-plan.json preserved the deep line range instead of falling back to line 1.
+    const planCalls = getFileSpy.mock.calls.filter((call) => call[1] === targetPath);
+    expect(planCalls.length).toBeGreaterThanOrEqual(1);
+    for (const call of planCalls) {
+      expect(call[2]).toEqual({ startLine: 5850, endLine: 6350 });
+    }
   });
 });

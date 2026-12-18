@@ -1408,6 +1408,7 @@ export interface WorkspaceFileContent {
   size: number;
   binary: boolean;
   content?: string;
+  revision?: string;
   truncated?: boolean;
   startLine?: number;
   endLine?: number;

@@ -1338,11 +1338,28 @@ describe("film projects", () => {
       operations: [{ action: "update", objectId: "scroll", position: { x: 0, y: 0, z: -1.25 } }],
     });
     const realCollision = await callTool<{
-      overlaps: Array<{ meshVerified?: boolean }>;
+      overlaps: Array<{
+        meshVerified?: boolean;
+        overlapDepthBasis?: string;
+        boundsOverlapDepthMeters?: number;
+        overlapDepthMeters: number;
+        meshContact?: {
+          intersectingTrianglePairs: number;
+          contactExtentMeters: { x: number; y: number; z: number };
+          minAxisExtentMeters: number;
+          maxAxisExtentMeters: number;
+        };
+      }>;
       clearedOverlaps: Array<unknown>;
     }>("inspect_stage_spatial", { sceneId: "scene-one", precision: "mesh" });
     expect(realCollision.overlaps).toHaveLength(1);
-    expect(realCollision.overlaps[0]!.meshVerified).toBe(true);
+    expect(realCollision.overlaps[0]).toMatchObject({
+      meshVerified: true,
+      overlapDepthBasis: "bounds",
+      boundsOverlapDepthMeters: realCollision.overlaps[0]!.overlapDepthMeters,
+    });
+    expect(realCollision.overlaps[0]!.meshContact?.intersectingTrianglePairs).toBeGreaterThan(0);
+    expect(realCollision.overlaps[0]!.meshContact?.maxAxisExtentMeters).toBeGreaterThan(0);
     expect(realCollision.clearedOverlaps).toEqual([]);
   });
 });

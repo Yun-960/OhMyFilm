@@ -69,12 +69,13 @@ export async function exportFilm<T>(
   const { clips, totalFrames, frameRate } = await resolveFilmClips(workspace, shots, signal, options.fps);
   const overlays = await resolveAudioOverlays(workspace, options.audioTracks ?? [], signal);
   const temporary = await mkdtemp(path.join(tmpdir(), "ohmygame-film-"));
+  const timescale = videoTimescale(frameRate);
   try {
     const concat = ["ffconcat version 1.0"];
     for (const [index, clip] of clips.entries()) {
-      const name = `clip-${index}.mkv`;
-      await ffmpeg(normalizeClip(clip, name, frameRate, width, height), temporary, signal);
-      concat.push(`file '${name}'`, `duration ${seconds(clip.frames, frameRate)}`);
+      const name = `clip-${index}.mov`;
+      await ffmpeg(normalizeClip(clip, name, frameRate, width, height, timescale), temporary, signal);
+      concat.push(`file '${name}'`);
     }
     await writeFile(path.join(temporary, "film.ffconcat"), `${concat.join("\n")}\n`, "utf8");
     const captions = subtitles(clips, frameRate);
@@ -108,7 +109,8 @@ export async function exportFilm<T>(
       args.push("-map", `${subtitleInputIndex}:s:0`, "-c:s", "mov_text", "-disposition:s:0", "default");
     }
     args.push(
-      "-map_metadata", "-1", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+      "-map_metadata", "-1", "-c:v", "copy", "-video_track_timescale", String(timescale),
+      "-c:a", "aac", "-b:a", "192k",
       "-movflags", "+faststart", "-t", seconds(totalFrames, frameRate), "film.mp4",
     );
     await ffmpeg(args, temporary, signal);
@@ -203,7 +205,7 @@ export function buildAudioMixFilter(options: {
     return { filterComplex: filters.join(";"), outputLabel: "base_a" };
   }
   filters.push(
-    `${inputs.join("")}amix=inputs=${inputs.length}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[aout]`,
+    `${inputs.join("")}amix=inputs=${inputs.length}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0:latency=1[aout]`,
   );
   return { filterComplex: filters.join(";"), outputLabel: "aout" };
 }
@@ -322,7 +324,11 @@ async function sourceFile(workspace: string, candidate: FilmCandidate, expected:
   }
 }
 
-function normalizeClip(clip: Clip, name: string, frameRate: number, width: number, height: number): string[] {
+function videoTimescale(frameRate: number): number {
+  return Math.max(1000, Math.round(frameRate * 1000));
+}
+
+function normalizeClip(clip: Clip, name: string, frameRate: number, width: number, height: number, timescale: number): string[] {
   const audioInputs: string[] = [];
   const filters = [
     `[0:v:0]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${frameRate},tpad=stop_mode=clone:stop_duration=0.1,format=yuv420p,setpts=PTS-STARTPTS[v]`,
@@ -344,7 +350,7 @@ function normalizeClip(clip: Clip, name: string, frameRate: number, width: numbe
   if (clip.sourceHasAudio && clip.videoVolume > 0) audio(0, clip.videoVolume, "original");
   const overlay = clip.audio && clip.audioVolume > 0 ? clip.audio : undefined;
   if (overlay) audio(1, clip.audioVolume, "overlay", clip.audioOffsetSeconds);
-  if (audioInputs.length === 2) filters.push(`${audioInputs.join("")}amix=inputs=2:normalize=0,alimiter=limit=0.95:level=0[a]`);
+  if (audioInputs.length === 2) filters.push(`${audioInputs.join("")}amix=inputs=2:normalize=0,alimiter=limit=0.95:level=0:latency=1[a]`);
   else if (audioInputs.length === 1) filters.push(`${audioInputs[0]}anull[a]`);
   else filters.push("anullsrc=r=48000:cl=stereo[a]");
   return [
@@ -352,6 +358,7 @@ function normalizeClip(clip: Clip, name: string, frameRate: number, width: numbe
     "-filter_complex_threads", "2", "-filter_complex", filters.join(";"),
     "-map", "[v]", "-map", "[a]", "-map_metadata", "-1",
     "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-bf", "0",
+    "-video_track_timescale", String(timescale), "-frames:v", String(clip.frames),
     "-maxrate", "12M", "-bufsize", "24M", "-c:a", "pcm_s16le",
     "-t", seconds(clip.frames, frameRate), name,
   ];

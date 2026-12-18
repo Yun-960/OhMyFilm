@@ -132,23 +132,81 @@ function nodeDistanceSq(a: BvhNode, b: BvhNode): number {
   return dx * dx + dy * dy + dz * dz;
 }
 
+export interface MeshIntersectionSummary {
+  intersectingTrianglePairs: number;
+  pairLimitReached: boolean;
+  contactMin: StagePoint;
+  contactMax: StagePoint;
+  contactSize: StagePoint;
+}
+
 /** Tests whether two BVH-indexed triangle meshes intersect in 3D space. */
 export function bvhMeshesIntersect(a: TriangleMeshBvh, b: TriangleMeshBvh): boolean {
-  if (!a.root || !b.root) return false;
+  return bvhMeshIntersectionSummary(a, b, 1) !== undefined;
+}
+
+/**
+ * Finds intersecting triangle pairs between two BVH meshes and bounds the 3D contact region
+ * formed by overlapping intersecting-triangle AABBs. Returns `undefined` when meshes do not intersect.
+ */
+export function bvhMeshIntersectionSummary(
+  a: TriangleMeshBvh,
+  b: TriangleMeshBvh,
+  maxPairs = 4096,
+): MeshIntersectionSummary | undefined {
+  if (!a.root || !b.root || maxPairs < 1) return undefined;
+  let intersectingTrianglePairs = 0;
+  let pairLimitReached = false;
+  let cMinX = Infinity, cMinY = Infinity, cMinZ = Infinity;
+  let cMaxX = -Infinity, cMaxY = -Infinity, cMaxZ = -Infinity;
   const stackA: BvhNode[] = [a.root];
   const stackB: BvhNode[] = [b.root];
-  while (stackA.length > 0) {
+  while (stackA.length > 0 && !pairLimitReached) {
     const na = stackA.pop()!;
     const nb = stackB.pop()!;
     if (!nodesOverlap(na, nb)) continue;
     const leafA = na.count > 0;
     const leafB = nb.count > 0;
     if (leafA && leafB) {
-      for (let i = na.start; i < na.start + na.count; i += 1) {
+      for (let i = na.start; i < na.start + na.count && !pairLimitReached; i += 1) {
         const oa = a.indices[i]! * 9;
+        const ta = a.triangles;
+        const aMinX = Math.min(ta[oa]!, ta[oa + 3]!, ta[oa + 6]!);
+        const aMaxX = Math.max(ta[oa]!, ta[oa + 3]!, ta[oa + 6]!);
+        const aMinY = Math.min(ta[oa + 1]!, ta[oa + 4]!, ta[oa + 7]!);
+        const aMaxY = Math.max(ta[oa + 1]!, ta[oa + 4]!, ta[oa + 7]!);
+        const aMinZ = Math.min(ta[oa + 2]!, ta[oa + 5]!, ta[oa + 8]!);
+        const aMaxZ = Math.max(ta[oa + 2]!, ta[oa + 5]!, ta[oa + 8]!);
         for (let j = nb.start; j < nb.start + nb.count; j += 1) {
           const ob = b.indices[j]! * 9;
-          if (trianglesIntersect(a.triangles, oa, b.triangles, ob)) return true;
+          const tb = b.triangles;
+          const bMinX = Math.min(tb[ob]!, tb[ob + 3]!, tb[ob + 6]!);
+          const bMaxX = Math.max(tb[ob]!, tb[ob + 3]!, tb[ob + 6]!);
+          if (aMaxX < bMinX - EPS || aMinX > bMaxX + EPS) continue;
+          const bMinY = Math.min(tb[ob + 1]!, tb[ob + 4]!, tb[ob + 7]!);
+          const bMaxY = Math.max(tb[ob + 1]!, tb[ob + 4]!, tb[ob + 7]!);
+          if (aMaxY < bMinY - EPS || aMinY > bMaxY + EPS) continue;
+          const bMinZ = Math.min(tb[ob + 2]!, tb[ob + 5]!, tb[ob + 8]!);
+          const bMaxZ = Math.max(tb[ob + 2]!, tb[ob + 5]!, tb[ob + 8]!);
+          if (aMaxZ < bMinZ - EPS || aMinZ > bMaxZ + EPS) continue;
+          if (!trianglesIntersect(ta, oa, tb, ob)) continue;
+          intersectingTrianglePairs += 1;
+          const ix0 = Math.max(aMinX, bMinX);
+          const ix1 = Math.min(aMaxX, bMaxX);
+          const iy0 = Math.max(aMinY, bMinY);
+          const iy1 = Math.min(aMaxY, bMaxY);
+          const iz0 = Math.max(aMinZ, bMinZ);
+          const iz1 = Math.min(aMaxZ, bMaxZ);
+          if (ix0 < cMinX) cMinX = ix0;
+          if (ix1 > cMaxX) cMaxX = ix1;
+          if (iy0 < cMinY) cMinY = iy0;
+          if (iy1 > cMaxY) cMaxY = iy1;
+          if (iz0 < cMinZ) cMinZ = iz0;
+          if (iz1 > cMaxZ) cMaxZ = iz1;
+          if (intersectingTrianglePairs >= maxPairs) {
+            pairLimitReached = true;
+            break;
+          }
         }
       }
     } else if (leafA || (!leafB && nodeVolume(nb) > nodeVolume(na))) {
@@ -159,7 +217,20 @@ export function bvhMeshesIntersect(a: TriangleMeshBvh, b: TriangleMeshBvh): bool
       stackB.push(nb, nb);
     }
   }
-  return false;
+  if (intersectingTrianglePairs === 0) return undefined;
+  const contactMin = { x: cMinX, y: cMinY, z: cMinZ };
+  const contactMax = { x: Math.max(cMinX, cMaxX), y: Math.max(cMinY, cMaxY), z: Math.max(cMinZ, cMaxZ) };
+  return {
+    intersectingTrianglePairs,
+    pairLimitReached,
+    contactMin,
+    contactMax,
+    contactSize: {
+      x: contactMax.x - contactMin.x,
+      y: contactMax.y - contactMin.y,
+      z: contactMax.z - contactMin.z,
+    },
+  };
 }
 
 /** Computes exact minimum Euclidean distance between two non-intersecting BVH triangle meshes. */

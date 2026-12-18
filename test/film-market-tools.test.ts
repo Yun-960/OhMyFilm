@@ -150,7 +150,17 @@ describe("Toonflow marketplace film tools", () => {
     expect(joinedInfo.width).toBe(320);
     expect(joinedInfo.height).toBe(180);
     expect(joinedInfo.fps).toBeCloseTo(24, 0);
-    expect(joinedInfo.duration).toBeCloseTo(2, 1);
+    // Exact rational 1/24000 timebase avoids MKV's 1ms timestamp quantization (exact 2.000s, not 1.999s).
+    expect(joinedInfo.duration).toBeCloseTo(2.0, 3);
+    // Verify all 48 frames exist with exact 1/24000 video timebase.
+    const { stderr: showinfoErr } = await execute(ffmpeg, [
+      "-loglevel", "info", "-i", path.join(dir, joinedPath),
+      "-map", "0:v:0", "-vf", "showinfo", "-f", "null", "-",
+    ]);
+    const framePts = [...showinfoErr.matchAll(/pts_time:([0-9.]+)/g)].map((m) => Number(m[1]));
+    expect(framePts).toHaveLength(48);
+    expect(showinfoErr).toMatch(/24k tbn/);
+    expect(showinfoErr).toMatch(/duration:\s*1000\s+duration_time:0\.0416667/);
 
     const mixed = await call(tools, "mix_film_audio", {
       path: joinedPath,
@@ -166,6 +176,34 @@ describe("Toonflow marketplace film tools", () => {
     expect(mixedInfo.fps).toBeCloseTo(24, 0);
     expect(mixedInfo.hasAudio).toBe(true);
     expect(mixedInfo.duration).toBeCloseTo(2, 1);
+
+    // Impulse alignment check: alimiter=latency=1 eliminates the ~5ms lookahead shift on mixed overlays.
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi",
+      "-i", "aevalsrc=if(lt(t\\,0.01)\\,0.8\\,0):s=48000:c=stereo:d=0.05",
+      path.join(dir, "pulse.wav"),
+    ]);
+    const pulsed = await call(tools, "mix_film_audio", {
+      path: joinedPath,
+      videoVolume: 0,
+      audioTracks: [
+        { path: "bgm.wav", startSeconds: 0, volume: 0.0001 },
+        { path: "pulse.wav", startSeconds: 0.5, volume: 1 },
+      ],
+    });
+    const pulsedPath = (pulsed.details as { path: string }).path;
+    const { stdout: pcmBuf } = await execute(ffmpeg, [
+      "-loglevel", "error", "-i", path.join(dir, pulsedPath),
+      "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1",
+    ], { encoding: "buffer" });
+    const samples = new Float32Array(pcmBuf.buffer, pcmBuf.byteOffset, Math.floor(pcmBuf.byteLength / 4));
+    let firstHitSample = -1;
+    for (let i = 0; i < samples.length; i += 1) {
+      if (Math.abs(samples[i]!) > 0.2) { firstHitSample = i; break; }
+    }
+    expect(firstHitSample).toBeGreaterThan(0);
+    const onsetSeconds = firstHitSample / 48000;
+    expect(Math.abs(onsetSeconds - 0.5)).toBeLessThan(0.002);
 
     // Also accepts a video file containing an audio stream directly as an audioTrack (L-cut / J-cut bridge).
     const voicedClip = "voiced-bridge.mp4";

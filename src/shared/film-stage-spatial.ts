@@ -1,9 +1,10 @@
 import {
   boxLocalTriangles,
   buildTriangleBvh,
-  bvhMeshesIntersect,
+  bvhMeshIntersectionSummary,
   bvhMinDistance,
   bvhRayIntersect,
+  type MeshIntersectionSummary,
   type TriangleMeshBvh,
 } from "./film-stage-mesh.js";
 import {
@@ -44,13 +45,27 @@ export interface StageObjectBoundsSummary {
   boundsEstimated: boolean;
 }
 
+export interface StageMeshContactSummary {
+  intersectingTrianglePairs: number;
+  pairLimitReached?: boolean;
+  contactBounds: { min: StagePoint; max: StagePoint };
+  contactExtentMeters: StagePoint;
+  minAxisExtentMeters: number;
+  maxAxisExtentMeters: number;
+}
+
 export interface StageOverlapIssue {
   objectA: { objectId: string; name: string; kind: StageObject["kind"] };
   objectB: { objectId: string; name: string; kind: StageObject["kind"] };
+  /** Minimum axis overlap of the two objects' world-space bounding boxes (`overlapDepthBasis: "bounds"`). */
   overlapDepthMeters: number;
+  /** Explicit alias of `overlapDepthMeters` clarifying that it is measured from bounding boxes, not true SDF penetration depth. */
+  boundsOverlapDepthMeters: number;
+  overlapDepthBasis: "bounds";
   overlapVolume: number;
   overlapRatio: number;
   meshVerified?: boolean;
+  meshContact?: StageMeshContactSummary;
 }
 
 export interface StageClearedOverlap {
@@ -494,11 +509,13 @@ export function inspectStageSpatial(
         });
       } else {
         let meshVerified: boolean | undefined;
+        let meshSummary: MeshIntersectionSummary | undefined;
         if (precision === "mesh") {
           const bvhA = getBvh(a.objectId);
           const bvhB = getBvh(b.objectId);
           if (bvhA && bvhB) {
-            if (!bvhMeshesIntersect(bvhA, bvhB)) {
+            meshSummary = bvhMeshIntersectionSummary(bvhA, bvhB);
+            if (!meshSummary) {
               const clearance = bvhMinDistance(bvhA, bvhB);
               clearedOverlaps.push({
                 objectA: { objectId: a.objectId, name: a.name, kind: a.kind },
@@ -515,9 +532,24 @@ export function inspectStageSpatial(
           objectA: { objectId: a.objectId, name: a.name, kind: a.kind },
           objectB: { objectId: b.objectId, name: b.name, kind: b.kind },
           overlapDepthMeters: boundsOverlapDepth,
+          boundsOverlapDepthMeters: boundsOverlapDepth,
+          overlapDepthBasis: "bounds",
           overlapVolume: round(overlapVolume, 4),
           overlapRatio: round(overlapRatio, 3),
           ...(meshVerified ? { meshVerified: true } : {}),
+          ...(meshSummary ? {
+            meshContact: {
+              intersectingTrianglePairs: meshSummary.intersectingTrianglePairs,
+              ...(meshSummary.pairLimitReached ? { pairLimitReached: true } : {}),
+              contactBounds: {
+                min: roundPoint(meshSummary.contactMin),
+                max: roundPoint(meshSummary.contactMax),
+              },
+              contactExtentMeters: roundPoint(meshSummary.contactSize),
+              minAxisExtentMeters: round(Math.min(meshSummary.contactSize.x, meshSummary.contactSize.y, meshSummary.contactSize.z), 3),
+              maxAxisExtentMeters: round(Math.max(meshSummary.contactSize.x, meshSummary.contactSize.y, meshSummary.contactSize.z), 3),
+            },
+          } : {}),
         });
       }
     }

@@ -56,7 +56,7 @@ export function HighlightedCode({ path, content: text, startLine = 1 }: { path: 
     return () => { cancelled = true; worker?.terminate(); };
   }, [content, language]);
 
-  return <pre className="workspace-code workspace-code-plain" data-start-line={startLine} data-line-count={lineCount}>
+  return <pre className="workspace-code workspace-code-plain" data-file-path={path} data-start-line={startLine} data-line-count={lineCount}>
     <span className="workspace-code-gutter" aria-hidden="true">{gutter}</span>
     {result && result.content === content && result.language === language
       ? <code dangerouslySetInnerHTML={{ __html: result.html }} />

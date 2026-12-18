@@ -273,7 +273,7 @@ export function WorkspaceFileBrowser({
     <span className="file-content-note">{shownFile?.truncated ? t("workspace.truncated") : null}</span>
     {fileTools}
   </>, toolbarTarget) : null;
-  if (loading && files.length === 0) return <WorkspaceState loading label={t("workspace.loadingCode")} />;
+  if (loading && !openFile && files.length === 0) return <WorkspaceState loading label={t("workspace.loadingCode")} />;
   if (error && !selectedPath && files.length === 0) return <WorkspaceState error={error} />;
   return <>
     {toolbar}
@@ -415,6 +415,15 @@ export function WorkspaceCodeView(props: WorkspaceCodeViewProps) {
   return <WorkspaceCodeContent key={props.projectId} {...props} />;
 }
 
+function sameLoadedFile(a: WorkspaceFileContent | undefined, b: WorkspaceFileContent | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.path !== b.path || a.binary !== b.binary) return false;
+  if ((a.startLine ?? 1) !== (b.startLine ?? 1) || a.endLine !== b.endLine || a.totalLines !== b.totalLines) return false;
+  if (Boolean(a.truncated) !== Boolean(b.truncated)) return false;
+  if (a.revision !== undefined && b.revision !== undefined) return a.revision === b.revision;
+  return a.content === b.content && a.size === b.size;
+}
+
 function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTarget, enabled = true, onFilesChanged, onControllerReady }: WorkspaceCodeViewProps) {
   const [filesRevision, setFilesRevision] = useState(0);
   const [selectedPath, setSelectedPath] = useState(openFileRequest?.path);
@@ -426,49 +435,126 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
   const request = useRef(0);
   const handledOpenFileRequest = useRef(openFileRequest?.id);
   const contentContainerRef = useRef<HTMLDivElement>(null);
+  const selectedPathRef = useRef(selectedPath);
+  const selectedFileRef = useRef(selectedFile);
+  const activeViewRef = useRef<{
+    path?: string;
+    lineRange?: { startLine?: number; endLine?: number };
+    explicit?: boolean;
+  }>(openFileRequest?.path ? { path: openFileRequest.path, explicit: true } : {});
+  const loadedAtRevisionRef = useRef<{ path?: string; refreshKey?: number }>({});
+  const controllerBusyRef = useRef(0);
+  const currentRefreshKey = revision + filesRevision + listing.refreshRevision;
 
   useEffect(() => {
     if (!enabled || listing.loading) return;
+    // Do not let a background directory refresh overwrite an explicit MCP select/focus in progress,
+    // or run before React has flushed a freshly selected path into useWorkspaceFiles.
+    if (controllerBusyRef.current > 0 || selectedPathRef.current !== selectedPath) return;
     let disposed = false;
     const currentRequest = ++request.current;
-    setLoading(true);
-    setError(undefined);
+    const currentPath = selectedPathRef.current;
+    const result = files;
+    const requestedPath = openFileRequest?.path;
+    const hasCurrentInTree = Boolean(currentPath && result.some((file) => file.path === currentPath));
+    const keepExplicitCurrent = Boolean(
+      currentPath && activeViewRef.current.explicit && activeViewRef.current.path === currentPath,
+    );
+    const nextPath = hasCurrentInTree || keepExplicitCurrent
+      ? currentPath
+      : requestedPath && result.some((file) => file.path === requestedPath)
+      ? requestedPath
+      // A hidden file, such as a tool's marker, isn't what to show first.
+      : (result.find((file) => !file.directory && !fileName(file.path).startsWith(".")) ?? result.find((file) => !file.directory))?.path;
+    const samePathLoaded = Boolean(nextPath && selectedFileRef.current?.path === nextPath);
+    // If this exact path was already loaded at the current workspace revision (e.g. directory listing finished
+    // right after an explicit MCP jump or user click), keep the loaded slice and scroll position untouched.
+    if (
+      samePathLoaded
+      && loadedAtRevisionRef.current.path === nextPath
+      && loadedAtRevisionRef.current.refreshKey === currentRefreshKey
+    ) {
+      setLoading(false);
+      return;
+    }
+    const preservedRange = nextPath && activeViewRef.current.path === nextPath
+      ? activeViewRef.current.lineRange
+      : undefined;
+    if (!samePathLoaded) {
+      setLoading(true);
+      setError(undefined);
+    }
     void (async () => {
-      const result = files;
-      const requestedPath = openFileRequest?.path;
-      const nextPath = selectedPath && result.some((file) => file.path === selectedPath)
-        ? selectedPath
-        : requestedPath && result.some((file) => file.path === requestedPath)
-        ? requestedPath
-        // A hidden file, such as a tool's marker, isn't what to show first.
-        : (result.find((file) => !file.directory && !fileName(file.path).startsWith(".")) ?? result.find((file) => !file.directory))?.path;
-      setSelectedPath(nextPath);
+      if (nextPath !== selectedPathRef.current) {
+        selectedPathRef.current = nextPath;
+        setSelectedPath(nextPath);
+      }
       if (!nextPath) {
+        activeViewRef.current = {};
+        loadedAtRevisionRef.current = {};
+        selectedFileRef.current = undefined;
         setSelectedFile(undefined);
         return;
       }
-      const content = await loadWorkspaceFile(projectId, nextPath, result);
-      if (!disposed && request.current === currentRequest) setSelectedFile(content);
+      if (activeViewRef.current.path !== nextPath) {
+        activeViewRef.current = { path: nextPath };
+      }
+      const content = await loadWorkspaceFile(projectId, nextPath, result, preservedRange);
+      if (disposed || request.current !== currentRequest) return;
+      loadedAtRevisionRef.current = { path: nextPath, refreshKey: currentRefreshKey };
+      if (!sameLoadedFile(selectedFileRef.current, content)) {
+        selectedFileRef.current = content;
+        setSelectedFile(content);
+      }
     })().catch((cause) => {
       if (!disposed && request.current === currentRequest) setError(errorMessage(cause));
     }).finally(() => {
       if (!disposed && request.current === currentRequest) setLoading(false);
     });
     return () => { disposed = true; };
-  }, [projectId, files, listing.loading, enabled]);
+  }, [projectId, files, listing.loading, enabled, currentRefreshKey]);
 
   async function selectFile(
     path: string,
     lineRange?: { startLine?: number; endLine?: number },
+    options?: { explicit?: boolean },
   ): Promise<WorkspaceFileContent | undefined> {
     const currentRequest = ++request.current;
+    const samePath = selectedFileRef.current?.path === path;
+    selectedPathRef.current = path;
+    activeViewRef.current = {
+      path,
+      ...(lineRange ? { lineRange } : {}),
+      explicit: options?.explicit ?? true,
+    };
     setSelectedPath(path);
-    setSelectedFile(undefined);
-    setLoading(true);
+    if (!samePath) {
+      selectedFileRef.current = undefined;
+      setSelectedFile(undefined);
+      setLoading(true);
+    }
     setError(undefined);
     try {
       const content = await loadWorkspaceFile(projectId, path, files, lineRange);
       if (request.current === currentRequest) {
+        selectedFileRef.current = content;
+        loadedAtRevisionRef.current = { path, refreshKey: currentRefreshKey };
+        const loadedStart = content.startLine ?? 1;
+        const hasPartialWindow = Boolean(
+          lineRange
+          || loadedStart > 1
+          || content.truncated
+          || (content.totalLines !== undefined && content.endLine !== undefined && content.endLine < content.totalLines),
+        );
+        activeViewRef.current = {
+          path,
+          ...(hasPartialWindow && content.startLine !== undefined && content.endLine !== undefined
+            ? { lineRange: { startLine: content.startLine, endLine: content.endLine } }
+            : lineRange
+            ? { lineRange }
+            : {}),
+          explicit: options?.explicit ?? true,
+        };
         setSelectedFile(content);
         return content;
       }
@@ -487,8 +573,8 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
     void selectFile(openFileRequest.path);
   }, [openFileRequest?.id]);
 
-  const latestCode = useRef({ selectedPath, selectedFile, selectFile });
-  latestCode.current = { selectedPath, selectedFile, selectFile };
+  const latestCode = useRef({ selectedPath, selectedFile, selectFile, files });
+  latestCode.current = { selectedPath, selectedFile, selectFile, files };
   useEffect(() => {
     if (!onControllerReady) return;
     const countTextLines = (content: string | undefined): number => {
@@ -499,7 +585,7 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
       return count;
     };
     const measureCodeView = (file: WorkspaceFileContent | undefined, requestedLine?: number) => {
-      const activePath = file?.path ?? latestCode.current.selectedPath;
+      const activePath = file?.path ?? selectedPathRef.current ?? latestCode.current.selectedPath;
       const loadedStart = file?.startLine ?? 1;
       const loadedCount = countTextLines(file?.content);
       const loadedEnd = file?.endLine ?? (loadedCount > 0 ? loadedStart + loadedCount - 1 : undefined);
@@ -546,57 +632,111 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
         ...(targetVisible !== undefined ? { targetVisible } : {}),
       };
     };
+    const waitForCodePre = async (targetPath: string, expectedStartLine: number): Promise<HTMLElement | null> => {
+      const deadline = Date.now() + 1_500;
+      let pre = contentContainerRef.current?.querySelector<HTMLElement>("pre.workspace-code") ?? null;
+      while (Date.now() < deadline) {
+        await nextPaint();
+        pre = contentContainerRef.current?.querySelector<HTMLElement>("pre.workspace-code") ?? null;
+        if (
+          pre
+          && pre.dataset.filePath === targetPath
+          && Number(pre.dataset.startLine || "1") === expectedStartLine
+        ) {
+          return pre;
+        }
+      }
+      return pre;
+    };
     onControllerReady({
-      getState: () => measureCodeView(latestCode.current.selectedFile),
+      getState: () => measureCodeView(selectedFileRef.current ?? latestCode.current.selectedFile),
       async select({ path: nextPath, line }) {
-        let loaded = latestCode.current.selectedFile;
-        const targetPath = nextPath === null ? undefined : (nextPath ?? latestCode.current.selectedPath);
-        if (nextPath === null) {
-          setSelectedPath(undefined);
-          setSelectedFile(undefined);
-          loaded = undefined;
-        } else if (nextPath && nextPath !== latestCode.current.selectedPath) {
-          loaded = await latestCode.current.selectFile(nextPath);
-        } else if (targetPath && !loaded) {
-          loaded = await latestCode.current.selectFile(targetPath);
-        }
-
-        if (targetPath && line !== undefined && loaded && !loaded.binary) {
-          const loadedStart = loaded.startLine ?? 1;
-          const loadedCount = countTextLines(loaded.content);
-          const loadedEnd = loaded.endLine ?? (loadedStart + Math.max(0, loadedCount - 1));
-          const hasMoreAfter = Boolean(
-            loaded.truncated || (loaded.totalLines !== undefined && loadedEnd < loaded.totalLines),
-          );
-          // Reload a centered window whenever the requested line falls outside the currently loaded slice (or near its trailing cut).
-          if (line < loadedStart || (hasMoreAfter && line > Math.max(loadedStart, loadedEnd - 25))) {
-            const windowStart = Math.max(1, line - 150);
-            const windowEnd = line + 350;
-            const reloaded = await latestCode.current.selectFile(targetPath, { startLine: windowStart, endLine: windowEnd });
-            if (reloaded) loaded = reloaded;
+        controllerBusyRef.current += 1;
+        try {
+          let loaded = selectedFileRef.current ?? latestCode.current.selectedFile;
+          const currentPath = selectedPathRef.current ?? latestCode.current.selectedPath;
+          const targetPath = nextPath === null ? undefined : (nextPath ?? currentPath);
+          if (nextPath === null) {
+            request.current += 1;
+            selectedPathRef.current = undefined;
+            selectedFileRef.current = undefined;
+            activeViewRef.current = {};
+            setSelectedPath(undefined);
+            setSelectedFile(undefined);
+            loaded = undefined;
+          } else if (nextPath && (nextPath !== currentPath || !loaded || loaded.path !== nextPath)) {
+            const directRange = line !== undefined && line > 500
+              ? { startLine: Math.max(1, line - 150), endLine: line + 350 }
+              : undefined;
+            loaded = await latestCode.current.selectFile(nextPath, directRange, { explicit: true });
+            // If direct slice overshot a shorter file, fall back to the file's trailing window (or full file).
+            if (
+              directRange
+              && loaded
+              && !loaded.binary
+              && loaded.totalLines !== undefined
+              && loaded.totalLines > 0
+              && (loaded.startLine ?? 1) > loaded.totalLines
+            ) {
+              const fallbackRange = loaded.totalLines > 500
+                ? { startLine: Math.max(1, loaded.totalLines - 499), endLine: loaded.totalLines }
+                : undefined;
+              loaded = await latestCode.current.selectFile(nextPath, fallbackRange, { explicit: true });
+            }
+          } else if (targetPath && !loaded) {
+            const directRange = line !== undefined && line > 500
+              ? { startLine: Math.max(1, line - 150), endLine: line + 350 }
+              : undefined;
+            loaded = await latestCode.current.selectFile(targetPath, directRange, { explicit: true });
           }
-        }
 
-        if (line !== undefined) {
-          await nextPaint();
-          const pre = contentContainerRef.current?.querySelector<HTMLElement>("pre.workspace-code");
-          if (pre) {
-            const loadedStart = Number(pre.dataset.startLine) || loaded?.startLine || 1;
-            const loadedCount = Number(pre.dataset.lineCount) || countTextLines(loaded?.content);
-            const style = getComputedStyle(pre);
-            const parsedLineHeight = Number.parseFloat(style.lineHeight);
-            const paddingTop = Number.parseFloat(style.paddingTop) || 0;
-            const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
-            const contentHeight = Math.max(0, pre.scrollHeight - paddingTop - paddingBottom);
-            const lineHeight = Number.isFinite(parsedLineHeight) && parsedLineHeight > 0
-              ? parsedLineHeight
-              : (loadedCount > 0 && contentHeight > 0 ? contentHeight / loadedCount : 20);
-            const targetOffset = Math.max(0, line - loadedStart - 2);
-            pre.scrollTop = Math.max(0, paddingTop + targetOffset * lineHeight);
-            await nextPaint();
+          if (targetPath && line !== undefined && loaded && !loaded.binary) {
+            const loadedStart = loaded.startLine ?? 1;
+            const loadedCount = countTextLines(loaded.content);
+            const loadedEnd = loaded.endLine ?? (loadedStart + Math.max(0, loadedCount - 1));
+            const hasMoreAfter = Boolean(
+              loaded.truncated || (loaded.totalLines !== undefined && loadedEnd < loaded.totalLines),
+            );
+            // Reload a centered window whenever the requested line falls outside the currently loaded slice (or near its trailing cut).
+            if (line < loadedStart || (hasMoreAfter && line > Math.max(loadedStart, loadedEnd - 25))) {
+              const windowStart = Math.max(1, line - 150);
+              const windowEnd = line + 350;
+              const reloaded = await latestCode.current.selectFile(
+                targetPath,
+                { startLine: windowStart, endLine: windowEnd },
+                { explicit: true },
+              );
+              if (reloaded) loaded = reloaded;
+            }
           }
+
+          if (line !== undefined && loaded && !loaded.binary) {
+            const isCodeViewer = !isWorkspaceHtml(loaded.path)
+              && !isMarkdownFile(loaded.path)
+              && !latestCode.current.files.some((entry) => entry.path === loaded!.path && hasMediaType(entry));
+            const pre = isCodeViewer
+              ? await waitForCodePre(loaded.path, loaded.startLine ?? 1)
+              : null;
+            if (pre) {
+              const loadedStart = Number(pre.dataset.startLine) || loaded.startLine || 1;
+              const loadedCount = Number(pre.dataset.lineCount) || countTextLines(loaded.content);
+              const style = getComputedStyle(pre);
+              const parsedLineHeight = Number.parseFloat(style.lineHeight);
+              const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+              const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
+              const contentHeight = Math.max(0, pre.scrollHeight - paddingTop - paddingBottom);
+              const lineHeight = Number.isFinite(parsedLineHeight) && parsedLineHeight > 0
+                ? parsedLineHeight
+                : (loadedCount > 0 && contentHeight > 0 ? contentHeight / loadedCount : 20);
+              const targetOffset = Math.max(0, line - loadedStart - 2);
+              pre.scrollTop = Math.max(0, paddingTop + targetOffset * lineHeight);
+              await nextPaint();
+            }
+          }
+          return measureCodeView(loaded, line);
+        } finally {
+          controllerBusyRef.current -= 1;
         }
-        return measureCodeView(loaded, line);
       },
     });
     return () => onControllerReady(undefined);
@@ -622,8 +762,16 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
     contentRef={contentContainerRef}
     onFilesChanged={(change) => {
       request.current += 1;
-      setSelectedPath((current) => workspacePathAfterChange(current, change));
-      setSelectedFile((current) => current && workspacePathAfterChange(current.path, change) === current.path ? current : undefined);
+      const nextPath = workspacePathAfterChange(selectedPathRef.current, change);
+      selectedPathRef.current = nextPath;
+      const keepFile = selectedFileRef.current && workspacePathAfterChange(selectedFileRef.current.path, change) === selectedFileRef.current.path;
+      if (!keepFile) {
+        selectedFileRef.current = undefined;
+        activeViewRef.current = nextPath ? { path: nextPath, explicit: true } : {};
+        loadedAtRevisionRef.current = {};
+      }
+      setSelectedPath(nextPath);
+      setSelectedFile(keepFile ? selectedFileRef.current : undefined);
       setFilesRevision((value) => value + 1);
       onFilesChanged?.();
     }}
