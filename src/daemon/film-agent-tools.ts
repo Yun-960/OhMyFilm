@@ -7,6 +7,7 @@ import { filmPrevisInput, shotObjectOverridesInput } from "./film-previs-input.j
 import { sampleFilmReferenceFrames } from "./film-reference-frames.js";
 import { filmStoryboardRequest } from "./film-storyboard.js";
 import type { FilmStore } from "./film-store.js";
+import { readFilmVideoInfo } from "./film-video.js";
 import { getWorkspaceMedia } from "./workspace.js";
 
 const revision = Type.Integer({ minimum: 0, description: "Current revision returned by get_film" });
@@ -157,7 +158,7 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
     defineTool({
       name: "set_film_audio_tracks",
       label: "Set timeline audio tracks",
-      description: "Set the Film's global timeline audio tracks (narration, BGM, sound effects) mixed during export_film with independent start times, trims, volumes and fades. Pass an empty list to clear global audio tracks.",
+      description: "Set the Film's global timeline audio tracks (narration, BGM, sound effects, or audio extracted directly from project videos with audio streams for L-cut/J-cut bridges) mixed during export_film with independent start times, trims, volumes and fades. Pass an empty list to clear global audio tracks.",
       parameters: Type.Object({
         revision,
         audioTracks: Type.Array(Type.Object({
@@ -172,12 +173,17 @@ export function createFilmAgentTools(projectId: string, film: FilmStore, workspa
           fadeOutSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 60 })),
         }, { additionalProperties: false }), { maxItems: FILM_MAX_AUDIO_TRACKS }),
       }, { additionalProperties: false }),
-      execute: async (_callId, input) => {
+      execute: async (_callId, input, signal) => {
         const document = await current(input.revision);
         const validated: FilmAudioTrack[] = [];
         for (const track of input.audioTracks) {
           const media = await getWorkspaceMedia(workspacePath, track.path);
-          if (media.mediaType !== "audio") throw new Error(`“${track.path}” is not an audio file.`);
+          if (media.mediaType === "video") {
+            const info = await readFilmVideoInfo(media.absolutePath, signal ?? AbortSignal.timeout(30_000));
+            if (!info.hasAudio) throw new Error(`“${track.path}” is a video without an audio track.`);
+          } else if (media.mediaType !== "audio") {
+            throw new Error(`“${track.path}” is not an audio file or a video with an audio track.`);
+          }
           validated.push({
             id: track.id,
             path: media.relativePath,

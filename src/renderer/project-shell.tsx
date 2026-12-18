@@ -1670,11 +1670,13 @@ export function ProjectShell({
         : visibleList.find((id) => id !== "chat") ?? visibleList[0];
       const browserState = browserStateRef.current;
       const activeTab = browserState?.tabs.find((tab) => tab.id === browserState.active);
+      const docVisibility: "visible" | "hidden" = document.visibilityState === "hidden" ? "hidden" : "visible";
       return {
         projectId: activeProjectId,
         ...(activePanel ? { activePanel } : {}),
         visiblePanels: visibleList,
         offeredPanels: [...snap.offered],
+        documentVisibilityState: docVisibility,
         ...(filmController.current ? { film: filmController.current.getState() } : {}),
         ...(canvasController.current ? { canvas: canvasController.current.getState() } : {}),
         ...(assetsController.current ? { assets: assetsController.current.getState() } : {}),
@@ -1712,7 +1714,30 @@ export function ProjectShell({
     let outcome: Parameters<typeof answerEditorControl>[2];
     try {
       if (command.command === "get_state") {
-        outcome = { result: readSnapshot() };
+        const visibility = await window.ohMyGameDesktop?.windowVisibility?.().catch(() => undefined);
+        outcome = {
+          result: {
+            ...readSnapshot(),
+            ...(visibility ? { windowMinimized: visibility.minimized, windowVisible: visibility.visible } : {}),
+          },
+        };
+      } else if (command.command === "restore_window") {
+        const desktop = window.ohMyGameDesktop;
+        if (!desktop?.restoreWindow && !desktop?.focusWindow) {
+          outcome = { error: "Restoring the window is only available in the desktop app." };
+        } else {
+          const visibility = desktop.restoreWindow
+            ? await desktop.restoreWindow({ focus: command.focus })
+            : (await desktop.focusWindow!(), await desktop.windowVisibility?.().catch(() => undefined));
+          await nextPaint();
+          outcome = {
+            result: {
+              restored: true,
+              ...(visibility ? { windowMinimized: visibility.minimized, windowVisible: visibility.visible } : {}),
+              documentVisibilityState: document.visibilityState === "hidden" ? "hidden" : "visible",
+            },
+          };
+        }
       } else if (command.command === "switch_panel") {
         const panelId = ensurePanelOffered(command.panel);
         revealPanel(panelId);
@@ -1774,6 +1799,16 @@ export function ProjectShell({
       } else if (command.command === "capture_panel") {
         const runCapture = async (): Promise<Parameters<typeof answerEditorControl>[2]> => {
           if (controller.signal.aborted) return { error: "Cancelled" };
+          const visibility = await window.ohMyGameDesktop?.windowVisibility?.().catch(() => undefined);
+          if (visibility?.minimized) {
+            if (command.restoreIfMinimized && window.ohMyGameDesktop?.restoreWindow) {
+              await window.ohMyGameDesktop.restoreWindow({ focus: false });
+              await nextPaint();
+              await new Promise((resolve) => setTimeout(resolve, 150));
+            } else {
+              return { error: "The OhMyFilm window is currently minimized and has no visible capture surface. Call restore_editor_window first, or pass restoreIfMinimized: true." };
+            }
+          }
           const maxWidth = command.maxWidth ?? PANEL_CAPTURE_MAX_WIDTH;
           if (command.panel === "window") {
             const root = document.querySelector(".project-frame") ?? document.body;

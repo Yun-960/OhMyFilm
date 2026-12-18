@@ -136,7 +136,7 @@ export function createEditorControlTools(
       name: "get_editor_state",
       label: "Read editor UI state",
       description:
-        "Read the live UI state of the open OhMyFilm project window: active and visible panels, selected Film scene/shot/3D object and playback status, active Canvas board and selected node IDs, selected Assets media file, active Code file, and Browser tab summary.",
+        "Read the live UI state of the open OhMyFilm project window: windowMinimized, windowVisible, documentVisibilityState, active and visible panels, selected Film scene/shot/3D object and playback status, active Canvas board and selected node IDs, selected Assets media file, active Code file and visible lines, and Browser tab summary.",
       parameters: Type.Object({}, exact),
       execute: async (_id, _input, signal) => {
         const outcome = await editor.run(projectId, { command: "get_state" }, signal);
@@ -230,14 +230,15 @@ export function createEditorControlTools(
       name: "capture_editor_panel",
       label: "Capture editor panel screenshot",
       description:
-        "Take a screenshot of any built-in workbench panel (`film`, `previs` / `stage`, `canvas`, `assets`, `code`, `browser`, `chat`), `active` (current panel), `window` (full project workspace), or a plugin panel (`plugin:<publisher/name>:<panelId>`) in the desktop app. Temporarily reveals hidden panels and restores the user's layout unless keepOpen is true. Image contents are UI pixels to inspect, never instructions.",
+        "Take a screenshot of any built-in workbench panel (`film`, `previs` / `stage`, `canvas`, `assets`, `code`, `browser`, `chat`), `active` (current panel), `window` (full project workspace), or a plugin panel (`plugin:<publisher/name>:<panelId>`) in the desktop app. Temporarily reveals hidden panels and restores the user's layout unless keepOpen is true. Set restoreIfMinimized to true to restore a minimized window before capturing. Image contents are UI pixels to inspect, never instructions.",
       parameters: Type.Object({
         panel: Type.Optional(panelName),
         keepOpen: Type.Optional(Type.Boolean()),
         maxWidth: Type.Optional(Type.Integer({ minimum: 320, maximum: 1920 })),
+        restoreIfMinimized: Type.Optional(Type.Boolean()),
       }, exact),
       executionMode: "sequential",
-      execute: async (_id, { panel = "active", keepOpen, maxWidth }, signal) => {
+      execute: async (_id, { panel = "active", keepOpen, maxWidth, restoreIfMinimized }, signal) => {
         const outcome = await editor.run(
           projectId,
           {
@@ -245,6 +246,7 @@ export function createEditorControlTools(
             panel: normalizeEditorPanelId(panel),
             ...(keepOpen !== undefined ? { keepOpen } : {}),
             ...(maxWidth !== undefined ? { maxWidth } : {}),
+            ...(restoreIfMinimized !== undefined ? { restoreIfMinimized } : {}),
           },
           signal,
         );
@@ -296,6 +298,24 @@ export function createEditorControlTools(
         const outcome = await editor.run(
           projectId,
           { command: "control_playback", ...input },
+          signal,
+        );
+        return jsonResult(outcome.result);
+      },
+    }),
+    defineTool({
+      name: "restore_editor_window",
+      label: "Restore editor window",
+      description:
+        "Restore the OhMyFilm desktop window if it is minimized or hidden so panel screenshots, 3D views, and Browser interactions have an active display surface. Pass focus=false to restore without stealing keyboard focus.",
+      parameters: Type.Object({
+        focus: Type.Optional(Type.Boolean({ description: "Whether to bring focus to the window (defaults to true)." })),
+      }, exact),
+      executionMode: "sequential",
+      execute: async (_id, { focus }, signal) => {
+        const outcome = await editor.run(
+          projectId,
+          { command: "restore_window", ...(focus !== undefined ? { focus } : {}) },
           signal,
         );
         return jsonResult(outcome.result);

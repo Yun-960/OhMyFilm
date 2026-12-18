@@ -55,6 +55,7 @@ import { t } from "./i18n.js";
 import { GitChangesList, useWorkspaceGitChanges, WorkspaceGitDiff } from "./workspace-git-changes.js";
 import { Button, CategoryMark, Empty, IconButton, MediaTile, MenuAtPoint, SearchInput, Tabs, type MenuEntry } from "./ui/index.js";
 import type { AssetsEditorController, CodeEditorController } from "./editor-control-types.js";
+import { nextPaint } from "./page-capture.js";
 
 type WorkspaceContextMenu = { path: string; directory: boolean; x: number; y: number };
 type WorkspaceFileChange = { from?: string; to?: string };
@@ -101,6 +102,7 @@ export function WorkspaceFileBrowser({
   onSearchChange,
   onRefresh,
   treeLoading = false,
+  contentRef,
 }: {
   files: WorkspaceFile[];
   selectedPath?: string;
@@ -123,6 +125,7 @@ export function WorkspaceFileBrowser({
   onSearchChange?: (term: string) => void;
   onRefresh?: () => void;
   treeLoading?: boolean;
+  contentRef?: React.RefObject<HTMLDivElement | null>;
 }) {
   // A refresh can move the selection on before the new file arrives. What stays on screen is only ever the selected file.
   const openFile = selectedFile?.path === selectedPath ? selectedFile : undefined;
@@ -364,7 +367,7 @@ export function WorkspaceFileBrowser({
         onPointerCancel={finishExplorerResize}
         onLostPointerCapture={finishExplorerResize}
       />
-      <div className="file-content" aria-label={shownFile?.path}>
+      <div className="file-content" aria-label={shownFile?.path} ref={contentRef}>
         {showChanges && projectId ? <WorkspaceGitDiff key={`${projectId}:${selectedGitPath}`} projectId={projectId} path={selectedGitPath} changes={git.data} />
           // A refresh keeps the open file on screen, also when it fails: the next one tries again.
           : openFile ? (
@@ -378,7 +381,7 @@ export function WorkspaceFileBrowser({
               : isWorkspaceHtml(openFile.path) ? <WorkspaceHtmlPreview key={openFile.path} projectId={projectId} file={openFile} revision={imageRevision} />
               : <WorkspaceEpisodePreview key={openFile.path} file={openFile}>
                 {isMarkdownFile(openFile.path) ? <WorkspaceMarkdownPreview projectId={projectId} revision={imageRevision} file={openFile} onOpenFile={onSelect} />
-                  : <HighlightedCode path={openFile.path} content={openFile.content ?? ""} />}
+                  : <HighlightedCode path={openFile.path} content={openFile.content ?? ""} startLine={openFile.startLine} />}
               </WorkspaceEpisodePreview>}
           </>
         ) : error ? <WorkspaceState error={error} /> : loading ? <WorkspaceState loading label={t("workspace.loadingFile")} /> : <WorkspaceState icon={<FolderOpen size="md" />} label={t("workspace.selectFile")} />}
@@ -422,6 +425,7 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
   const [error, setError] = useState<string>();
   const request = useRef(0);
   const handledOpenFileRequest = useRef(openFileRequest?.id);
+  const contentContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!enabled || listing.loading) return;
@@ -453,17 +457,25 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
     return () => { disposed = true; };
   }, [projectId, files, listing.loading, enabled]);
 
-  async function selectFile(path: string): Promise<void> {
+  async function selectFile(
+    path: string,
+    lineRange?: { startLine?: number; endLine?: number },
+  ): Promise<WorkspaceFileContent | undefined> {
     const currentRequest = ++request.current;
     setSelectedPath(path);
     setSelectedFile(undefined);
     setLoading(true);
     setError(undefined);
     try {
-      const content = await loadWorkspaceFile(projectId, path, files);
-      if (request.current === currentRequest) setSelectedFile(content);
+      const content = await loadWorkspaceFile(projectId, path, files, lineRange);
+      if (request.current === currentRequest) {
+        setSelectedFile(content);
+        return content;
+      }
+      return undefined;
     } catch (cause) {
       if (request.current === currentRequest) setError(errorMessage(cause));
+      return undefined;
     } finally {
       if (request.current === currentRequest) setLoading(false);
     }
@@ -475,28 +487,99 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
     void selectFile(openFileRequest.path);
   }, [openFileRequest?.id]);
 
-  const latestCode = useRef({ selectedPath, selectFile });
-  latestCode.current = { selectedPath, selectFile };
+  const latestCode = useRef({ selectedPath, selectedFile, selectFile });
+  latestCode.current = { selectedPath, selectedFile, selectFile };
   useEffect(() => {
     if (!onControllerReady) return;
+    const countTextLines = (content: string | undefined): number => {
+      if (!content) return 0;
+      const trimmed = content.endsWith("\n") ? content.slice(0, -1) : content;
+      let count = 1;
+      for (let index = trimmed.indexOf("\n"); index !== -1; index = trimmed.indexOf("\n", index + 1)) count += 1;
+      return count;
+    };
+    const measureCodeView = (file: WorkspaceFileContent | undefined, requestedLine?: number) => {
+      const activePath = file?.path ?? latestCode.current.selectedPath;
+      const loadedStart = file?.startLine ?? 1;
+      const loadedCount = countTextLines(file?.content);
+      const loadedEnd = file?.endLine ?? (loadedCount > 0 ? loadedStart + loadedCount - 1 : undefined);
+      const pre = contentContainerRef.current?.querySelector<HTMLElement>("pre.workspace-code");
+      let visibleStartLine: number | undefined;
+      let visibleEndLine: number | undefined;
+      if (pre && loadedCount > 0) {
+        const style = getComputedStyle(pre);
+        const parsedLineHeight = Number.parseFloat(style.lineHeight);
+        const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+        const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
+        const contentHeight = Math.max(0, pre.scrollHeight - paddingTop - paddingBottom);
+        const lineHeight = Number.isFinite(parsedLineHeight) && parsedLineHeight > 0
+          ? parsedLineHeight
+          : (contentHeight > 0 ? contentHeight / loadedCount : 20);
+        const viewportHeight = Math.max(lineHeight, pre.clientHeight - paddingTop - paddingBottom);
+        const offsetLines = Math.floor(Math.max(0, pre.scrollTop - paddingTop) / lineHeight);
+        const shownLines = Math.max(1, Math.ceil(viewportHeight / lineHeight));
+        const maxEnd = loadedEnd ?? (loadedStart + loadedCount - 1);
+        visibleStartLine = Math.max(loadedStart, Math.min(maxEnd, loadedStart + offsetLines));
+        visibleEndLine = Math.max(visibleStartLine, Math.min(maxEnd, visibleStartLine + shownLines - 1));
+      }
+      return {
+        ...(activePath ? { selectedPath: activePath } : {}),
+        ...(requestedLine !== undefined ? { requestedLine } : {}),
+        ...(visibleStartLine !== undefined ? { visibleStartLine } : {}),
+        ...(visibleEndLine !== undefined ? { visibleEndLine } : {}),
+        ...(loadedCount > 0 ? { loadedStartLine: loadedStart, loadedEndLine: loadedEnd } : {}),
+        ...(file?.totalLines !== undefined ? { totalLines: file.totalLines } : {}),
+        ...(file?.truncated ? { truncated: true } : {}),
+      };
+    };
     onControllerReady({
-      getState: () => ({ ...(latestCode.current.selectedPath ? { selectedPath: latestCode.current.selectedPath } : {}) }),
+      getState: () => measureCodeView(latestCode.current.selectedFile),
       async select({ path: nextPath, line }) {
-        if (nextPath) await latestCode.current.selectFile(nextPath);
-        else if (nextPath === null) {
+        let loaded = latestCode.current.selectedFile;
+        const targetPath = nextPath === null ? undefined : (nextPath ?? latestCode.current.selectedPath);
+        if (nextPath === null) {
           setSelectedPath(undefined);
           setSelectedFile(undefined);
+          loaded = undefined;
+        } else if (nextPath && nextPath !== latestCode.current.selectedPath) {
+          loaded = await latestCode.current.selectFile(nextPath);
+        } else if (targetPath && !loaded) {
+          loaded = await latestCode.current.selectFile(targetPath);
         }
-        if (line !== undefined && line > 1) {
-          await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
-          const pre = document.querySelector<HTMLElement>(".canvas-code-view .code-viewer pre, .canvas-code-view .highlighted-code");
-          if (pre) {
-            const lineHeight = Number.parseFloat(getComputedStyle(pre).lineHeight) || 20;
-            const scroller = pre.closest<HTMLElement>(".code-viewer, .file-preview-content") ?? pre;
-            scroller.scrollTop = Math.max(0, (line - 3) * lineHeight);
+
+        if (targetPath && line !== undefined && loaded && !loaded.binary) {
+          const loadedStart = loaded.startLine ?? 1;
+          const loadedCount = countTextLines(loaded.content);
+          const loadedEnd = loaded.endLine ?? (loadedStart + Math.max(0, loadedCount - 1));
+          // If the requested line falls outside the currently loaded slice (e.g. >256 KiB large file), load a window centered around it.
+          if (line < loadedStart || (loaded.truncated && line > loadedEnd)) {
+            const windowStart = Math.max(1, line - 150);
+            const windowEnd = line + 350;
+            const reloaded = await latestCode.current.selectFile(targetPath, { startLine: windowStart, endLine: windowEnd });
+            if (reloaded) loaded = reloaded;
           }
         }
-        return { ...(nextPath ? { selectedPath: nextPath } : latestCode.current.selectedPath ? { selectedPath: latestCode.current.selectedPath } : {}) };
+
+        if (line !== undefined) {
+          await nextPaint();
+          const pre = contentContainerRef.current?.querySelector<HTMLElement>("pre.workspace-code");
+          if (pre) {
+            const loadedStart = Number(pre.dataset.startLine) || loaded?.startLine || 1;
+            const loadedCount = Number(pre.dataset.lineCount) || countTextLines(loaded?.content);
+            const style = getComputedStyle(pre);
+            const parsedLineHeight = Number.parseFloat(style.lineHeight);
+            const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+            const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
+            const contentHeight = Math.max(0, pre.scrollHeight - paddingTop - paddingBottom);
+            const lineHeight = Number.isFinite(parsedLineHeight) && parsedLineHeight > 0
+              ? parsedLineHeight
+              : (loadedCount > 0 && contentHeight > 0 ? contentHeight / loadedCount : 20);
+            const targetOffset = Math.max(0, line - loadedStart - 2);
+            pre.scrollTop = Math.max(0, paddingTop + targetOffset * lineHeight);
+            await nextPaint();
+          }
+        }
+        return measureCodeView(loaded, line);
       },
     });
     return () => onControllerReady(undefined);
@@ -519,6 +602,7 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
     onSearchChange={listing.search}
     onRefresh={listing.refresh}
     treeLoading={listing.loading}
+    contentRef={contentContainerRef}
     onFilesChanged={(change) => {
       request.current += 1;
       setSelectedPath((current) => workspacePathAfterChange(current, change));
@@ -659,13 +743,18 @@ function WorkspaceMarkdownPreview({ projectId, revision, file, onOpenFile }: {
   return <MarkdownContent className="file-content-markdown" text={file.content ?? ""} projectId={projectId} baseDir={baseDir} imageRevision={revision} onOpenWorkspaceFile={onOpenFile} />;
 }
 
-function loadWorkspaceFile(projectId: string, filePath: string, files: WorkspaceFile[]): Promise<WorkspaceFileContent> {
+function loadWorkspaceFile(
+  projectId: string,
+  filePath: string,
+  files: WorkspaceFile[],
+  lineRange?: { startLine?: number; endLine?: number },
+): Promise<WorkspaceFileContent> {
   const file = files.find((candidate) => candidate.path === filePath);
   if (file?.directory) return Promise.reject(new Error("Path is a directory"));
   if (file && hasMediaType(file)) {
     return Promise.resolve({ path: file.path, size: file.size, binary: true });
   }
-  return getWorkspaceFile(projectId, filePath);
+  return getWorkspaceFile(projectId, filePath, lineRange);
 }
 
 export interface WorkspaceFileNode {

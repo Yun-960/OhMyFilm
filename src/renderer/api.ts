@@ -157,6 +157,10 @@ declare global {
       setKeepAwake?: (enabled: boolean) => Promise<void>;
       /** Brings the main window forward, for a notification the person clicked. */
       focusWindow?: () => Promise<void>;
+      /** Reports whether the desktop window is visible, minimized, or focused. */
+      windowVisibility?: () => Promise<{ visible: boolean; minimized: boolean; focused: boolean }>;
+      /** Restores the desktop window from minimized/hidden state (optionally without stealing focus). */
+      restoreWindow?: (options?: { focus?: boolean }) => Promise<{ visible: boolean; minimized: boolean; focused: boolean }>;
       onPrepareClose?: (listener: () => Promise<void>) => () => void;
       onCancelClose?: (listener: (error?: string) => void) => () => void;
       windowMenu?: {
@@ -1229,8 +1233,15 @@ export async function addSourceItemToProject(projectId: string, source: string, 
 }
 
 
-export async function getWorkspaceFile(projectId: string, filePath: string): Promise<WorkspaceFileContent> {
-  return request(`/projects/${projectId}/files/content?path=${encodeURIComponent(filePath)}`);
+export async function getWorkspaceFile(
+  projectId: string,
+  filePath: string,
+  options?: { startLine?: number; endLine?: number },
+): Promise<WorkspaceFileContent> {
+  const params = new URLSearchParams({ path: filePath });
+  if (options?.startLine !== undefined) params.set("startLine", String(options.startLine));
+  if (options?.endLine !== undefined) params.set("endLine", String(options.endLine));
+  return request(`/projects/${projectId}/files/content?${params.toString()}`);
 }
 
 export async function getConversationImage(url: string, signal?: AbortSignal): Promise<Blob> {

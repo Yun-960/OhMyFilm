@@ -23,6 +23,7 @@ import { FilmStoryboardPanel } from "./film-storyboard-panel.js";
 import { ArrowDown, ArrowUp, Download, Maximize, Plus, RefreshCw, Scissors, Trash2, Upload, X } from "./icons.js";
 import { language, t } from "./i18n.js";
 import { downloadAssetBlob } from "./media-assets.js";
+import { nextPaint } from "./page-capture.js";
 import { Alert, Button, Dialog, Field, IconButton, Input, Loading, Textarea } from "./ui/index.js";
 import { useWorkspaceAssetUrl } from "./use-workspace-asset-url.js";
 import "./film-workspace.css";
@@ -155,7 +156,7 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
         if (doFocus) stageController.current.focus(input);
         else stageController.current.select(input);
       }
-      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      await nextPaint();
       if (doFocus && targetShotId) {
         const button = workspaceElement.current?.querySelector<HTMLElement>(`[data-shot-id="${CSS.escape(targetShotId)}"]`);
         button?.scrollIntoView({ block: "nearest", inline: "nearest" });

@@ -25,6 +25,7 @@ import "./game-design.css";
 import { ProjectMediaModelSettings } from "./media-model-defaults.js";
 import { CanvasNotice } from "./canvas-notice.js";
 import { useDesktopSave } from "./desktop-close-guard.js";
+import { nextPaint } from "./page-capture.js";
 import { t } from "./i18n.js";
 import { Button, Dialog, Field, Input, Loading, Select } from "./ui/index.js";
 
@@ -151,13 +152,13 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
           const outcome = ctrl.selectNodes(nodeIds);
           if (outcome.missingNodeIds.length) missingNodeIds = outcome.missingNodeIds;
         }
-        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+        await nextPaint();
         return { canvas: readState(), ...(missingNodeIds ? { missingNodeIds } : {}) };
       },
       async focus({ boardId, nodeIds, fitAll }) {
         const ctrl = await ensureBoard(boardId);
         const outcome = await ctrl.focusNodes(nodeIds, fitAll);
-        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+        await nextPaint();
         return {
           canvas: readState(),
           ...(outcome.missingNodeIds.length ? { missingNodeIds: outcome.missingNodeIds } : {}),

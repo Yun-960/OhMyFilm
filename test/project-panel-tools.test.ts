@@ -256,6 +256,28 @@ describe("project panel MCP tools", () => {
       expect(deleted.details.succeededCount).toBe(2);
       expect(deleted.details.failedCount).toBe(1);
       expect(deleted.details.failed[0]!.path).toBe("alt.png");
+
+      // Deep project text reference scanning protects media referenced in JSON/HTML plan files.
+      await writeFile(path.join(workspace, "plan-ref.png"), redPng);
+      await mkdir(path.join(workspace, "production"), { recursive: true });
+      await writeFile(path.join(workspace, "production/shot-plan.json"), JSON.stringify({ ref: "plan-ref.png" }));
+      const shallowUnused = await run<{ items: Array<{ path: string }> }>("list_unused_media");
+      expect(shallowUnused.details.items.some((item) => item.path === "plan-ref.png")).toBe(true);
+      const deepUnused = await run<{ items: Array<{ path: string }> }>("list_unused_media", { includeProjectTextReferences: true });
+      expect(deepUnused.details.items.some((item) => item.path === "plan-ref.png")).toBe(false);
+      const deepRefs = await run<{ referenced: boolean; items: Array<{ panel: string; kind: string; sourcePath?: string }> }>(
+        "query_media_references",
+        { path: "plan-ref.png", includeProjectTextReferences: true },
+      );
+      expect(deepRefs.details.referenced).toBe(true);
+      expect(deepRefs.details.items).toContainEqual({ panel: "code", kind: "text-file", path: "plan-ref.png", sourcePath: "production/shot-plan.json", matchCount: 1 });
+      const guardedDelete = await run<{ succeededCount: number; failedCount: number; failed: Array<{ path: string; error: string }> }>(
+        "batch_manage_media",
+        { operation: "delete", paths: ["plan-ref.png"], includeProjectTextReferences: true },
+      );
+      expect(guardedDelete.details.succeededCount).toBe(0);
+      expect(guardedDelete.details.failedCount).toBe(1);
+      expect(guardedDelete.details.failed[0]!.error).toContain("production/shot-plan.json");
     } finally { await cleanup(); }
   });
 });
@@ -295,6 +317,14 @@ describe("editor control MCP tools", () => {
     control.answer("proj-1", switchReq.request, { started: true });
     control.answer("proj-1", switchReq.request, { result: { panel: "previs", activePanel: "previs", visiblePanels: ["chat", "previs"] } });
     expect(JSON.parse(((await switchPromise).content[0] as { text: string }).text)).toMatchObject({ panel: "previs" });
+
+    // restore_editor_window forwards focus preference and returns updated window visibility.
+    const restorePromise = exec("restore_editor_window", { focus: false });
+    const restoreReq = published.at(-1)!.data as { request: string; command: { command: string; focus?: boolean } };
+    expect(restoreReq.command).toEqual({ command: "restore_window", focus: false });
+    control.answer("proj-1", restoreReq.request, { started: true });
+    control.answer("proj-1", restoreReq.request, { result: { restored: true, windowMinimized: false, windowVisible: true, documentVisibilityState: "visible" } });
+    expect(JSON.parse(((await restorePromise).content[0] as { text: string }).text)).toMatchObject({ restored: true, windowMinimized: false });
 
     // Multi-window decline + desktop claim for capture_editor_panel returns both metadata and image block.
     const capturePromise = exec("capture_editor_panel", { panel: "stage", keepOpen: true });

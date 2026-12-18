@@ -715,6 +715,19 @@ it("supports wait_for, drag, and CDP file upload actions with workspace-path enf
         nodeId: 42,
         files: [expect.stringMatching(/reference\.png$/)],
       });
+
+      // Capture falls back to CDP Page.captureScreenshot when capturePage fails with unavailable display surface.
+      contents.capturePage.mockRejectedValueOnce(new Error("Current display surface not available for capture"));
+      contents.debugger.sendCommand.mockImplementationOnce(async (method: string) => {
+        if (method === "Page.captureScreenshot") return { data: Buffer.from("cdp-jpeg").toString("base64") };
+        return {};
+      });
+      const captured = await driver.request({ projectId: "p1", operation: "capture", tabId: "a" });
+      expect(captured.screenshot).toEqual({
+        data: Buffer.from("cdp-jpeg").toString("base64"),
+        width: 600,
+        height: 500,
+      });
     } finally {
       driver.close();
     }

@@ -375,6 +375,7 @@ export class BrowserViews {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        backgroundThrottling: false,
       },
     });
     tab.view = view;

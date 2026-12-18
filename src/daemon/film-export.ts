@@ -221,11 +221,21 @@ async function resolveAudioOverlays(
     const media = await getWorkspaceMedia(workspace, track.path).catch(() => {
       throw new FilmExportError(`Could not open audio track “${track.name}” in this project.`);
     });
-    if (media.mediaType !== "audio") throw new FilmExportError(`“${track.name}” is not an audio file.`);
     if (media.size > FILM_MAX_SOURCE_BYTES) throw new FilmExportError(`“${track.name}” exceeds the 1 GiB render input limit.`, 413);
-    const sourceDuration = track.fadeOutSeconds && track.trimEndSeconds === undefined
-      ? await readFilmAudioDuration(media.absolutePath, signal)
-      : undefined;
+    let sourceDuration: number | undefined;
+    if (media.mediaType === "video") {
+      const info = await readFilmVideoInfo(media.absolutePath, signal).catch(() => {
+        throw new FilmExportError(`Could not inspect video audio track “${track.name}”.`);
+      });
+      if (!info.hasAudio) throw new FilmExportError(`Video “${track.name}” does not contain an audio track.`);
+      if (track.fadeOutSeconds && track.trimEndSeconds === undefined) sourceDuration = info.duration;
+    } else if (media.mediaType === "audio") {
+      sourceDuration = track.fadeOutSeconds && track.trimEndSeconds === undefined
+        ? await readFilmAudioDuration(media.absolutePath, signal)
+        : undefined;
+    } else {
+      throw new FilmExportError(`“${track.name}” is not an audio file or a video with an audio track.`);
+    }
     overlays.push({
       file: media.absolutePath,
       startSeconds: track.startSeconds,

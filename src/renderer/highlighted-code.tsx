@@ -21,17 +21,22 @@ export function workspaceLanguage(path: string): string | undefined {
   return extension ? LANGUAGE_BY_EXTENSION[extension] : undefined;
 }
 
-function lineNumbers(content: string): string {
+function countCodeLines(content: string): number {
   let count = 1;
   for (let index = content.indexOf("\n"); index !== -1; index = content.indexOf("\n", index + 1)) count++;
-  return Array.from({ length: count }, (_, index) => index + 1).join("\n");
+  return count;
 }
 
-export function HighlightedCode({ path, content: text }: { path: string; content: string }) {
+function lineNumbers(count: number, startLine: number): string {
+  return Array.from({ length: count }, (_, index) => startLine + index).join("\n");
+}
+
+export function HighlightedCode({ path, content: text, startLine = 1 }: { path: string; content: string; startLine?: number }) {
   // A file's final newline would show as an empty, numbered line.
   const content = text.endsWith("\n") ? text.slice(0, -1) : text;
   const language = workspaceLanguage(path);
-  const gutter = useMemo(() => lineNumbers(content), [content]);
+  const lineCount = useMemo(() => countCodeLines(content), [content]);
+  const gutter = useMemo(() => lineNumbers(lineCount, startLine), [lineCount, startLine]);
   const [result, setResult] = useState<{ content: string; language: string; html: string }>();
 
   useEffect(() => {
@@ -51,7 +56,7 @@ export function HighlightedCode({ path, content: text }: { path: string; content
     return () => { cancelled = true; worker?.terminate(); };
   }, [content, language]);
 
-  return <pre className="workspace-code workspace-code-plain">
+  return <pre className="workspace-code workspace-code-plain" data-start-line={startLine} data-line-count={lineCount}>
     <span className="workspace-code-gutter" aria-hidden="true">{gutter}</span>
     {result && result.content === content && result.language === language
       ? <code dangerouslySetInnerHTML={{ __html: result.html }} />

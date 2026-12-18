@@ -106,7 +106,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "join_film_clips", label: "Join edited video clips",
-    description: "Join project videos in the supplied order with optional per-clip trims, custom or source frame rate (fps), custom output dimensions, and optional multi-track audio overlays (narration, BGM, SFX). Maximum total length is five minutes.",
+    description: "Join project videos in the supplied order with optional per-clip trims, custom or source frame rate (fps), custom output dimensions, and optional multi-track audio overlays (narration, BGM, SFX, or audio extracted directly from project videos with audio streams). Maximum total length is five minutes.",
     parameters: Type.Object({
       clips: Type.Array(Type.Object({ path: videoPath, startSeconds: Type.Optional(seconds), endSeconds: Type.Optional(seconds) }, shape), { minItems: 1, maxItems: 36 }),
       fps: fpsOption,
@@ -157,7 +157,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "mix_film_audio", label: "Mix audio tracks into video",
-    description: "Mix one or more project audio tracks (narration, BGM, SFX) onto an existing project video with independent timeline start times, trims, volumes, and fades. Copies the source video stream without re-encoding so original frame rate, frame count, and visual quality stay intact.",
+    description: "Mix one or more project audio tracks (narration, BGM, SFX, or audio from video files with audio streams for L-cut/J-cut sound bridges) onto an existing project video with independent timeline start times, trims, volumes, and fades. Copies the source video stream without re-encoding so original frame rate, frame count, and visual quality stay intact.",
     parameters: Type.Object({
       ...videoInput,
       videoVolume: Type.Optional(Type.Number({ minimum: 0, maximum: 2, description: "Volume of the base video's original audio (0 mutes it). Defaults to 1." })),
@@ -291,10 +291,20 @@ async function audioSource(workspace: string, input: { path?: string; assetId?: 
     : (await readCanvasAssets(workspace)).assets[input.assetId]?.path;
   if (requestedPath === undefined) throw new Error("Canvas audio asset not found in this project.");
   const source = await getWorkspaceMedia(workspace, requestedPath);
-  if (source.mediaType !== "audio" || source.size > FILM_MAX_SOURCE_BYTES) {
-    throw new Error("Choose a project audio file up to 1 GiB.");
+  if (source.size > FILM_MAX_SOURCE_BYTES) {
+    throw new Error("Choose a project audio or video file up to 1 GiB.");
   }
-  return { file: source.absolutePath, relativePath: source.relativePath };
+  if (source.mediaType === "audio") {
+    return { file: source.absolutePath, relativePath: source.relativePath };
+  }
+  if (source.mediaType === "video") {
+    const info = await readFilmVideoInfo(source.absolutePath, signal);
+    if (!info.hasAudio) {
+      throw new Error(`Video “${source.relativePath}” does not contain an audio track.`);
+    }
+    return { file: source.absolutePath, relativePath: source.relativePath };
+  }
+  throw new Error("Choose a project audio file or a video file with an audio track up to 1 GiB.");
 }
 
 async function renderVideo<T>(source: string, filters: string[], signal: AbortSignal, save: (file: string) => Promise<T>,

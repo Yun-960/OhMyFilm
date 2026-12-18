@@ -178,14 +178,18 @@ export function createProjectPanelTools(
     },
   }), defineTool({
     name: "query_media_references", label: "Query media references",
-    description: "Find every Film shot candidate, 3D stage model, timeline audio track, Canvas board node, Canvas document link, or recovery job referencing a project media asset (by path or assetId). Omit both path and assetId to list all referenced media paths in the project.",
-    parameters: Type.Object({ ...mediaSelector, ...pages }, { additionalProperties: false }),
-    execute: async (_callId, { path: requestedPath, assetId, offset, limit }) => {
+    description: "Find every Film shot candidate, 3D stage model, timeline audio track, Canvas board node, Canvas document link, or recovery job referencing a project media asset (by path or assetId). Set includeProjectTextReferences=true to also scan project JSON/HTML/Markdown/text files for path references. Omit both path and assetId to list all referenced media paths in the project.",
+    parameters: Type.Object({
+      ...mediaSelector,
+      includeProjectTextReferences: Type.Optional(Type.Boolean({ description: "Also scan visible project text files (JSON, HTML, Markdown, scripts, etc.) for references to media paths." })),
+      ...pages,
+    }, { additionalProperties: false }),
+    execute: async (_callId, { path: requestedPath, assetId, includeProjectTextReferences, offset, limit }, signal) => {
       if (requestedPath !== undefined && assetId !== undefined) {
         throw new ProjectAssetError("Specify at most one of path or assetId", 400);
       }
-      const scan = await collectMediaReferences(workspace);
       if (requestedPath === undefined && assetId === undefined) {
+        const scan = await collectMediaReferences(workspace, { includeProjectTextReferences, signal });
         const grouped = new Map<string, typeof scan.references>();
         for (const ref of scan.references) {
           const list = grouped.get(ref.path) ?? [];
@@ -199,6 +203,11 @@ export function createProjectPanelTools(
         return result<unknown>({ ...pagination, unreadableBoards: scan.unreadableBoards, items });
       }
       const media = await selectedMedia(workspace, { path: requestedPath, assetId });
+      const scan = await collectMediaReferences(workspace, {
+        includeProjectTextReferences,
+        mediaPaths: [media.relativePath],
+        signal,
+      });
       const matching = scan.references.filter((ref) => matchesMediaPath(media.relativePath, ref.path));
       const { items, ...pagination } = page(matching, offset, limit);
       return result<unknown>({
@@ -213,29 +222,36 @@ export function createProjectPanelTools(
     },
   }), defineTool({
     name: "list_unused_media", label: "List unused project media",
-    description: "List Assets panel media files that have zero active references in Film, 3D stages, Canvas boards, Canvas documents, or recovery jobs. Useful for auditing and safely cleaning up obsolete files.",
+    description: "List Assets panel media files that have zero active references in Film, 3D stages, Canvas boards, Canvas documents, or recovery jobs. Pass includeProjectTextReferences=true to also protect media referenced in project JSON/HTML/Markdown/text files (recommended before bulk cleanup).",
     parameters: Type.Object({
       mediaType: Type.Optional(Type.Union([Type.Literal("image"), Type.Literal("video"), Type.Literal("audio"), Type.Literal("model")])),
       query: Type.Optional(Type.String({ maxLength: 200 })),
+      includeProjectTextReferences: Type.Optional(Type.Boolean({ description: "Exclude media files referenced inside visible project text files (JSON, HTML, Markdown, etc.)." })),
       ...pages,
     }, { additionalProperties: false }),
-    execute: async (_callId, { mediaType, query, offset, limit }) => {
-      const [files, manifest, scan] = await Promise.all([
+    execute: async (_callId, { mediaType, query, includeProjectTextReferences, offset, limit }, signal) => {
+      const [files, manifest] = await Promise.all([
         listWorkspaceFiles(workspace),
         readCanvasAssets(workspace),
-        collectMediaReferences(workspace),
       ]);
+      const candidateMedia = files.filter((entry) =>
+        entry.mediaType &&
+        (!mediaType || entry.mediaType === mediaType) &&
+        (!query || entry.path.toLowerCase().includes(query.toLowerCase())) &&
+        scopedPath(entry.path, "media"),
+      );
+      const scan = await collectMediaReferences(workspace, {
+        includeProjectTextReferences,
+        ...(includeProjectTextReferences ? { mediaPaths: candidateMedia.map((entry) => entry.path) } : {}),
+        signal,
+      });
       const idsByPath = new Map<string, string[]>();
       for (const [id, asset] of Object.entries(manifest.assets)) {
         const ids = idsByPath.get(asset.path) ?? [];
         ids.push(id);
         idsByPath.set(asset.path, ids);
       }
-      const unusedFiles = files.filter((entry) =>
-        entry.mediaType &&
-        (!mediaType || entry.mediaType === mediaType) &&
-        (!query || entry.path.toLowerCase().includes(query.toLowerCase())) &&
-        scopedPath(entry.path, "media") &&
+      const unusedFiles = candidateMedia.filter((entry) =>
         !scan.references.some((ref) => matchesMediaPath(entry.path, ref.path)),
       );
       const totalUnusedBytes = unusedFiles.reduce((sum, entry) => sum + entry.size, 0);
@@ -260,16 +276,22 @@ export function createProjectPanelTools(
     description: "Find exact byte-identical duplicate media files in the Assets panel by grouping on file size and streaming SHA-256 hashes. Annotates each copy with its active reference count so unused duplicates can be cleaned up safely.",
     parameters: Type.Object({
       mediaType: Type.Optional(Type.Union([Type.Literal("image"), Type.Literal("video"), Type.Literal("audio"), Type.Literal("model")])),
+      includeProjectTextReferences: Type.Optional(Type.Boolean({ description: "Include references from visible project text files when computing referenceCount." })),
       ...pages,
     }, { additionalProperties: false }),
-    execute: async (_callId, { mediaType, offset, limit }, signal) => {
-      const [files, scan] = await Promise.all([listWorkspaceFiles(workspace), collectMediaReferences(workspace)]);
+    execute: async (_callId, { mediaType, includeProjectTextReferences, offset, limit }, signal) => {
+      const files = await listWorkspaceFiles(workspace);
       const mediaFiles = files.filter((entry) =>
         entry.mediaType &&
         entry.size > 0 &&
         (!mediaType || entry.mediaType === mediaType) &&
         scopedPath(entry.path, "media"),
       );
+      const scan = await collectMediaReferences(workspace, {
+        includeProjectTextReferences,
+        ...(includeProjectTextReferences ? { mediaPaths: mediaFiles.map((entry) => entry.path) } : {}),
+        signal,
+      });
       const bySize = new Map<number, typeof mediaFiles>();
       for (const entry of mediaFiles) {
         const bucket = bySize.get(entry.size) ?? [];
@@ -310,14 +332,15 @@ export function createProjectPanelTools(
     },
   }), defineTool({
     name: "batch_manage_media", label: "Batch move or delete media",
-    description: "Move or permanently delete multiple Assets panel media files in one call. Deletion always protects referenced media. Moving creates targetDirectory if needed and updates Film and Canvas references automatically when updateReferences is true (default).",
+    description: "Move or permanently delete multiple Assets panel media files in one call. Deletion always protects referenced media (pass includeProjectTextReferences=true to also protect media referenced in project JSON/HTML/Markdown/text files). Moving creates targetDirectory if needed and updates Film and Canvas references automatically when updateReferences is true (default).",
     parameters: Type.Object({
       operation: Type.Union([Type.Literal("move"), Type.Literal("delete")]),
       paths: Type.Array(projectPath, { minItems: 1, maxItems: 100 }),
       targetDirectory: Type.Optional(Type.String({ maxLength: 1024, description: "Destination project-relative folder for operation: \"move\". Empty string moves to project root." })),
       updateReferences: Type.Optional(Type.Boolean({ description: "When moving, also update Film and Canvas references to the new path. Defaults to true." })),
+      includeProjectTextReferences: Type.Optional(Type.Boolean({ description: "When deleting, also protect media referenced inside visible project text files (JSON, HTML, Markdown, etc.)." })),
     }, { additionalProperties: false }),
-    execute: async (_callId, { operation, paths, targetDirectory, updateReferences = true }, signal) => {
+    execute: async (_callId, { operation, paths, targetDirectory, updateReferences = true, includeProjectTextReferences }, signal) => {
       if (operation === "move" && targetDirectory === undefined) {
         throw new ProjectAssetError("targetDirectory is required for operation: \"move\"", 400);
       }
@@ -328,12 +351,19 @@ export function createProjectPanelTools(
       const failed: Array<{ path: string; error: string }> = [];
       const changed: string[] = [];
 
+      const deleteGuard = includeProjectTextReferences
+        ? async ({ relativePath, absolutePath }: { relativePath: string; absolutePath: string }) => {
+            await assertMediaUnused(workspace, relativePath, { includeProjectTextReferences: true, signal });
+            if (!(await lstat(absolutePath)).isFile()) throw new ProjectAssetError("The media path is no longer a regular file", 409);
+          }
+        : unusedMedia;
+
       for (const requestedPath of uniquePaths) {
         signal?.throwIfAborted();
         try {
           const media = await selectedMedia(workspace, { path: requestedPath });
           if (operation === "delete") {
-            await projects.deleteWorkspaceEntry(project.id, media.relativePath, unusedMedia);
+            await projects.deleteWorkspaceEntry(project.id, media.relativePath, deleteGuard);
             changed.push(media.relativePath);
             succeeded.push({ path: media.relativePath });
           } else {

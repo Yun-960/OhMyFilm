@@ -10,6 +10,7 @@ import { readCanvasBoard, readCanvasDocuments, readCanvasIndex, readCanvasJobHis
 import { readFilm } from "./film-store.js";
 import { ProjectAssetError } from "./projects.js";
 import { replaceFile } from "./replace-file.js";
+import { listWorkspaceFiles, MAX_LARGE_TEXT_FILE_BYTES, readWorkspaceFullText } from "./workspace.js";
 
 export type MediaReference =
   | { panel: "film"; kind: "shot-candidate"; path: string; shotId: string; shotTitle: string; candidateId: string; mediaKind: string }
@@ -18,7 +19,16 @@ export type MediaReference =
   | { panel: "film"; kind: "recovery-job"; path: string; jobId: string; shotId: string }
   | { panel: "canvas"; kind: "board-node"; path: string; boardId: string; boardName: string; nodeId: string; nodeType: string; assetId?: string }
   | { panel: "canvas"; kind: "document-link"; path: string; documentId: string; documentTitle: string }
-  | { panel: "canvas"; kind: "recovery-job"; path: string; jobId: string; boardId: string; nodeId: string };
+  | { panel: "canvas"; kind: "recovery-job"; path: string; jobId: string; boardId: string; nodeId: string }
+  | { panel: "code"; kind: "text-file"; path: string; sourcePath: string; matchCount: number };
+
+export interface CollectMediaReferencesOptions {
+  /** Also scan visible project text files (JSON, HTML, Markdown, scripts, etc.) for path references. */
+  includeProjectTextReferences?: boolean;
+  /** Optional explicit media paths to match in text files; defaults to all media files in the workspace. */
+  mediaPaths?: readonly string[];
+  signal?: AbortSignal;
+}
 
 export interface MediaReferenceScan {
   references: MediaReference[];
@@ -70,7 +80,10 @@ function encodeCanvasLink(relativePath: string): string {
  * (boards, registered asset nodes, file nodes, documents, recovery jobs) for all
  * active media references in a project workspace.
  */
-export async function collectMediaReferences(workspace: string): Promise<MediaReferenceScan> {
+export async function collectMediaReferences(
+  workspace: string,
+  options: CollectMediaReferencesOptions = {},
+): Promise<MediaReferenceScan> {
   const references: MediaReference[] = [];
   const unreadableBoards: string[] = [];
   const [film, manifest, index, jobs] = await Promise.all([
@@ -195,12 +208,90 @@ export async function collectMediaReferences(workspace: string): Promise<MediaRe
     }
   }
 
+  if (options.includeProjectTextReferences) {
+    const textRefs = await collectProjectTextMediaReferences(workspace, options.mediaPaths, options.signal);
+    references.push(...textRefs);
+  }
+
   return { references, unreadableBoards };
 }
 
-/** Rejects deleting or renaming a path still referenced by Film, 3D stage, Canvas, or active recovery jobs. */
-export async function assertMediaUnused(workspace: string, entry: string): Promise<void> {
-  const { references, unreadableBoards } = await collectMediaReferences(workspace);
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let offset = 0;
+  while (true) {
+    const found = haystack.indexOf(needle, offset);
+    if (found < 0) break;
+    count += 1;
+    offset = found + needle.length;
+  }
+  return count;
+}
+
+async function collectProjectTextMediaReferences(
+  workspace: string,
+  explicitMediaPaths?: readonly string[],
+  signal?: AbortSignal,
+): Promise<Array<Extract<MediaReference, { panel: "code"; kind: "text-file" }>>> {
+  const files = await listWorkspaceFiles(workspace);
+  const mediaPaths = explicitMediaPaths
+    ? [...new Set(explicitMediaPaths)]
+    : files.filter((entry) => !entry.directory && Boolean(entry.mediaType)).map((entry) => entry.path);
+  if (!mediaPaths.length) return [];
+
+  // Precompute normalized path variants (forward slashes and URL-encoded) for fast matching.
+  const targets = mediaPaths.map((mediaPath) => {
+    const normalized = normalizeMediaPath(mediaPath);
+    const encoded = normalizeMediaPath(mediaPath.split("/").map(encodeURIComponent).join("/"));
+    const variants = encoded !== normalized ? [normalized, encoded] : [normalized];
+    return { mediaPath, variants };
+  });
+
+  const textFiles = files.filter((entry) => {
+    if (entry.directory || entry.mediaType) return false;
+    if (entry.size <= 0 || entry.size > MAX_LARGE_TEXT_FILE_BYTES) return false;
+    const lower = entry.path.toLowerCase();
+    if (lower.startsWith(".ohmygame/") || lower.startsWith("canvas/")) return false;
+    return true;
+  });
+
+  const found: Array<Extract<MediaReference, { panel: "code"; kind: "text-file" }>> = [];
+  for (const entry of textFiles) {
+    signal?.throwIfAborted();
+    const loaded = await readWorkspaceFullText(workspace, entry.path).catch(() => undefined);
+    if (!loaded || loaded.binary || loaded.tooLarge || !loaded.content) continue;
+    const normalizedContent = normalizeMediaPath(loaded.content);
+    for (const target of targets) {
+      let matchCount = 0;
+      for (const variant of target.variants) {
+        matchCount += countOccurrences(normalizedContent, variant);
+      }
+      if (matchCount > 0) {
+        found.push({
+          panel: "code",
+          kind: "text-file",
+          path: target.mediaPath,
+          sourcePath: entry.path,
+          matchCount,
+        });
+      }
+    }
+  }
+  return found;
+}
+
+/** Rejects deleting or renaming a path still referenced by Film, 3D stage, Canvas, recovery jobs, or (optionally) project text files. */
+export async function assertMediaUnused(
+  workspace: string,
+  entry: string,
+  options: { includeProjectTextReferences?: boolean; signal?: AbortSignal } = {},
+): Promise<void> {
+  const { references, unreadableBoards } = await collectMediaReferences(workspace, {
+    includeProjectTextReferences: options.includeProjectTextReferences,
+    ...(options.includeProjectTextReferences ? { mediaPaths: [entry] } : {}),
+    signal: options.signal,
+  });
   const matching = references.filter((ref) => matchesMediaPath(entry, ref.path));
   if (matching.some((ref) => ref.panel === "film")) {
     throw new ProjectAssetError("The Film panel references this path. Remove the candidate, stage model, audio track or recovery reference first", 409);
@@ -216,6 +307,10 @@ export async function assertMediaUnused(workspace: string, entry: string): Promi
   }
   if (matching.some((ref) => ref.panel === "canvas" && ref.kind === "document-link")) {
     throw new ProjectAssetError("A Canvas document links to this path. Remove its link first", 409);
+  }
+  const textRef = matching.find((ref): ref is Extract<MediaReference, { panel: "code" }> => ref.panel === "code");
+  if (textRef) {
+    throw new ProjectAssetError(`Project text file “${textRef.sourcePath}” references this path. Update or remove that reference first`, 409);
   }
 }
 

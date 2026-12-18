@@ -184,7 +184,7 @@ import type { PluginMention } from "../shared/contracts.js";
 import { hasPluginMentionToken, PLUGIN_ARCHIVE_MAX_BYTES, PLUGIN_DOWNLOAD_SOURCES, pluginMentionToken, type PluginAddSource, type PluginDownloadSource, type PluginLogView, type PluginMcpResult, type PluginSourceUpdate, type PluginTheme, type PluginUninstallPreview, type ProjectPluginItem, type ProjectPluginsView, type StorePlugin } from "../shared/plugins.js";
 import { pluginSettingsView } from "../shared/plugin-settings.js";
 import { CORE_PROJECT_TYPES, projectTypePlugin } from "../shared/project-file.js";
-import { getWorkspaceMedia, listWorkspaceFiles, workspaceMediaInfo, locateWorkspaceEntry, readWorkspaceFile, validateWorkspaceFile, WorkspaceError } from "./workspace.js";
+import { getWorkspaceMedia, listWorkspaceFiles, workspaceMediaInfo, locateWorkspaceEntry, readWorkspaceFile, readWorkspaceTextFile, validateWorkspaceFile, WorkspaceError } from "./workspace.js";
 import type { WorkspaceFile } from "../shared/contracts.js";
 import { listWorkspaceGitChanges, readWorkspaceGitFile } from "./workspace-git.js";
 import { exportProjectArchive, importProjectArchive, ProjectArchiveError } from "./project-archive.js";
@@ -4046,13 +4046,24 @@ export function createApp(options: AppOptions = {}) {
     },
   );
 
-  app.get<{ Params: { projectId: string }; Querystring: { path?: string } }>(
+  app.get<{ Params: { projectId: string }; Querystring: { path?: string; startLine?: string; endLine?: string } }>(
     "/projects/:projectId/files/content",
     async (request, reply) => {
       const project = projects.get(request.params.projectId);
       if (!project) return reply.code(404).send({ error: "Project not found" });
       if (!request.query.path) return reply.code(400).send({ error: "File path is required" });
+      const parseLine = (raw: string | undefined): number | undefined => {
+        if (raw === undefined || raw === "") return undefined;
+        const parsed = Number(raw);
+        if (!Number.isInteger(parsed) || parsed < 1) throw new WorkspaceError("Invalid line range");
+        return parsed;
+      };
       try {
+        const startLine = parseLine(request.query.startLine);
+        const endLine = parseLine(request.query.endLine);
+        if (startLine !== undefined || endLine !== undefined) {
+          return await readWorkspaceTextFile(project.workspacePath, request.query.path, { startLine, endLine });
+        }
         return await readWorkspaceFile(project.workspacePath, request.query.path);
       } catch (cause) {
         if (cause instanceof WorkspaceError) return reply.code(400).send({ error: cause.message });

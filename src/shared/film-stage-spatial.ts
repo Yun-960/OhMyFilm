@@ -14,6 +14,11 @@ export interface StageAabb {
   volume: number;
 }
 
+export interface StageModelBounds {
+  min: StagePoint;
+  max: StagePoint;
+}
+
 export interface StageObjectBoundsSummary {
   objectId: string;
   name: string;
@@ -81,6 +86,8 @@ export interface InspectStageSpatialOptions {
   focusObjectIds?: readonly string[];
   sightlinePairs?: ReadonlyArray<readonly [string, string]>;
   overlapToleranceMeters?: number;
+  /** Real GLB local-space mesh bounds keyed by stage object `path`. */
+  modelBoundsByPath?: ReadonlyMap<string, StageModelBounds>;
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -143,7 +150,10 @@ function personLocalExtents(pose: StageObject["pose"]): { halfW: number; halfD: 
   }
 }
 
-export function estimateStageObjectBounds(prop: StageObject): StageObjectBoundsSummary {
+export function estimateStageObjectBounds(
+  prop: StageObject,
+  modelBoundsByPath?: ReadonlyMap<string, StageModelBounds>,
+): StageObjectBoundsSummary {
   let localMin: StagePoint;
   let localMax: StagePoint;
   let eyeLocal: StagePoint | undefined;
@@ -178,10 +188,28 @@ export function estimateStageObjectBounds(prop: StageObject): StageObjectBoundsS
       boundsEstimated: false,
     };
   } else {
-    boundsEstimated = true;
-    const extent = prop.scaleMode === "native" ? 1.0 : 1.8;
-    localMin = { x: -extent / 2, y: 0, z: -extent / 2 };
-    localMax = { x: extent / 2, y: extent, z: extent / 2 };
+    const rawBounds = prop.path ? modelBoundsByPath?.get(prop.path) : undefined;
+    if (rawBounds) {
+      boundsEstimated = false;
+      if (prop.scaleMode === "native") {
+        localMin = rawBounds.min;
+        localMax = rawBounds.max;
+      } else {
+        // Matches film-stage-webgl.js loadModel normalization: centered in X/Z, grounded at y=0, fitted into 1.8m.
+        const ex = Math.max(0, rawBounds.max.x - rawBounds.min.x);
+        const ey = Math.max(0, rawBounds.max.y - rawBounds.min.y);
+        const ez = Math.max(0, rawBounds.max.z - rawBounds.min.z);
+        const maxExtent = Math.max(ex, ey, ez);
+        const unitScale = maxExtent > 1e-6 ? 1.8 / maxExtent : 1;
+        localMin = { x: -(ex / 2) * unitScale, y: 0, z: -(ez / 2) * unitScale };
+        localMax = { x: (ex / 2) * unitScale, y: ey * unitScale, z: (ez / 2) * unitScale };
+      }
+    } else {
+      boundsEstimated = true;
+      const extent = prop.scaleMode === "native" ? 1.0 : 1.8;
+      localMin = { x: -extent / 2, y: 0, z: -extent / 2 };
+      localMax = { x: extent / 2, y: extent, z: extent / 2 };
+    }
   }
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -319,7 +347,7 @@ export function inspectStageSpatial(
   options: InspectStageSpatialOptions = {},
 ): StageSpatialInspection {
   const visible = stage.objects.filter((prop) => prop.visible !== false);
-  const summaries = visible.map(estimateStageObjectBounds);
+  const summaries = visible.map((prop) => estimateStageObjectBounds(prop, options.modelBoundsByPath));
   const byId = new Map(visible.map((prop) => [prop.id, prop]));
   const summaryById = new Map(summaries.map((item) => [item.objectId, item]));
   const tolerance = options.overlapToleranceMeters ?? DEFAULT_OVERLAP_TOLERANCE;

@@ -644,6 +644,7 @@ it("serves the public contract from the daemon without the app token", async () 
     "focus_editor_item",
     "capture_editor_panel",
     "control_playback",
+    "restore_editor_window",
   ]);
 
   const created = await app.inject({

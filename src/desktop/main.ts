@@ -195,7 +195,11 @@ const agentBrowser = new ElectronBrowserDriver(browserViews, (projectId) => {
   const window = mainWindow;
   if (!window || window.isDestroyed()) return;
   const trace = beginWindowTrace("browser-reveal");
+  if (windowStep(trace, "is-minimized", () => window.isMinimized())) {
+    windowStep(trace, "restore", () => window.restore());
+  }
   windowStep(trace, "show", () => window.show());
+  windowStep(trace, "sync-browser", () => browserViews.synchronize());
   windowStep(trace, "notify-renderer", () => window.webContents.send("ohmygame:browser-command", projectId, "reveal"));
   finishWindowTrace(trace, window);
 });
@@ -799,6 +803,36 @@ handle("ohmygame:focus-window", (event) => {
   const window = mainWindow;
   if (!window || window.isDestroyed() || event.sender !== window.webContents) throw new Error("Invalid focus source");
   presentWindow(window, beginWindowTrace("ipc-focus-window"));
+});
+handle("ohmygame:window-visibility", (event) => {
+  const window = mainWindow;
+  if (!window || window.isDestroyed() || event.sender !== window.webContents) throw new Error("Invalid window visibility source");
+  return {
+    visible: window.isVisible(),
+    minimized: window.isMinimized(),
+    focused: window.isFocused(),
+  };
+});
+handle("ohmygame:restore-window", (event, options?: unknown) => {
+  const window = mainWindow;
+  if (!window || window.isDestroyed() || event.sender !== window.webContents) throw new Error("Invalid window restore source");
+  const focus = !(options && typeof options === "object" && (options as { focus?: unknown }).focus === false);
+  const trace = beginWindowTrace("ipc-restore-window");
+  const minimized = windowStep(trace, "is-minimized", () => window.isMinimized());
+  if (minimized) windowStep(trace, "restore", () => window.restore());
+  if (focus) {
+    windowStep(trace, "show", () => window.show());
+    windowStep(trace, "focus", () => window.focus());
+  } else {
+    windowStep(trace, "show-inactive", () => window.showInactive());
+  }
+  windowStep(trace, "sync-browser", () => browserViews.synchronize());
+  finishWindowTrace(trace, window);
+  return {
+    visible: window.isVisible(),
+    minimized: window.isMinimized(),
+    focused: window.isFocused(),
+  };
 });
 handle("ohmygame:set-automatic-updates", (event, enabled: unknown) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Invalid update source");

@@ -64,6 +64,11 @@ export type EditorControlCommand =
       panel: string;
       keepOpen?: boolean;
       maxWidth?: number;
+      restoreIfMinimized?: boolean;
+    }
+  | {
+      command: "restore_window";
+      focus?: boolean;
     }
   | {
       command: "control_playback";
@@ -90,6 +95,9 @@ export interface EditorStateSnapshot {
   activePanel?: string;
   visiblePanels: string[];
   offeredPanels: string[];
+  windowMinimized?: boolean;
+  windowVisible?: boolean;
+  documentVisibilityState?: "visible" | "hidden";
   film?: {
     sceneId?: string;
     sceneTitle?: string;
@@ -120,6 +128,13 @@ export interface EditorStateSnapshot {
   };
   code?: {
     selectedPath?: string;
+    requestedLine?: number;
+    visibleStartLine?: number;
+    visibleEndLine?: number;
+    loadedStartLine?: number;
+    loadedEndLine?: number;
+    totalLines?: number;
+    truncated?: boolean;
   };
   browser?: {
     activeTabId?: string;

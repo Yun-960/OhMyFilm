@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import Fastify from "fastify";
+import { Document, NodeIO } from "@gltf-transform/core";
 import { ALL_FORMATS, FilePathSource, Input } from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFilmAgentTools } from "../src/daemon/film-agent-tools.js";
@@ -1166,5 +1167,72 @@ describe("film projects", () => {
     expect(renderMock.mock.calls.at(-1)?.[0]).toMatchObject({
       clip: expect.objectContaining({ objectTracks: withTracks.objectTracks }),
     });
+  });
+
+  it("uses real GLB mesh bounds in inspect_stage_spatial so flush stacked native models have zero false overlap", async () => {
+    const makeBoxGlb = async (min: [number, number, number], max: [number, number, number]) => {
+      const doc = new Document();
+      const buf = doc.createBuffer();
+      const positions = new Float32Array([
+        min[0], min[1], min[2],
+        max[0], min[1], min[2],
+        max[0], max[1], max[2],
+      ]);
+      const accessor = doc.createAccessor().setType("VEC3").setArray(positions).setBuffer(buf);
+      const prim = doc.createPrimitive().setAttribute("POSITION", accessor);
+      const mesh = doc.createMesh("mesh").addPrimitive(prim);
+      const node = doc.createNode("root").setMesh(mesh);
+      doc.createScene("scene").addChild(node);
+      return Buffer.from(await new NodeIO().writeBinary(doc));
+    };
+    await writeFile(path.join(workspace, "stool.glb"), await makeBoxGlb([-0.25, 0.18, -0.25], [0.25, 0.73, 0.25]));
+    await writeFile(path.join(workspace, "horse.glb"), await makeBoxGlb([-0.2, 0.73, -0.3], [0.2, 1.188, 0.3]));
+
+    const saved = await store.save("film", plan());
+    const tools = [
+      ...createFilmAgentTools("film", store, workspace),
+      ...createFilmStageTools("film", store, stageLibrary),
+    ];
+    const callTool = async <T>(name: string, args: object) => {
+      const res = await tools.find((item) => item.name === name)!.execute("glb-spatial", args, undefined, undefined, {} as never);
+      return JSON.parse((res.content[0] as { text: string }).text) as T;
+    };
+
+    const staged = await callTool<{ revision: number }>("save_film_previs", {
+      revision: saved.revision,
+      sceneId: "scene-one",
+      stage: {
+        version: 1,
+        overview: DEFAULT_STAGE_CAMERA,
+        objects: [
+          { id: "stool", name: "Low Stool", kind: "model", path: "stool.glb", scaleMode: "native", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#b9c3d1" },
+          { id: "horse", name: "Paper Horse", kind: "model", path: "horse.glb", scaleMode: "native", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#b9c3d1" },
+        ],
+      },
+    });
+
+    const flush = await callTool<{
+      overlaps: Array<{ overlapDepthMeters: number }>;
+      objects: Array<{ objectId: string; boundsEstimated: boolean; bounds: { min: { y: number }; max: { y: number } } }>;
+    }>("inspect_stage_spatial", { sceneId: "scene-one" });
+    expect(flush.overlaps).toEqual([]);
+    const stool = flush.objects.find((item) => item.objectId === "stool")!;
+    const horse = flush.objects.find((item) => item.objectId === "horse")!;
+    expect(stool.boundsEstimated).toBe(false);
+    expect(horse.boundsEstimated).toBe(false);
+    expect(stool.bounds.min.y).toBeCloseTo(0.18, 2);
+    expect(stool.bounds.max.y).toBeCloseTo(0.73, 2);
+    expect(horse.bounds.min.y).toBeCloseTo(0.73, 2);
+    expect(horse.bounds.max.y).toBeCloseTo(1.188, 2);
+
+    // Lowering the horse by 0.2m causes a real 20cm vertical overlap.
+    await callTool("edit_stage_objects", {
+      revision: staged.revision,
+      sceneId: "scene-one",
+      operations: [{ action: "update", objectId: "horse", position: { x: 0, y: -0.2, z: 0 } }],
+    });
+    const intersecting = await callTool<{ overlaps: Array<{ overlapDepthMeters: number }> }>("inspect_stage_spatial", { sceneId: "scene-one" });
+    expect(intersecting.overlaps).toHaveLength(1);
+    expect(intersecting.overlaps[0]!.overlapDepthMeters).toBeCloseTo(0.2, 2);
   });
 });

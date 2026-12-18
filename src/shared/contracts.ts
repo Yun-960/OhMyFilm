@@ -1409,6 +1409,9 @@ export interface WorkspaceFileContent {
   binary: boolean;
   content?: string;
   truncated?: boolean;
+  startLine?: number;
+  endLine?: number;
+  totalLines?: number;
 }
 
 export const IMAGE_SIZES = ["1024x1024", "1536x1024", "1024x1536"] as const;

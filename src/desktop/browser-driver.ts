@@ -153,10 +153,23 @@ export class ElectronBrowserDriver implements BrowserDriver {
         };
         const owned = !debuggerApi.isAttached();
         if (owned) debuggerApi.attach("1.3");
+        let emulatedFocus = false;
+        const ensureInteractionFocus = async () => {
+          if (emulatedFocus) return;
+          if (typeof contents.focus === "function") contents.focus();
+          try {
+            await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+            emulatedFocus = true;
+          } catch {
+            // Older/mocked debuggers may not implement Emulation.setFocusEmulationEnabled.
+          }
+        };
         try {
           for (const action of input.actions) {
             check();
             if (action.type === "click") {
+              await ensureInteractionFocus();
+              check();
               const point = await resolvePoint(action.target);
               await send("Input.dispatchMouseEvent", {
                 type: "mouseMoved",
@@ -168,6 +181,7 @@ export class ElectronBrowserDriver implements BrowserDriver {
                   type: "mousePressed",
                   ...point,
                   button: "left",
+                  buttons: 1,
                   clickCount: 1,
                 });
               } finally {
@@ -179,6 +193,8 @@ export class ElectronBrowserDriver implements BrowserDriver {
                 });
               }
             } else if (action.type === "drag") {
+              await ensureInteractionFocus();
+              check();
               const from = await resolvePoint(action.from);
               const to = await resolvePoint(action.to);
               const steps = Math.max(2, Math.min(30, Math.round(action.steps ?? 10)));
@@ -195,6 +211,7 @@ export class ElectronBrowserDriver implements BrowserDriver {
                   x: from.x,
                   y: from.y,
                   button: "left",
+                  buttons: 1,
                   clickCount: 1,
                 });
                 for (let step = 1; step <= steps; step += 1) {
@@ -321,6 +338,9 @@ export class ElectronBrowserDriver implements BrowserDriver {
             await abortableDelay(50, cancellation);
           }
         } finally {
+          if (emulatedFocus && !contents.isDestroyed() && debuggerApi.isAttached()) {
+            await release("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => {});
+          }
           if (owned && !contents.isDestroyed() && debuggerApi.isAttached())
             debuggerApi.detach();
         }
@@ -341,17 +361,50 @@ export class ElectronBrowserDriver implements BrowserDriver {
       const page = await cancellable(inspect(contents), cancellation);
       check();
       if (input.operation === "capture") {
-        let image = await cancellable(contents.capturePage(), cancellation);
-        check();
-        if (image.getSize().width > page.viewport.width)
-          image = image.resize({ width: page.viewport.width });
+        let screenshot: { data: string; width: number; height: number } | undefined;
+        try {
+          let image = await cancellable(contents.capturePage(), cancellation);
+          check();
+          const size = image.getSize();
+          if (size.width > 0 && size.height > 0) {
+            if (size.width > page.viewport.width)
+              image = image.resize({ width: page.viewport.width });
+            screenshot = {
+              ...image.getSize(),
+              data: image.toJPEG(80).toString("base64"),
+            };
+          }
+        } catch (cause) {
+          if (cancellation.aborted) throw cause;
+          // Fall back to CDP Page.captureScreenshot when Electron reports no OS display surface (background/occluded window).
+        }
+        if (!screenshot) {
+          const debuggerApi = contents.debugger;
+          const owned = !debuggerApi.isAttached();
+          if (owned) debuggerApi.attach("1.3");
+          try {
+            const shot = (await cancellable(
+              debuggerApi.sendCommand("Page.captureScreenshot", { format: "jpeg", quality: 80 }),
+              cancellation,
+            )) as { data?: string };
+            check();
+            if (!shot?.data) {
+              throw new Error("The browser display surface is unavailable for capture.");
+            }
+            screenshot = {
+              data: shot.data,
+              width: page.viewport.width,
+              height: page.viewport.height,
+            };
+          } finally {
+            if (owned && !contents.isDestroyed() && debuggerApi.isAttached())
+              debuggerApi.detach();
+          }
+        }
         return {
           state: this.views.state(input.projectId),
           page,
-          screenshot: {
-            ...image.getSize(),
-            data: image.toJPEG(80).toString("base64"),
-          },
+          screenshot,
         };
       }
       return { state: this.views.state(input.projectId), page };

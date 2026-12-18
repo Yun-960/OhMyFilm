@@ -2585,6 +2585,7 @@ const en = {
       focusEditorItem: { name: "Focus in editor", running: "Focusing item in editor", done: "Focused item in editor", doneMany: "Focused {{count}} items" },
       captureEditorPanel: { name: "Capture editor panel", running: "Capturing editor panel", done: "Captured editor panel", doneMany: "Captured {{count}} editor panels" },
       controlPlayback: { name: "Control playback", running: "Controlling playback", done: "Updated playback", doneMany: "Updated playback {{count}} times" },
+      restoreEditorWindow: { name: "Restore editor window", running: "Restoring editor window", done: "Restored editor window", doneMany: "Restored editor window {{count}} times" },
       stageObjectTracks: { name: "Animate stage objects", running: "Animating stage objects", done: "Updated stage object tracks", doneMany: "Updated stage object tracks {{count}} times" },
       inspectStageSpatial: { name: "Inspect 3D spatial layout", running: "Checking 3D spatial layout", done: "Checked 3D spatial layout", doneMany: "Checked 3D spatial layout {{count}} times" },
       browser: { name: "Use the browser", running: "Using the browser", done: "Used the browser", doneMany: "Used the browser" },

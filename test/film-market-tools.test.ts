@@ -166,6 +166,18 @@ describe("Toonflow marketplace film tools", () => {
     expect(mixedInfo.fps).toBeCloseTo(24, 0);
     expect(mixedInfo.hasAudio).toBe(true);
     expect(mixedInfo.duration).toBeCloseTo(2, 1);
+
+    // Also accepts a video file containing an audio stream directly as an audioTrack (L-cut / J-cut bridge).
+    const voicedClip = "voiced-bridge.mp4";
+    await execute(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=96x64:d=1:r=24",
+      "-f", "lavfi", "-i", "sine=frequency=500:duration=1", "-c:v", "libx264", "-c:a", "aac", "-shortest", path.join(dir, voicedClip)]);
+    const mixedFromVideo = await call(tools, "mix_film_audio", {
+      path: joinedPath,
+      videoVolume: 0,
+      audioTracks: [{ path: voicedClip, startSeconds: 0.2, trimStartSeconds: 0.1, trimEndSeconds: 0.9, volume: 0.9 }],
+    });
+    const mixedFromVideoPath = (mixedFromVideo.details as { path: string }).path;
+    expect((await readFilmVideoInfo(path.join(dir, mixedFromVideoPath))).hasAudio).toBe(true);
   }), 60_000);
 
   it("inspects a generated Canvas video, then trims time and crops picture in separate files", async () => withWorkspace(async (project, media) => {
@@ -246,6 +258,10 @@ describe("Toonflow marketplace film tools", () => {
     await expect(call(tools, "crop_film_video", { path: file, x: 0, y: 0, width: 31, height: 32 })).rejects.toThrow(/even/i);
     await expect(call(tools, "inspect_film_video", {})).rejects.toThrow();
     await expect(call(tools, "inspect_film_video", { path: file, assetId: "foreign-asset" })).rejects.toThrow();
+    await expect(call(tools, "mix_film_audio", {
+      path: file,
+      audioTracks: [{ path: file, startSeconds: 0 }],
+    })).rejects.toThrow(/does not contain an audio track/i);
     await withWorkspace(async (other) => {
       const outside = path.join(other.workspacePath, file);
       await copyFile(path.join(project.workspacePath, file), outside);

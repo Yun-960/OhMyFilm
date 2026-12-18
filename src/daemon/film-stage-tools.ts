@@ -78,7 +78,7 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
       sightlinePairs: Type.Optional(Type.Array(Type.Array(id, { minItems: 2, maxItems: 2 }), { maxItems: 30, description: "Explicit [fromObjectId, toObjectId] sightline pairs to check. Defaults to all visible person pairs." })),
       overlapToleranceMeters: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Minimum penetration depth in meters to flag as an overlap. Defaults to 0.02." })),
     }, exact),
-    execute: async (_callId, input) => {
+    execute: async (_callId, input, signal) => {
       if (input.camera && !isStageCameraPose(input.camera)) throw new FilmError("Choose a camera position and a different look-at target.");
       const sightlinePairs = input.sightlinePairs?.map((pair): readonly [string, string] => {
         if (pair.length !== 2) throw new FilmError("Each sightlinePairs entry must contain exactly [fromObjectId, toObjectId].");
@@ -95,11 +95,13 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
         : scene.stage;
       const camera = input.camera
         ?? (shot?.cameraTrack?.length ? sampleStageCamera(shot.cameraTrack, fraction) : scene.stage.overview);
+      const modelBoundsByPath = await film.resolveStageModelBounds(projectId, composed, signal);
       const inspection = inspectStageSpatial(composed, {
         camera,
         focusObjectIds: input.focusObjectIds,
         sightlinePairs,
         overlapToleranceMeters: input.overlapToleranceMeters,
+        modelBoundsByPath,
       });
       return {
         content: [text({

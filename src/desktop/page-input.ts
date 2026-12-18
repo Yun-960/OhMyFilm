@@ -111,6 +111,9 @@ const visibleText = () => {
 export const TARGET_POINT_SCRIPT = `(target) => { ${TARGET_HELPERS}
   const element = findTarget(target);
   if (!element) return null;
+  if (typeof element.scrollIntoView === "function") {
+    try { element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch {}
+  }
   const box = element.getBoundingClientRect();
   if (box.width <= 0 || box.height <= 0) return null;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
