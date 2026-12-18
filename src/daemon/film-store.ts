@@ -5,7 +5,7 @@ import { Check } from "typebox/value";
 import { AUDIO_KINDS } from "../shared/audio.js";
 import type { RunToolRequest, ToolRunFile, VideoGenerationReference, WorkspaceFile } from "../shared/contracts.js";
 import type { FilmStageTemplateResult, PlaceLibraryModelResult } from "../shared/film-stage-operation.js";
-import type { StageModelBounds } from "../shared/film-stage-spatial.js";
+import type { StageModelBounds, StageModelGeometry } from "../shared/film-stage-spatial.js";
 import { stageTemplateModelIds } from "../shared/film-stage-templates.js";
 import {
   composeShotStage, FILM_STAGE_AXES, FILM_STAGE_MAX_OBJECTS, FILM_STAGE_SCALE, isFilmStage, isStageCameraTrack,
@@ -27,7 +27,7 @@ import { exportFilm, exportFilmSubtitles, type FilmExportOptions } from "./film-
 import { editStageObjectsInput, filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput, shotObjectOverridesInput, shotObjectTracksInput } from "./film-previs-input.js";
 import type { FilmStageLibrary } from "./film-stage-library.js";
 import { inspectStageModelInput, splitStageModelInput } from "./film-stage-model-input.js";
-import { inspectStageModel, planStageModelSplit, readStageModel, stagePartPosition, STAGE_GLB_MAX_BYTES, writeStageModelSplit } from "./film-stage-model.js";
+import { extractStageModelTriangles, inspectStageModel, planStageModelSplit, readStageModel, stagePartPosition, STAGE_GLB_MAX_BYTES, writeStageModelSplit } from "./film-stage-model.js";
 import { draftFilmStoryboard, filmStoryboardRequest, type StoryboardTextModels } from "./film-storyboard.js";
 import { FILM_MAX_SOURCE_BYTES } from "./film-video.js";
 import { GenerationShutdown } from "./media-task-journal.js";
@@ -43,7 +43,9 @@ export class FilmError extends Error {
 
 const MAX_ACTIVE_OPERATIONS = 3;
 const MAX_STAGE_BOUNDS_CACHE_ENTRIES = 256;
+const MAX_STAGE_GEOMETRY_CACHE_ENTRIES = 48;
 const stageModelBoundsCache = new Map<string, StageModelBounds>();
+const stageModelGeometryCache = new Map<string, StageModelGeometry>();
 const GENERATION_TOOLS: Record<FilmMediaKind, string> = {
   image: "generate-image", video: "generate-video", audio: "generate-audio",
 };
@@ -463,6 +465,56 @@ export class FilmStore {
         }
         stageModelBoundsCache.set(cacheKey, bounds);
         resolved.set(modelPath, bounds);
+      } catch (cause) {
+        if (signal?.aborted) throw cause;
+        // Fall back to estimated bounds when an individual GLB is missing or unreadable.
+      }
+    }
+    return resolved;
+  }
+
+  /** Reads and caches real local-space GLB bounds + triangle meshes for mesh-precision spatial inspection. */
+  async resolveStageModelGeometries(
+    projectId: string,
+    stage: FilmStage,
+    signal?: AbortSignal,
+  ): Promise<Map<string, StageModelGeometry>> {
+    const resolved = new Map<string, StageModelGeometry>();
+    const project = this.#project(projectId);
+    const modelPaths = [...new Set(
+      stage.objects.flatMap((prop) => prop.kind === "model" && prop.visible !== false && prop.path ? [prop.path] : []),
+    )];
+    for (const modelPath of modelPaths) {
+      signal?.throwIfAborted();
+      try {
+        const media = await getWorkspaceMedia(project.workspacePath, modelPath);
+        if (media.contentType !== "model/gltf-binary" || media.size > STAGE_GLB_MAX_BYTES) continue;
+        const info = await stat(media.absolutePath);
+        const cacheKey = `${media.absolutePath}:${info.size}:${Math.round(info.mtimeMs)}`;
+        const cached = stageModelGeometryCache.get(cacheKey);
+        if (cached) {
+          resolved.set(modelPath, cached);
+          continue;
+        }
+        const bytes = await readFile(media.absolutePath, { signal });
+        const parsed = await readStageModel(bytes);
+        const bounds: StageModelBounds = {
+          min: { x: parsed.bounds.min[0], y: parsed.bounds.min[1], z: parsed.bounds.min[2] },
+          max: { x: parsed.bounds.max[0], y: parsed.bounds.max[1], z: parsed.bounds.max[2] },
+        };
+        const triangles = extractStageModelTriangles(parsed);
+        const geometry: StageModelGeometry = { bounds, ...(triangles ? { triangles } : {}) };
+        if (stageModelBoundsCache.size >= MAX_STAGE_BOUNDS_CACHE_ENTRIES) {
+          const oldest = stageModelBoundsCache.keys().next().value;
+          if (oldest) stageModelBoundsCache.delete(oldest);
+        }
+        stageModelBoundsCache.set(cacheKey, bounds);
+        if (stageModelGeometryCache.size >= MAX_STAGE_GEOMETRY_CACHE_ENTRIES) {
+          const oldest = stageModelGeometryCache.keys().next().value;
+          if (oldest) stageModelGeometryCache.delete(oldest);
+        }
+        stageModelGeometryCache.set(cacheKey, geometry);
+        resolved.set(modelPath, geometry);
       } catch (cause) {
         if (signal?.aborted) throw cause;
         // Fall back to estimated bounds when an individual GLB is missing or unreadable.

@@ -25,7 +25,7 @@ export function normalizeEditorPanelId(panel: string): string {
 }
 
 export type EditorMediaFilter = "all" | "image" | "video" | "audio" | "model";
-export type EditorPlaybackAction = "play" | "pause" | "toggle" | "seek" | "step-frame";
+export type EditorPlaybackAction = "play" | "pause" | "toggle" | "seek" | "step-frame" | "close";
 
 export type EditorControlCommand =
   | { command: "get_state" }
@@ -69,6 +69,9 @@ export type EditorControlCommand =
   | {
       command: "restore_window";
       focus?: boolean;
+    }
+  | {
+      command: "minimize_window";
     }
   | {
       command: "control_playback";
@@ -135,6 +138,7 @@ export interface EditorStateSnapshot {
     loadedEndLine?: number;
     totalLines?: number;
     truncated?: boolean;
+    targetVisible?: boolean;
   };
   browser?: {
     activeTabId?: string;

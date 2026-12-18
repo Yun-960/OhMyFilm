@@ -1,10 +1,20 @@
 import {
+  boxLocalTriangles,
+  buildTriangleBvh,
+  bvhMeshesIntersect,
+  bvhMinDistance,
+  bvhRayIntersect,
+  type TriangleMeshBvh,
+} from "./film-stage-mesh.js";
+import {
   stageLookAtAngles,
   type FilmStage,
   type StageCameraPose,
   type StageObject,
   type StagePoint,
 } from "./film-stage.js";
+
+export type StageSpatialPrecision = "bounds" | "mesh";
 
 export interface StageAabb {
   min: StagePoint;
@@ -17,6 +27,12 @@ export interface StageAabb {
 export interface StageModelBounds {
   min: StagePoint;
   max: StagePoint;
+}
+
+export interface StageModelGeometry {
+  bounds: StageModelBounds;
+  /** Packed local-space triangles (`9` floats per triangle) for mesh-level collision and ray checks. */
+  triangles?: Float32Array;
 }
 
 export interface StageObjectBoundsSummary {
@@ -34,6 +50,14 @@ export interface StageOverlapIssue {
   overlapDepthMeters: number;
   overlapVolume: number;
   overlapRatio: number;
+  meshVerified?: boolean;
+}
+
+export interface StageClearedOverlap {
+  objectA: { objectId: string; name: string; kind: StageObject["kind"] };
+  objectB: { objectId: string; name: string; kind: StageObject["kind"] };
+  boundsOverlapDepthMeters: number;
+  meshClearanceMeters: number;
 }
 
 export interface StageContainmentRelation {
@@ -72,8 +96,10 @@ export interface StageSightlineReport {
 }
 
 export interface StageSpatialInspection {
+  precision: StageSpatialPrecision;
   objectCount: number;
   overlaps: StageOverlapIssue[];
+  clearedOverlaps?: StageClearedOverlap[];
   containments: StageContainmentRelation[];
   cameraVisibility?: StageCameraVisibilityReport[];
   sightlines: StageSightlineReport[];
@@ -81,6 +107,7 @@ export interface StageSpatialInspection {
 }
 
 export interface InspectStageSpatialOptions {
+  precision?: StageSpatialPrecision;
   camera?: StageCameraPose;
   aspectRatio?: number;
   focusObjectIds?: readonly string[];
@@ -88,6 +115,8 @@ export interface InspectStageSpatialOptions {
   overlapToleranceMeters?: number;
   /** Real GLB local-space mesh bounds keyed by stage object `path`. */
   modelBoundsByPath?: ReadonlyMap<string, StageModelBounds>;
+  /** Real GLB local-space bounds + triangle meshes keyed by stage object `path` (used when `precision: "mesh"`). */
+  modelGeometriesByPath?: ReadonlyMap<string, StageModelGeometry>;
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -317,11 +346,71 @@ function personGazeDirection(prop: StageObject): StagePoint {
   return normalize(rotateYXZ(localForward, prop.pitch ?? 0, prop.yaw, prop.roll ?? 0));
 }
 
+function buildObjectWorldBvh(
+  prop: StageObject,
+  modelGeometriesByPath?: ReadonlyMap<string, StageModelGeometry>,
+): TriangleMeshBvh | undefined {
+  let localTriangles: Float32Array;
+  let normalizeCenterX = 0;
+  let normalizeMinY = 0;
+  let normalizeCenterZ = 0;
+  let normalizeUnitScale = 1;
+  let applyNormalization = false;
+
+  if (prop.kind === "model") {
+    const geom = prop.path ? modelGeometriesByPath?.get(prop.path) : undefined;
+    if (!geom?.triangles?.length) return undefined;
+    localTriangles = geom.triangles;
+    if (prop.scaleMode !== "native") {
+      const { min, max } = geom.bounds;
+      const ex = Math.max(0, max.x - min.x);
+      const ey = Math.max(0, max.y - min.y);
+      const ez = Math.max(0, max.z - min.z);
+      const maxExtent = Math.max(ex, ey, ez);
+      normalizeUnitScale = maxExtent > 1e-6 ? 1.8 / maxExtent : 1;
+      normalizeCenterX = (min.x + max.x) * 0.5;
+      normalizeMinY = min.y;
+      normalizeCenterZ = (min.z + max.z) * 0.5;
+      applyNormalization = true;
+    }
+  } else if (prop.kind === "person") {
+    const ext = personLocalExtents(prop.pose);
+    localTriangles = boxLocalTriangles(
+      { x: -ext.halfW, y: 0, z: -ext.halfD },
+      { x: ext.halfW, y: ext.height, z: ext.halfD },
+    );
+  } else if (prop.kind === "block") {
+    const size = prop.size ?? { x: 1, y: 1, z: 1 };
+    localTriangles = boxLocalTriangles(
+      { x: -size.x / 2, y: 0, z: -size.z / 2 },
+      { x: size.x / 2, y: size.y, z: size.z / 2 },
+    );
+  } else {
+    localTriangles = boxLocalTriangles(
+      { x: -0.55, y: 0, z: -0.55 },
+      { x: 0.55, y: 1.1, z: 0.55 },
+    );
+  }
+
+  const world = new Float32Array(localTriangles.length);
+  for (let i = 0; i < localTriangles.length; i += 3) {
+    const lx = applyNormalization ? (localTriangles[i]! - normalizeCenterX) * normalizeUnitScale : localTriangles[i]!;
+    const ly = applyNormalization ? (localTriangles[i + 1]! - normalizeMinY) * normalizeUnitScale : localTriangles[i + 1]!;
+    const lz = applyNormalization ? (localTriangles[i + 2]! - normalizeCenterZ) * normalizeUnitScale : localTriangles[i + 2]!;
+    const pt = transformLocalPoint(prop, { x: lx, y: ly, z: lz });
+    world[i] = pt.x;
+    world[i + 1] = pt.y;
+    world[i + 2] = pt.z;
+  }
+  return buildTriangleBvh(world);
+}
+
 function findSegmentOccluders(
   from: StagePoint,
   to: StagePoint,
   allBounds: readonly StageObjectBoundsSummary[],
   ignoreIds: ReadonlySet<string>,
+  bvhById?: ReadonlyMap<string, TriangleMeshBvh>,
 ): StageOccluder[] {
   const delta = sub(to, from);
   const totalDistance = length(delta);
@@ -330,7 +419,16 @@ function findSegmentOccluders(
   const occluders: StageOccluder[] = [];
   for (const item of allBounds) {
     if (ignoreIds.has(item.objectId)) continue;
-    // Do not treat an enclosing shell (e.g. a room box containing the camera/observer) as an occluder.
+    const bvh = bvhById?.get(item.objectId);
+    if (bvh) {
+      // With triangle mesh precision, test actual geometry even when the camera/observer stands inside an architectural AABB (e.g., doorway or eave).
+      const hit = bvhRayIntersect(bvh, from, dir, 0.05, totalDistance - 0.05);
+      if (hit !== undefined) {
+        occluders.push({ objectId: item.objectId, name: item.name, distanceMeters: round(hit, 2) });
+      }
+      continue;
+    }
+    // In bounds mode, do not treat an enclosing shell (e.g. a room box containing the camera/observer) as an occluder.
     if (aabbContainsPoint(item.bounds, from) || aabbContainsPoint(item.bounds, to)) continue;
     const hit = raySegmentIntersectsAabb(from, dir, item.bounds, 0.05, totalDistance - 0.05);
     if (hit !== undefined) {
@@ -346,13 +444,31 @@ export function inspectStageSpatial(
   stage: FilmStage,
   options: InspectStageSpatialOptions = {},
 ): StageSpatialInspection {
+  const precision: StageSpatialPrecision = options.precision ?? "bounds";
+  const modelBoundsByPath = options.modelBoundsByPath ?? (
+    options.modelGeometriesByPath
+      ? new Map([...options.modelGeometriesByPath.entries()].map(([modelPath, geom]) => [modelPath, geom.bounds]))
+      : undefined
+  );
   const visible = stage.objects.filter((prop) => prop.visible !== false);
-  const summaries = visible.map((prop) => estimateStageObjectBounds(prop, options.modelBoundsByPath));
+  const summaries = visible.map((prop) => estimateStageObjectBounds(prop, modelBoundsByPath));
   const byId = new Map(visible.map((prop) => [prop.id, prop]));
   const summaryById = new Map(summaries.map((item) => [item.objectId, item]));
   const tolerance = options.overlapToleranceMeters ?? DEFAULT_OVERLAP_TOLERANCE;
 
+  // Lazily build world-space BVHs only when precision === "mesh".
+  const bvhCache = new Map<string, TriangleMeshBvh | undefined>();
+  const getBvh = (objectId: string): TriangleMeshBvh | undefined => {
+    if (precision !== "mesh") return undefined;
+    if (bvhCache.has(objectId)) return bvhCache.get(objectId);
+    const prop = byId.get(objectId);
+    const bvh = prop ? buildObjectWorldBvh(prop, options.modelGeometriesByPath) : undefined;
+    bvhCache.set(objectId, bvh);
+    return bvh;
+  };
+
   const overlaps: StageOverlapIssue[] = [];
+  const clearedOverlaps: StageClearedOverlap[] = [];
   const containments: StageContainmentRelation[] = [];
   for (let i = 0; i < summaries.length; i += 1) {
     const a = summaries[i]!;
@@ -368,6 +484,7 @@ export function inspectStageSpatial(
       const smallerVolume = Math.min(a.bounds.volume, b.bounds.volume);
       const largerVolume = Math.max(a.bounds.volume, b.bounds.volume);
       const overlapRatio = smallerVolume > 1e-6 ? Math.min(1, overlapVolume / smallerVolume) : 1;
+      const boundsOverlapDepth = round(Math.min(ox, oy, oz), 3);
       if (largerVolume > smallerVolume * 8 && overlapRatio >= 0.85) {
         const [container, inside] = a.bounds.volume >= b.bounds.volume ? [a, b] : [b, a];
         containments.push({
@@ -376,17 +493,46 @@ export function inspectStageSpatial(
           overlapRatio: round(overlapRatio, 3),
         });
       } else {
+        let meshVerified: boolean | undefined;
+        if (precision === "mesh") {
+          const bvhA = getBvh(a.objectId);
+          const bvhB = getBvh(b.objectId);
+          if (bvhA && bvhB) {
+            if (!bvhMeshesIntersect(bvhA, bvhB)) {
+              const clearance = bvhMinDistance(bvhA, bvhB);
+              clearedOverlaps.push({
+                objectA: { objectId: a.objectId, name: a.name, kind: a.kind },
+                objectB: { objectId: b.objectId, name: b.name, kind: b.kind },
+                boundsOverlapDepthMeters: boundsOverlapDepth,
+                meshClearanceMeters: round(clearance, 3),
+              });
+              continue;
+            }
+            meshVerified = true;
+          }
+        }
         overlaps.push({
           objectA: { objectId: a.objectId, name: a.name, kind: a.kind },
           objectB: { objectId: b.objectId, name: b.name, kind: b.kind },
-          overlapDepthMeters: round(Math.min(ox, oy, oz), 3),
+          overlapDepthMeters: boundsOverlapDepth,
           overlapVolume: round(overlapVolume, 4),
           overlapRatio: round(overlapRatio, 3),
+          ...(meshVerified ? { meshVerified: true } : {}),
         });
       }
     }
   }
   overlaps.sort((a, b) => b.overlapDepthMeters - a.overlapDepthMeters);
+
+  // Build BVH map for ray occlusion checks in mesh mode.
+  let meshRayBvhs: Map<string, TriangleMeshBvh> | undefined;
+  if (precision === "mesh") {
+    meshRayBvhs = new Map<string, TriangleMeshBvh>();
+    for (const item of summaries) {
+      const bvh = getBvh(item.objectId);
+      if (bvh) meshRayBvhs.set(item.objectId, bvh);
+    }
+  }
 
   let cameraVisibility: StageCameraVisibilityReport[] | undefined;
   if (options.camera) {
@@ -415,7 +561,7 @@ export function inspectStageSpatial(
         const ndcY = inFront ? camY / (camZ * tanHalfFovY) : 0;
         const inFrame = inFront && Math.abs(ndcX) <= 1 && Math.abs(ndcY) <= 1;
         const occludedBy = inFront
-          ? findSegmentOccluders(camPos, targetPoint, summaries, new Set([item.objectId]))
+          ? findSegmentOccluders(camPos, targetPoint, summaries, new Set([item.objectId]), meshRayBvhs)
           : [];
         return {
           objectId: item.objectId,
@@ -465,7 +611,7 @@ export function inspectStageSpatial(
     const cosAngle = Math.max(-1, Math.min(1, dot(gazeDir, toTargetDir)));
     const angleErrorDegrees = Math.acos(cosAngle) * RAD_TO_DEG;
     const recommended = stageLookAtAngles(fromPoint, toPoint, 0, 0);
-    const occludedBy = findSegmentOccluders(fromPoint, toPoint, summaries, new Set([fromId, toId]));
+    const occludedBy = findSegmentOccluders(fromPoint, toPoint, summaries, new Set([fromId, toId]), meshRayBvhs);
     sightlines.push({
       from: { objectId: fromProp.id, name: fromProp.name },
       to: { objectId: toProp.id, name: toProp.name },
@@ -479,8 +625,10 @@ export function inspectStageSpatial(
   }
 
   return {
+    precision,
     objectCount: summaries.length,
     overlaps,
+    ...(precision === "mesh" ? { clearedOverlaps } : {}),
     containments,
     ...(cameraVisibility ? { cameraVisibility } : {}),
     sightlines,

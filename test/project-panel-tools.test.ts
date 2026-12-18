@@ -222,13 +222,38 @@ describe("project panel MCP tools", () => {
       expect(unused.details.items.map((item) => item.path).sort()).toEqual(["alt.png", "hero-copy.png", "unused.png"]);
       expect(unused.details.totalUnusedBytes).toBeGreaterThan(0);
 
-      const duplicates = await run<{ items: Array<{ files: Array<{ path: string; referenced: boolean }> }> }>("find_duplicate_media");
+      const duplicates = await run<{
+        potentialReclaimableBytes: number;
+        safeReclaimableBytes: number;
+        items: Array<{
+          potentialReclaimableBytes: number;
+          safeReclaimableBytes: number;
+          files: Array<{ path: string; referenced: boolean }>;
+        }>;
+      }>("find_duplicate_media");
       expect(duplicates.details.items).toHaveLength(2);
       const redGroup = duplicates.details.items.find((group) => group.files.some((file) => file.path === "hero.png"))!;
       expect(redGroup.files).toEqual([
         { path: "hero.png", referenced: true, referenceCount: 3 },
         { path: "hero-copy.png", referenced: false, referenceCount: 0 },
       ]);
+      // hero.png is referenced, hero-copy.png is unreferenced -> safe === potential for this group.
+      expect(redGroup.safeReclaimableBytes).toBe(redGroup.potentialReclaimableBytes);
+      expect(duplicates.details.safeReclaimableBytes).toBe(duplicates.details.potentialReclaimableBytes);
+
+      // When ALL copies in a duplicate group are referenced (via project text file), safeReclaimableBytes drops to 0 while potentialReclaimableBytes stays > 0.
+      await writeFile(path.join(workspace, "notes.json"), JSON.stringify({ copy: "hero-copy.png" }));
+      const deepDuplicates = await run<{
+        items: Array<{
+          potentialReclaimableBytes: number;
+          safeReclaimableBytes: number;
+          files: Array<{ path: string; referenced: boolean }>;
+        }>;
+      }>("find_duplicate_media", { includeProjectTextReferences: true });
+      const deepRedGroup = deepDuplicates.details.items.find((group) => group.files.some((file) => file.path === "hero.png"))!;
+      expect(deepRedGroup.potentialReclaimableBytes).toBeGreaterThan(0);
+      expect(deepRedGroup.safeReclaimableBytes).toBe(0);
+      await rm(path.join(workspace, "notes.json"), { force: true });
 
       // Batch move hero.png into library/ and automatically keep Film + Canvas references valid.
       const moved = await run<{ succeededCount: number; failedCount: number; succeeded: Array<{ newPath: string; updatedReferences: number }> }>(
@@ -325,6 +350,21 @@ describe("editor control MCP tools", () => {
     control.answer("proj-1", restoreReq.request, { started: true });
     control.answer("proj-1", restoreReq.request, { result: { restored: true, windowMinimized: false, windowVisible: true, documentVisibilityState: "visible" } });
     expect(JSON.parse(((await restorePromise).content[0] as { text: string }).text)).toMatchObject({ restored: true, windowMinimized: false });
+
+    // minimize_editor_window and control_playback(action: "close") dispatch cleanly.
+    const minPromise = exec("minimize_editor_window");
+    const minReq = published.at(-1)!.data as { request: string; command: { command: string } };
+    expect(minReq.command).toEqual({ command: "minimize_window" });
+    control.answer("proj-1", minReq.request, { started: true });
+    control.answer("proj-1", minReq.request, { result: { minimized: true, windowMinimized: true, windowVisible: false, documentVisibilityState: "hidden" } });
+    expect(JSON.parse(((await minPromise).content[0] as { text: string }).text)).toMatchObject({ minimized: true, windowMinimized: true });
+
+    const closePlayPromise = exec("control_playback", { action: "close" });
+    const closePlayReq = published.at(-1)!.data as { request: string; command: { command: string; action: string } };
+    expect(closePlayReq.command).toEqual({ command: "control_playback", action: "close" });
+    control.answer("proj-1", closePlayReq.request, { started: true });
+    control.answer("proj-1", closePlayReq.request, { result: { playback: { active: false, playing: false, totalShots: 1, currentTimeSeconds: 0, durationSeconds: 0 } } });
+    expect(JSON.parse(((await closePlayPromise).content[0] as { text: string }).text)).toMatchObject({ playback: { active: false } });
 
     // Multi-window decline + desktop claim for capture_editor_panel returns both metadata and image block.
     const capturePromise = exec("capture_editor_panel", { panel: "stage", keepOpen: true });

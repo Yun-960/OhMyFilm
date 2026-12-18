@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { NodeIO, type GLTF, type Mesh, type Node, type vec3 } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
+import { MAX_STAGE_MESH_TRIANGLES } from "../shared/film-stage-mesh.js";
 import type { StageObject, StagePoint } from "../shared/film-stage.js";
 
 export const STAGE_GLB_MAX_BYTES = 64 * 1024 * 1024;
@@ -115,7 +116,7 @@ export async function readStageModel(bytes: Uint8Array) {
       extension === "EXT_mesh_gpu_instancing" || extension === "KHR_lights_punctual");
     const splitUnavailable = hasMotion ? "Split supports static GLB nodes. Skins, animation, and morph targets require their original model."
       : hasSceneEffects ? "GLB node splitting does not support instancing or embedded lights." : undefined;
-    return { io, jsonDocument, infos, bounds, splitUnavailable, sourceHash: createHash("sha256").update(bytes).digest("hex") };
+    return { io, jsonDocument, source, scene, infos, bounds, splitUnavailable, sourceHash: createHash("sha256").update(bytes).digest("hex") };
   } catch (cause) {
     if (cause instanceof StageModelError) throw cause;
     throw new StageModelError(`The stage GLB could not be opened: ${cause instanceof Error ? cause.message.slice(0, 240) : "Invalid GLB."}`);
@@ -123,6 +124,85 @@ export async function readStageModel(bytes: Uint8Array) {
 }
 
 type StageModel = Awaited<ReturnType<typeof readStageModel>>;
+
+/**
+ * Extracts all triangle-mesh primitives of a parsed GLB in its default scene's root coordinate space
+ * as a packed `Float32Array` (`9` floats per triangle). Returns `undefined` if triangle budget is exceeded.
+ */
+export function extractStageModelTriangles(model: StageModel): Float32Array | undefined {
+  let totalTriangles = 0;
+  const countNode = (node: Node): void => {
+    const mesh = node.getMesh();
+    if (mesh) {
+      for (const primitive of mesh.listPrimitives()) {
+        const position = primitive.getAttribute("POSITION");
+        if (!position?.getCount()) continue;
+        const mode = primitive.getMode();
+        const count = primitive.getIndices()?.getCount() ?? position.getCount();
+        if (mode === 4) totalTriangles += Math.floor(count / 3);
+        else if (mode === 5 || mode === 6) totalTriangles += Math.max(0, count - 2);
+      }
+    }
+    for (const child of node.listChildren()) countNode(child);
+  };
+  for (const child of model.scene.listChildren()) countNode(child);
+  if (totalTriangles <= 0 || totalTriangles > MAX_STAGE_MESH_TRIANGLES) return undefined;
+
+  const out = new Float32Array(totalTriangles * 9);
+  let cursor = 0;
+  const tmp: [number, number, number] = [0, 0, 0];
+  const pushVertex = (m: number[], position: NonNullable<ReturnType<ReturnType<Mesh["listPrimitives"]>[number]["getAttribute"]>>, index: number) => {
+    position.getElement(index, tmp);
+    const x = tmp[0], y = tmp[1], z = tmp[2];
+    out[cursor++] = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
+    out[cursor++] = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
+    out[cursor++] = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!;
+  };
+
+  const emitNode = (node: Node): void => {
+    const mesh = node.getMesh();
+    if (mesh) {
+      const m = node.getWorldMatrix();
+      for (const primitive of mesh.listPrimitives()) {
+        const position = primitive.getAttribute("POSITION");
+        if (!position?.getCount()) continue;
+        const mode = primitive.getMode();
+        const indices = primitive.getIndices();
+        const count = indices?.getCount() ?? position.getCount();
+        const indexAt = (i: number) => (indices ? indices.getScalar(i) : i);
+        if (mode === 4) {
+          for (let i = 0; i + 2 < count; i += 3) {
+            pushVertex(m, position, indexAt(i));
+            pushVertex(m, position, indexAt(i + 1));
+            pushVertex(m, position, indexAt(i + 2));
+          }
+        } else if (mode === 5) {
+          for (let i = 0; i + 2 < count; i += 1) {
+            if (i % 2 === 0) {
+              pushVertex(m, position, indexAt(i));
+              pushVertex(m, position, indexAt(i + 1));
+              pushVertex(m, position, indexAt(i + 2));
+            } else {
+              pushVertex(m, position, indexAt(i + 1));
+              pushVertex(m, position, indexAt(i));
+              pushVertex(m, position, indexAt(i + 2));
+            }
+          }
+        } else if (mode === 6) {
+          const v0 = indexAt(0);
+          for (let i = 1; i + 1 < count; i += 1) {
+            pushVertex(m, position, v0);
+            pushVertex(m, position, indexAt(i));
+            pushVertex(m, position, indexAt(i + 1));
+          }
+        }
+      }
+    }
+    for (const child of node.listChildren()) emitNode(child);
+  };
+  for (const child of model.scene.listChildren()) emitNode(child);
+  return cursor === out.length ? out : out.subarray(0, cursor);
+}
 
 export function inspectStageModel(model: StageModel, object: StageObject, offset = 0, limit = 60) {
   const nodes = [...model.infos.values()].sort((left, right) => left.id - right.id);

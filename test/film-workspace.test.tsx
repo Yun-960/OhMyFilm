@@ -843,3 +843,67 @@ it("refreshes on agent changes and keeps a draft when a newer film is saved else
   expect(host.textContent).toContain(t("filmWorkspace.saveFailed"));
   expect(saved.script).toBe("Another agent draft");
 });
+
+it("applies cross-shot 3D previs object, camera mode, and frame in a single focus call", async () => {
+  saved.scenes[0].stage = {
+    version: 1,
+    overview: DEFAULT_STAGE_CAMERA,
+    objects: [
+      { id: "prop-default", kind: "block", name: "Table", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#998877" },
+      { id: "prop-wine", kind: "sphere", name: "Wine Jug", position: { x: 1, y: 0, z: 0 }, yaw: 0, scale: 0.4, color: "#ccaa88" },
+    ],
+  };
+  saved.shots[0].cameraTrack = [{ ...DEFAULT_STAGE_CAMERA, at: 0 }];
+  saved.shots[1] = {
+    ...saved.shots[1],
+    title: "Shot 2",
+    prompt: "Close on wine jug",
+    cameraTrack: [
+      { ...DEFAULT_STAGE_CAMERA, at: 0 },
+      { position: { x: 2, y: 1.5, z: 3 }, target: { x: 1, y: 0.5, z: 0 }, focalLength: 50, at: 1 },
+    ],
+  };
+
+  let filmCtrl: Parameters<NonNullable<ComponentProps<typeof FilmWorkspace>["onControllerReady"]>>[0];
+  await act(async () => root.render(
+    <FilmWorkspace
+      projectId="project"
+      workspaceRevision={1}
+      previs={{ target: previsHost, visible: true, assetsRevision: 1, open: openPrevis }}
+      onControllerReady={(ctrl) => { filmCtrl = ctrl; }}
+    />,
+  ));
+  await act(async () => vi.waitFor(() => expect(filmCtrl?.getState()?.shotId).toBe("First")));
+
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const focused = await filmCtrl!.focus({
+    sceneId: "scene",
+    shotId: "Second",
+    objectId: "prop-wine",
+    viewportMode: "shot",
+    frame: 0.6,
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // Let async WebGL init & React effects settle to verify overview restore never clobbers viewportMode/frame.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+
+  expect(focused).toMatchObject({
+    sceneId: "scene",
+    shotId: "Second",
+    previs: {
+      selectedObjectId: "prop-wine",
+      viewportMode: "shot",
+      frame: 0.6,
+      playing: false,
+    },
+  });
+  expect(filmCtrl!.getState()).toMatchObject({
+    shotId: "Second",
+    previs: {
+      selectedObjectId: "prop-wine",
+      viewportMode: "shot",
+      frame: 0.6,
+      playing: false,
+    },
+  });
+});

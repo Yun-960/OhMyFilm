@@ -47,8 +47,26 @@ export async function captureElement(
   }
 }
 
-/** Resolves after the next paint, or soon in a window that isn't painting, such as a hidden one. */
+function nextMacrotask(): Promise<void> {
+  if (typeof MessageChannel !== "undefined") {
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        channel.port2.close();
+        resolve();
+      };
+      channel.port2.postMessage(undefined);
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Resolves after the next paint, or immediately via an unthrottled macrotask when the document is hidden. */
 export function nextPaint(): Promise<void> {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    return nextMacrotask().then(() => nextMacrotask());
+  }
   return new Promise((resolve) => {
     const timeout = setTimeout(resolve, 100);
     requestAnimationFrame(() => requestAnimationFrame(() => {

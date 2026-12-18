@@ -316,19 +316,36 @@ export function createProjectPanelTools(
       }
       const groups = [...byHash.entries()]
         .filter(([, group]) => group.length > 1)
-        .map(([sha256, group]) => ({
-          sha256,
-          size: group[0]!.size,
-          mediaType: group[0]!.mediaType,
-          reclaimableBytes: group[0]!.size * (group.length - 1),
-          files: group
-            .sort((left, right) => right.referenceCount - left.referenceCount || left.path.localeCompare(right.path))
-            .map(({ path: filePath, referenced, referenceCount }) => ({ path: filePath, referenced, referenceCount })),
-        }))
-        .sort((left, right) => right.reclaimableBytes - left.reclaimableBytes);
-      const totalReclaimableBytes = groups.reduce((sum, group) => sum + group.reclaimableBytes, 0);
+        .map(([sha256, group]) => {
+          const size = group[0]!.size;
+          const potentialReclaimableBytes = size * (group.length - 1);
+          const unreferencedCount = group.filter((item) => !item.referenced).length;
+          // At least one copy is always kept; only unreferenced extra copies can be safely deleted without replacing references.
+          const safeDeletableCount = Math.min(group.length - 1, unreferencedCount);
+          const safeReclaimableBytes = size * safeDeletableCount;
+          return {
+            sha256,
+            size,
+            mediaType: group[0]!.mediaType,
+            reclaimableBytes: potentialReclaimableBytes,
+            potentialReclaimableBytes,
+            safeReclaimableBytes,
+            files: group
+              .sort((left, right) => right.referenceCount - left.referenceCount || left.path.localeCompare(right.path))
+              .map(({ path: filePath, referenced, referenceCount }) => ({ path: filePath, referenced, referenceCount })),
+          };
+        })
+        .sort((left, right) => right.potentialReclaimableBytes - left.potentialReclaimableBytes);
+      const potentialReclaimableBytes = groups.reduce((sum, group) => sum + group.potentialReclaimableBytes, 0);
+      const safeReclaimableBytes = groups.reduce((sum, group) => sum + group.safeReclaimableBytes, 0);
       const { items, ...pagination } = page(groups, offset, limit);
-      return result({ ...pagination, totalReclaimableBytes, items });
+      return result({
+        ...pagination,
+        totalReclaimableBytes: potentialReclaimableBytes,
+        potentialReclaimableBytes,
+        safeReclaimableBytes,
+        items,
+      });
     },
   }), defineTool({
     name: "batch_manage_media", label: "Batch move or delete media",

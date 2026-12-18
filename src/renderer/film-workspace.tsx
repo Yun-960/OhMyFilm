@@ -144,24 +144,43 @@ function FilmEditor({ projectId, projectVideoModel, workspaceRevision, onAssetsC
         const firstShot = currentFilm.shots.find((item) => item.sceneId === targetSceneId);
         targetShotId = firstShot?.id;
       }
+      const expectedSceneId = targetSceneId ?? latestFilm.current.scene?.id;
+      const expectedShotId = targetShotId ?? latestFilm.current.shot?.id;
       if (targetSceneId !== undefined) setSceneId(targetSceneId);
       if (targetShotId !== undefined) setShotId(targetShotId);
+      if (expectedShotId || expectedSceneId) {
+        const syncDeadline = Date.now() + 4_000;
+        while (Date.now() < syncDeadline) {
+          const curSceneOk = !expectedSceneId || latestFilm.current.scene?.id === expectedSceneId;
+          const curShotOk = !expectedShotId || latestFilm.current.shot?.id === expectedShotId;
+          if (curSceneOk && curShotOk) break;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
+      let appliedPrevis: NonNullable<NonNullable<ReturnType<typeof readState>>["previs"]> | undefined;
       if (input.objectId !== undefined || input.viewportMode !== undefined || input.frame !== undefined) {
         setPrevisOpened(true);
-        const deadline = Date.now() + 4_000;
-        while (!stageController.current && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 40));
+        const deadline = Date.now() + 5_000;
+        while (Date.now() < deadline) {
+          const ctrl = stageController.current;
+          const matchesShot = !expectedShotId || ctrl?.shotId === expectedShotId;
+          const matchesScene = !expectedSceneId || ctrl?.sceneId === expectedSceneId;
+          if (ctrl && matchesShot && matchesScene) break;
+          await new Promise((resolve) => setTimeout(resolve, 25));
         }
-        if (!stageController.current) throw new Error("3D previs stage is not available right now.");
-        if (doFocus) stageController.current.focus(input);
-        else stageController.current.select(input);
+        const ctrl = stageController.current;
+        if (!ctrl || (expectedShotId && ctrl.shotId !== expectedShotId)) {
+          throw new Error("3D previs stage for the selected shot did not finish mounting in time.");
+        }
+        appliedPrevis = doFocus ? ctrl.focus(input) : ctrl.select(input);
       }
       await nextPaint();
       if (doFocus && targetShotId) {
         const button = workspaceElement.current?.querySelector<HTMLElement>(`[data-shot-id="${CSS.escape(targetShotId)}"]`);
         button?.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
-      return readState();
+      const state = readState();
+      return state && appliedPrevis ? { ...state, previs: state.previs ?? appliedPrevis } : state;
     };
     onControllerReady({
       getState: readState,

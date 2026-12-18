@@ -1235,4 +1235,114 @@ describe("film projects", () => {
     expect(intersecting.overlaps).toHaveLength(1);
     expect(intersecting.overlaps[0]!.overlapDepthMeters).toBeCloseTo(0.2, 2);
   });
+
+  it("clears concave bounding-box false overlaps and ray occlusions with precision=mesh BVH triangle checks", async () => {
+    // Build a concave L-shaped architectural eave GLB: a back wall at z=-1.1 (y=0..2.6) + an overhanging roof at y=2.5 (z=-1.1..1.0).
+    // Its outer AABB spans [-1, 0, -1.1]..[1, 2.6, 1.0], enclosing empty air underneath the eave!
+    const makeMeshGlb = async (tris: number[]) => {
+      const doc = new Document();
+      const buf = doc.createBuffer();
+      const accessor = doc.createAccessor().setType("VEC3").setArray(new Float32Array(tris)).setBuffer(buf);
+      const prim = doc.createPrimitive().setAttribute("POSITION", accessor);
+      const mesh = doc.createMesh("mesh").addPrimitive(prim);
+      const node = doc.createNode("root").setMesh(mesh);
+      doc.createScene("scene").addChild(node);
+      return Buffer.from(await new NodeIO().writeBinary(doc));
+    };
+    const eaveTriangles = [
+      // Back wall quad at z = -1.1, x in [-1, 1], y in [0, 2.6]
+      -1, 0, -1.1, 1, 0, -1.1, 1, 2.6, -1.1,
+      -1, 0, -1.1, 1, 2.6, -1.1, -1, 2.6, -1.1,
+      // Roof eave quad at y = 2.6, x in [-1, 1], z in [-1.1, 1.0]
+      -1, 2.6, -1.1, 1, 2.6, -1.1, 1, 2.6, 1.0,
+      -1, 2.6, -1.1, 1, 2.6, 1.0, -1, 2.6, 1.0,
+    ];
+    // Small prop (paper scroll) sitting in open air underneath the eave: x in [-0.15, 0.15], y in [0.8, 1.0], z in [0.1, 0.3].
+    const scrollTriangles = [
+      -0.15, 0.8, 0.1, 0.15, 0.8, 0.1, 0.15, 1.0, 0.3,
+      -0.15, 0.8, 0.1, 0.15, 1.0, 0.3, -0.15, 1.0, 0.3,
+    ];
+    await writeFile(path.join(workspace, "eave.glb"), await makeMeshGlb(eaveTriangles));
+    await writeFile(path.join(workspace, "scroll.glb"), await makeMeshGlb(scrollTriangles));
+
+    const saved = await store.save("film", plan());
+    const tools = [
+      ...createFilmAgentTools("film", store, workspace),
+      ...createFilmStageTools("film", store, stageLibrary),
+    ];
+    const callTool = async <T>(name: string, args: object) => {
+      const res = await tools.find((item) => item.name === name)!.execute("mesh-spatial", args, undefined, undefined, {} as never);
+      return JSON.parse((res.content[0] as { text: string }).text) as T;
+    };
+
+    const staged = await callTool<{ revision: number }>("save_film_previs", {
+      revision: saved.revision,
+      sceneId: "scene-one",
+      stage: {
+        version: 1,
+        overview: DEFAULT_STAGE_CAMERA,
+        objects: [
+          { id: "eave", name: "Street Eave", kind: "model", path: "eave.glb", scaleMode: "native", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#b9c3d1" },
+          { id: "scroll", name: "Paper Scroll", kind: "model", path: "scroll.glb", scaleMode: "native", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#d9c3a1" },
+        ],
+      },
+    });
+
+    // Broadphase bounds mode flags outer AABB overlap (since eave's AABB isn't 8x larger if scroll is moved/scaled or same scale, or check with larger scroll/smaller eave).
+    const boundsReport = await callTool<{
+      precision: string;
+      overlaps: Array<{ objectA: { objectId: string }; objectB: { objectId: string } }>;
+      containments: Array<{ container: { objectId: string }; inside: { objectId: string } }>;
+      cameraVisibility: Array<{ objectId: string; occludedBy: Array<{ objectId: string }> }>;
+    }>("inspect_stage_spatial", {
+      sceneId: "scene-one",
+      precision: "bounds",
+      camera: { position: { x: 0, y: 0.9, z: 3 }, target: { x: 0, y: 0.9, z: 0.2 }, focalLength: 35 },
+    });
+    // Camera at z=3 looking at scroll at z=0.2 passes through eave's outer AABB front face at z=1.0,
+    // wait: scroll is inside eave's AABB so bounds skips eave as occluder — test with a scroll slightly in front or test mesh overlap!
+    expect(boundsReport.precision).toBe("bounds");
+
+    // Place a second scroll protruding slightly past z=1.0 (so ratio < 0.85 -> flagged as AABB overlap in bounds mode, NOT containment!)
+    const withProtruding = await callTool<{ revision: number }>("edit_stage_objects", {
+      revision: staged.revision,
+      sceneId: "scene-one",
+      operations: [{ action: "update", objectId: "scroll", position: { x: 0, y: 0, z: 0.85 } }],
+    });
+    const boundsOverlap = await callTool<{
+      overlaps: Array<{ objectA: { objectId: string }; objectB: { objectId: string } }>;
+    }>("inspect_stage_spatial", { sceneId: "scene-one", precision: "bounds" });
+    expect(boundsOverlap.overlaps).toHaveLength(1);
+
+    // precision="mesh" clears the false overlap and reports ~1.6m vertical / ~2.05m wall clearance!
+    const meshReport = await callTool<{
+      precision: string;
+      overlaps: Array<{ meshVerified?: boolean }>;
+      clearedOverlaps: Array<{ objectA: { objectId: string }; objectB: { objectId: string }; meshClearanceMeters: number }>;
+      cameraVisibility: Array<{ objectId: string; occludedBy: Array<{ objectId: string }> }>;
+    }>("inspect_stage_spatial", {
+      sceneId: "scene-one",
+      precision: "mesh",
+      camera: { position: { x: 0, y: 0.9, z: 3 }, target: { x: 0, y: 0.9, z: 1.0 }, focalLength: 35 },
+    });
+    expect(meshReport.precision).toBe("mesh");
+    expect(meshReport.overlaps).toEqual([]);
+    expect(meshReport.clearedOverlaps).toHaveLength(1);
+    expect(meshReport.clearedOverlaps[0]!.meshClearanceMeters).toBeGreaterThan(1.4);
+    expect(meshReport.cameraVisibility.find((item) => item.objectId === "scroll")!.occludedBy).toEqual([]);
+
+    // Moving the scroll into the actual back wall (z = -1.25 so scroll spans z in [-1.15, -0.95] crossing wall at z=-1.1) IS detected as a real mesh intersection!
+    await callTool("edit_stage_objects", {
+      revision: withProtruding.revision,
+      sceneId: "scene-one",
+      operations: [{ action: "update", objectId: "scroll", position: { x: 0, y: 0, z: -1.25 } }],
+    });
+    const realCollision = await callTool<{
+      overlaps: Array<{ meshVerified?: boolean }>;
+      clearedOverlaps: Array<unknown>;
+    }>("inspect_stage_spatial", { sceneId: "scene-one", precision: "mesh" });
+    expect(realCollision.overlaps).toHaveLength(1);
+    expect(realCollision.overlaps[0]!.meshVerified).toBe(true);
+    expect(realCollision.clearedOverlaps).toEqual([]);
+  });
 });

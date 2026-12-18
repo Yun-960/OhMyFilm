@@ -1738,6 +1738,21 @@ export function ProjectShell({
             },
           };
         }
+      } else if (command.command === "minimize_window") {
+        const desktop = window.ohMyGameDesktop;
+        if (!desktop?.minimizeWindow) {
+          outcome = { error: "Minimizing the window is only available in the desktop app." };
+        } else {
+          const visibility = await desktop.minimizeWindow();
+          outcome = {
+            result: {
+              minimized: true,
+              windowMinimized: visibility.minimized,
+              windowVisible: visibility.visible,
+              documentVisibilityState: document.visibilityState === "hidden" ? "hidden" : "visible",
+            },
+          };
+        }
       } else if (command.command === "switch_panel") {
         const panelId = ensurePanelOffered(command.panel);
         revealPanel(panelId);
@@ -1800,13 +1815,13 @@ export function ProjectShell({
         const runCapture = async (): Promise<Parameters<typeof answerEditorControl>[2]> => {
           if (controller.signal.aborted) return { error: "Cancelled" };
           const visibility = await window.ohMyGameDesktop?.windowVisibility?.().catch(() => undefined);
-          if (visibility?.minimized) {
+          if (visibility && (visibility.minimized || !visibility.visible)) {
             if (command.restoreIfMinimized && window.ohMyGameDesktop?.restoreWindow) {
               await window.ohMyGameDesktop.restoreWindow({ focus: false });
               await nextPaint();
               await new Promise((resolve) => setTimeout(resolve, 150));
             } else {
-              return { error: "The OhMyFilm window is currently minimized and has no visible capture surface. Call restore_editor_window first, or pass restoreIfMinimized: true." };
+              return { error: "The OhMyFilm window is currently minimized or hidden and has no visible capture surface. Call restore_editor_window first, or pass restoreIfMinimized: true." };
             }
           }
           const maxWidth = command.maxWidth ?? PANEL_CAPTURE_MAX_WIDTH;

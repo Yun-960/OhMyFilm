@@ -66,6 +66,7 @@ const BUILT_IN_TOOLS: Record<string, { icon: IconComponent; key: ToolTexts }> = 
   capture_editor_panel: { icon: Camera, key: "captureEditorPanel" },
   control_playback: { icon: Film, key: "controlPlayback" },
   restore_editor_window: { icon: Maximize, key: "restoreEditorWindow" },
+  minimize_editor_window: { icon: Maximize, key: "minimizeEditorWindow" },
   set_shot_object_tracks: { icon: Running, key: "stageObjectTracks" },
   inspect_stage_spatial: { icon: Search, key: "inspectStageSpatial" },
   browser_use: { icon: Globe2, key: "browser" },

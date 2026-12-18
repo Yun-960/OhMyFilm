@@ -522,6 +522,19 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
         visibleStartLine = Math.max(loadedStart, Math.min(maxEnd, loadedStart + offsetLines));
         visibleEndLine = Math.max(visibleStartLine, Math.min(maxEnd, visibleStartLine + shownLines - 1));
       }
+      const targetVisible = requestedLine !== undefined
+        ? Boolean(
+            visibleStartLine !== undefined
+            && visibleEndLine !== undefined
+            && requestedLine >= visibleStartLine
+            && requestedLine <= visibleEndLine,
+          )
+        : undefined;
+      const isPartialWindow = Boolean(
+        file?.truncated
+        || (loadedStart > 1)
+        || (file?.totalLines !== undefined && loadedEnd !== undefined && loadedEnd < file.totalLines),
+      );
       return {
         ...(activePath ? { selectedPath: activePath } : {}),
         ...(requestedLine !== undefined ? { requestedLine } : {}),
@@ -529,7 +542,8 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
         ...(visibleEndLine !== undefined ? { visibleEndLine } : {}),
         ...(loadedCount > 0 ? { loadedStartLine: loadedStart, loadedEndLine: loadedEnd } : {}),
         ...(file?.totalLines !== undefined ? { totalLines: file.totalLines } : {}),
-        ...(file?.truncated ? { truncated: true } : {}),
+        ...(isPartialWindow ? { truncated: true } : {}),
+        ...(targetVisible !== undefined ? { targetVisible } : {}),
       };
     };
     onControllerReady({
@@ -551,8 +565,11 @@ function WorkspaceCodeContent({ projectId, revision, openFileRequest, toolbarTar
           const loadedStart = loaded.startLine ?? 1;
           const loadedCount = countTextLines(loaded.content);
           const loadedEnd = loaded.endLine ?? (loadedStart + Math.max(0, loadedCount - 1));
-          // If the requested line falls outside the currently loaded slice (e.g. >256 KiB large file), load a window centered around it.
-          if (line < loadedStart || (loaded.truncated && line > loadedEnd)) {
+          const hasMoreAfter = Boolean(
+            loaded.truncated || (loaded.totalLines !== undefined && loadedEnd < loaded.totalLines),
+          );
+          // Reload a centered window whenever the requested line falls outside the currently loaded slice (or near its trailing cut).
+          if (line < loadedStart || (hasMoreAfter && line > Math.max(loadedStart, loadedEnd - 25))) {
             const windowStart = Math.max(1, line - 150);
             const windowEnd = line + 350;
             const reloaded = await latestCode.current.selectFile(targetPath, { startLine: windowStart, endLine: windowEnd });

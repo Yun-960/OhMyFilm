@@ -57,6 +57,8 @@ if (process.isMainFrame) {
     windowVisibility: () => ipcRenderer.invoke("ohmygame:window-visibility") as Promise<{ visible: boolean; minimized: boolean; focused: boolean }>,
     restoreWindow: (options?: { focus?: boolean }) =>
       ipcRenderer.invoke("ohmygame:restore-window", options ? { focus: options.focus !== false } : undefined) as Promise<{ visible: boolean; minimized: boolean; focused: boolean }>,
+    minimizeWindow: () =>
+      ipcRenderer.invoke("ohmygame:minimize-window") as Promise<{ visible: boolean; minimized: boolean; focused: boolean }>,
     onPrepareClose: (listener: () => Promise<void>) => {
       const callback = (_event: Electron.IpcRendererEvent, id: number) => {
         void Promise.resolve().then(listener).then(

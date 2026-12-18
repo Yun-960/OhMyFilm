@@ -90,7 +90,8 @@ export async function createDesktopWindow(options: CreateWindowOptions): Promise
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      ...(options.hidden ? { backgroundThrottling: false } : {}),
+      // Keep SSE, React effects, and MCP editor-control timers responsive while minimized/backgrounded.
+      backgroundThrottling: false,
     },
   });
   if (options.aspectRatio) window.setAspectRatio(options.aspectRatio);

@@ -161,6 +161,8 @@ declare global {
       windowVisibility?: () => Promise<{ visible: boolean; minimized: boolean; focused: boolean }>;
       /** Restores the desktop window from minimized/hidden state (optionally without stealing focus). */
       restoreWindow?: (options?: { focus?: boolean }) => Promise<{ visible: boolean; minimized: boolean; focused: boolean }>;
+      /** Minimizes the desktop window and returns the resulting visibility state. */
+      minimizeWindow?: () => Promise<{ visible: boolean; minimized: boolean; focused: boolean }>;
       onPrepareClose?: (listener: () => Promise<void>) => () => void;
       onCancelClose?: (listener: (error?: string) => void) => () => void;
       windowMenu?: {

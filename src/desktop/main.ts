@@ -834,6 +834,21 @@ handle("ohmygame:restore-window", (event, options?: unknown) => {
     focused: window.isFocused(),
   };
 });
+handle("ohmygame:minimize-window", (event) => {
+  const window = mainWindow;
+  if (!window || window.isDestroyed() || event.sender !== window.webContents) throw new Error("Invalid window minimize source");
+  const trace = beginWindowTrace("ipc-minimize-window");
+  if (!windowStep(trace, "is-minimized", () => window.isMinimized())) {
+    windowStep(trace, "minimize", () => window.minimize());
+  }
+  windowStep(trace, "sync-browser", () => browserViews.synchronize());
+  finishWindowTrace(trace, window);
+  return {
+    visible: window.isVisible(),
+    minimized: window.isMinimized(),
+    focused: window.isFocused(),
+  };
+});
 handle("ohmygame:set-automatic-updates", (event, enabled: unknown) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Invalid update source");
   if (typeof enabled !== "boolean") throw new Error("Invalid automatic update setting");

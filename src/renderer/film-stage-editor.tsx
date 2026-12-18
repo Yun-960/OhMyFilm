@@ -25,6 +25,8 @@ export interface FilmStageSelection {
 
 interface FilmStageEditorProps {
   projectId: string;
+  sceneId?: string;
+  shotId?: string;
   models: WorkspaceFile[];
   assetsLoading: boolean;
   modelReset?: number;
@@ -46,7 +48,7 @@ interface FilmStageEditorProps {
   onControllerReady?: (controller: FilmStageController | undefined) => void;
 }
 
-export function FilmStageEditor({ projectId, models, assetsLoading, modelReset = 0, modelVersions, stage, shotOverrides = NO_OVERRIDES, objectTracks, cameraTrack, duration, active, atCapacity, onStageChange, onShotOverridesChange, onTrackChange, onPlaceModel, onCapture, onExportClip, onSelectionChange, onControllerReady }: FilmStageEditorProps) {
+export function FilmStageEditor({ projectId, sceneId, shotId, models, assetsLoading, modelReset = 0, modelVersions, stage, shotOverrides = NO_OVERRIDES, objectTracks, cameraTrack, duration, active, atCapacity, onStageChange, onShotOverridesChange, onTrackChange, onPlaceModel, onCapture, onExportClip, onSelectionChange, onControllerReady }: FilmStageEditorProps) {
   const objects = stage?.objects ?? NO_OBJECTS;
   const track = cameraTrack ?? NO_KEYS;
   const host = useRef<HTMLDivElement>(null);
@@ -74,6 +76,8 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   const [modelStates, setModelStates] = useState<Record<string, "loading" | "ready" | "failed">>({});
   const [invalidCamera, setInvalidCamera] = useState(false);
   const restoredOverview = useRef<string | undefined>(undefined);
+  const viewportControlledRef = useRef(false);
+  const pendingFocusObjectRef = useRef<string | undefined>(undefined);
 
   const modelPaths = [...new Set(visibleObjects.flatMap((prop) => prop.kind === "model" && prop.path ? [prop.path] : []))];
   const sources = useMemo(() => new Map(Object.entries(assets).flatMap(([path, asset]) => asset.url ? [[path, asset.url] as const] : [])), [assets]);
@@ -91,41 +95,79 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
   }, [onSelectionChange, preview, selectedObjectId]);
   const latestStage = useRef({ selectedObjectId, preview, frame, playing, objects, visibleObjects, view, track });
   latestStage.current = { selectedObjectId, preview, frame, playing, objects, visibleObjects, view, track };
+  const frameObjectInView = useCallback((stageView: FilmStageView, prop: StageObject) => {
+    const dist = Math.max(2.5, Math.min(18, prop.scale * 3.5));
+    stageView.setView({
+      position: { x: prop.position.x + dist * 0.75, y: prop.position.y + dist * 0.55, z: prop.position.z + dist },
+      target: { x: prop.position.x, y: prop.position.y + 0.9, z: prop.position.z },
+      focalLength: 35,
+    }, true);
+  }, []);
   useEffect(() => {
     if (!onControllerReady) return;
     const apply = (input: FilmStageControlInput, frameObject: boolean) => {
       const current = latestStage.current;
+      let nextObjectId = current.selectedObjectId;
+      let nextPreview = current.preview;
+      let nextFrame = current.frame;
+      let nextPlaying = current.playing;
       if (input.objectId !== undefined) {
         if (!current.objects.some((item) => item.id === input.objectId)) {
           throw new Error(`3D stage object not found: ${input.objectId}`);
         }
         setSelected(input.objectId);
+        nextObjectId = input.objectId;
       }
       if (input.frame !== undefined) {
         const clamped = Math.max(0, Math.min(1, input.frame));
         setFrame(clamped);
         setPlaying(false);
+        nextFrame = clamped;
+        nextPlaying = false;
+        viewportControlledRef.current = true;
       }
       if (input.viewportMode !== undefined) {
         setPlaying(false);
         setPreview(input.viewportMode === "shot");
+        nextPreview = input.viewportMode === "shot";
+        nextPlaying = false;
+        viewportControlledRef.current = true;
+        if (nextPreview) pendingFocusObjectRef.current = undefined;
       }
       if (frameObject && input.viewportMode !== "shot") {
-        const targetId = input.objectId ?? current.selectedObjectId;
+        const targetId = input.objectId ?? nextObjectId;
         const prop = targetId ? current.visibleObjects.find((item) => item.id === targetId) : undefined;
-        if (prop && current.view) {
+        if (prop) {
           setPreview(false);
           setPlaying(false);
-          const dist = Math.max(2.5, Math.min(18, prop.scale * 3.5));
-          current.view.setView({
-            position: { x: prop.position.x + dist * 0.75, y: prop.position.y + dist * 0.55, z: prop.position.z + dist },
-            target: { x: prop.position.x, y: prop.position.y + 0.9, z: prop.position.z },
-            focalLength: 35,
-          }, true);
+          nextPreview = false;
+          nextPlaying = false;
+          viewportControlledRef.current = true;
+          if (current.view) {
+            pendingFocusObjectRef.current = undefined;
+            frameObjectInView(current.view, prop);
+          } else {
+            pendingFocusObjectRef.current = targetId;
+          }
         }
       }
+      latestStage.current = {
+        ...current,
+        selectedObjectId: nextObjectId,
+        preview: nextPreview,
+        frame: nextFrame,
+        playing: nextPlaying,
+      };
+      return {
+        selectedObjectId: nextObjectId,
+        viewportMode: (nextPreview ? "shot" : "overview") as "overview" | "shot",
+        frame: nextFrame,
+        playing: nextPlaying,
+      };
     };
     onControllerReady({
+      sceneId,
+      shotId,
       getState: () => ({
         selectedObjectId: latestStage.current.selectedObjectId,
         viewportMode: latestStage.current.preview ? "shot" : "overview",
@@ -136,7 +178,7 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
       focus: (input) => apply(input, true),
     });
     return () => onControllerReady(undefined);
-  }, [onControllerReady]);
+  }, [frameObjectInView, onControllerReady, sceneId, shotId]);
 
   useEffect(() => {
     if (!opened) return;
@@ -162,10 +204,19 @@ export function FilmStageEditor({ projectId, models, assetsLoading, modelReset =
     const signature = JSON.stringify(overview);
     if (restoredOverview.current === signature) return;
     restoredOverview.current = signature;
+    // Do not clobber a viewportMode/frame already selected programmatically while WebGL initialized.
+    if (viewportControlledRef.current) return;
     setPreview(false);
     setPlaying(false);
     view.setView(overview, true);
   }, [view, stage?.overview]);
+  useEffect(() => {
+    if (!view || !pendingFocusObjectRef.current) return;
+    const targetId = pendingFocusObjectRef.current;
+    const prop = latestStage.current.visibleObjects.find((item) => item.id === targetId);
+    pendingFocusObjectRef.current = undefined;
+    if (prop && !latestStage.current.preview) frameObjectInView(view, prop);
+  }, [frameObjectInView, view]);
   useEffect(() => { if (preview) view?.setView(sampleStageCamera(track, frame), false); }, [view, track, frame, preview]);
 
   useEffect(() => {

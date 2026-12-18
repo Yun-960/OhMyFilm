@@ -2553,6 +2553,7 @@ const zhCN: typeof en = {
       captureEditorPanel: { name: "截取内置面板", running: "正在截取内置面板", done: "已截取内置面板", doneMany: "已截取 {{count}} 个内置面板" },
       controlPlayback: { name: "控制视频播放", running: "正在控制播放", done: "已调整播放状态", doneMany: "已调整 {{count}} 次播放状态" },
       restoreEditorWindow: { name: "还原编辑器窗口", running: "正在还原编辑器窗口", done: "已还原编辑器窗口", doneMany: "已还原 {{count}} 次编辑器窗口" },
+      minimizeEditorWindow: { name: "最小化编辑器窗口", running: "正在最小化编辑器窗口", done: "已最小化编辑器窗口", doneMany: "已最小化 {{count}} 次编辑器窗口" },
       stageObjectTracks: { name: "设置 3D 物体走位关键帧", running: "正在更新 3D 走位关键帧", done: "已更新 3D 物体走位关键帧", doneMany: "已更新 {{count}} 次 3D 走位关键帧" },
       inspectStageSpatial: { name: "检测 3D 空间与视线", running: "正在检测 3D 碰撞、遮挡与视线", done: "已完成 3D 空间与视线检测", doneMany: "已完成 {{count}} 次 3D 空间检测" },
       browser: { name: "使用浏览器", running: "正在使用浏览器", done: "使用了浏览器", doneMany: "使用了浏览器" },

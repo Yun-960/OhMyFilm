@@ -104,6 +104,18 @@ export function FilmPlayback({ projectId, shots, allowPlayback, selectedShotId, 
       getState: readState,
       async controlPlayback(input: FilmPlaybackControlInput): Promise<EditorPlaybackState> {
         const current = latest.current;
+        if (input.action === "close") {
+          if (current.clip && clipHandle.current) clipHandle.current.pause();
+          setCut(undefined);
+          setIndex(0);
+          return {
+            active: false,
+            playing: false,
+            totalShots: current.shots.length,
+            currentTimeSeconds: 0,
+            durationSeconds: 0,
+          };
+        }
         const needOpen = !current.clip || (input.shotId !== undefined && current.clip.shot.id !== input.shotId);
         if (input.action === "pause") {
           if (current.clip && clipHandle.current) clipHandle.current.pause();

@@ -25,9 +25,11 @@ export interface FilmStageControlInput {
 }
 
 export interface FilmStageController {
+  readonly sceneId?: string;
+  readonly shotId?: string;
   getState(): NonNullable<NonNullable<EditorStateSnapshot["film"]>["previs"]>;
-  select(input: FilmStageControlInput): void;
-  focus(input: FilmStageControlInput): void;
+  select(input: FilmStageControlInput): NonNullable<NonNullable<EditorStateSnapshot["film"]>["previs"]>;
+  focus(input: FilmStageControlInput): NonNullable<NonNullable<EditorStateSnapshot["film"]>["previs"]>;
 }
 
 export interface FilmEditorControlInput {

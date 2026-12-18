@@ -149,7 +149,7 @@ export function FilmPrevisBoard({ projectId, film, scene, shot, active, assets, 
     {assets.error ? <Alert title={t("filmWorkspace.assetsFailed")} tone="danger" action={<Button size="sm" onClick={() => void assets.refresh()}>{t("filmWorkspace.retry")}</Button>}>
       {assets.error}
     </Alert> : null}
-    {shot ? <FilmStageEditor key={shot.id} projectId={projectId} models={models} assetsLoading={assets.loading} modelReset={modelReset} modelVersions={modelVersions} stage={scene?.stage}
+    {shot ? <FilmStageEditor key={shot.id} projectId={projectId} sceneId={scene?.id} shotId={shot.id} models={models} assetsLoading={assets.loading} modelReset={modelReset} modelVersions={modelVersions} stage={scene?.stage}
       cameraTrack={shot.cameraTrack} shotOverrides={shot.objectOverrides} objectTracks={shot.objectTracks} duration={shot.durationSeconds} active={active} atCapacity={shot.candidates.length >= FILM_MAX_CANDIDATES}
       onStageChange={onStageChange} onShotOverridesChange={onShotOverridesChange} onTrackChange={onTrackChange} onPlaceModel={onPlaceModel} onCapture={onCapture}
       onExportClip={onExportClip} onSelectionChange={onContextChange ? reportSelection : undefined} onControllerReady={onStageControllerReady} /> : <p>{t("filmWorkspace.stage.empty")}</p>}

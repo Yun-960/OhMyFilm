@@ -279,7 +279,7 @@ export function createEditorControlTools(
       name: "control_playback",
       label: "Control Film playback",
       description:
-        "Control video playback in the Film panel: `play`, `pause`, `toggle`, `seek` (to `seconds` within the active or specified `shotId`), or `step-frame` (`deltaFrames` positive/negative at `fps`, default 24). Opens the Film preview player automatically when seeking or playing a shot with a selected video take.",
+        "Control video playback in the Film panel: `play`, `pause`, `toggle`, `seek` (to `seconds` within the active or specified `shotId`), `step-frame` (`deltaFrames` positive/negative at `fps`, default 24), or `close` (close the Film preview player). Opens the Film preview player automatically when seeking or playing a shot with a selected video take.",
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal("play"),
@@ -287,6 +287,7 @@ export function createEditorControlTools(
           Type.Literal("toggle"),
           Type.Literal("seek"),
           Type.Literal("step-frame"),
+          Type.Literal("close"),
         ]),
         shotId: Type.Optional(shortId),
         seconds: Type.Optional(Type.Number({ minimum: 0, maximum: 3600 })),
@@ -316,6 +317,22 @@ export function createEditorControlTools(
         const outcome = await editor.run(
           projectId,
           { command: "restore_window", ...(focus !== undefined ? { focus } : {}) },
+          signal,
+        );
+        return jsonResult(outcome.result);
+      },
+    }),
+    defineTool({
+      name: "minimize_editor_window",
+      label: "Minimize editor window",
+      description:
+        "Minimize the OhMyFilm desktop window (for example, to restore the user's previous minimized workspace state after finishing automated checks).",
+      parameters: Type.Object({}, exact),
+      executionMode: "sequential",
+      execute: async (_id, _input, signal) => {
+        const outcome = await editor.run(
+          projectId,
+          { command: "minimize_window" },
           signal,
         );
         return jsonResult(outcome.result);

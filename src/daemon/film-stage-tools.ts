@@ -66,11 +66,14 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
   }), defineTool({
     name: "inspect_stage_spatial",
     label: "Inspect 3D stage collisions, framing, and sightlines",
-    description: "Pure-geometry 3D spatial check (no renderer window required). Detects object overlaps/interpenetrations vs room containments, camera framing/occlusion for the shot or temporary camera, and character eye-line angles/occlusion with recommendedYaw and recommendedHeadPitch.",
+    description: "Pure-geometry 3D spatial check (no renderer window required). Detects object overlaps/interpenetrations vs room containments, camera framing/occlusion for the shot or temporary camera, and character eye-line angles/occlusion with recommendedYaw and recommendedHeadPitch. Use precision=\"bounds\" (default) for fast AABB screening or precision=\"mesh\" for BVH triangle-mesh verification that eliminates false overlaps on concave architecture (such as roof eaves or doorways) and reports exact mesh clearance.",
     parameters: Type.Object({
       sceneId: id,
       shotId: Type.Optional(id),
       frame: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Fraction (0..1) of the shot to evaluate cameraTrack and objectTracks. Defaults to 0." })),
+      precision: Type.Optional(Type.Union([Type.Literal("bounds"), Type.Literal("mesh")], {
+        description: "Detection precision: \"bounds\" (fast real-GLB AABB bounds, default) or \"mesh\" (BVH triangle-mesh intersection, clearance distance, and ray-triangle occlusion).",
+      })),
       camera: Type.Optional(Type.Object(stageCameraPoseInput.properties, {
         ...exact, description: "Optional temporary camera pose to evaluate framing and occlusion instead of the shot camera.",
       })),
@@ -90,18 +93,26 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
       const shot = input.shotId ? document.shots.find(({ id }) => id === input.shotId) : undefined;
       if (input.shotId && (!shot || shot.sceneId !== scene.id)) throw new FilmError(`Shot ${input.shotId} does not belong to this scene.`, 404);
       const fraction = input.frame ?? 0;
+      const precision = input.precision ?? "bounds";
       const composed = shot
         ? composeShotStageAt(scene.stage, shot.objectOverrides, shot.objectTracks, fraction)
         : scene.stage;
       const camera = input.camera
         ?? (shot?.cameraTrack?.length ? sampleStageCamera(shot.cameraTrack, fraction) : scene.stage.overview);
-      const modelBoundsByPath = await film.resolveStageModelBounds(projectId, composed, signal);
+      const modelGeometriesByPath = precision === "mesh"
+        ? await film.resolveStageModelGeometries(projectId, composed, signal)
+        : undefined;
+      const modelBoundsByPath = precision === "bounds"
+        ? await film.resolveStageModelBounds(projectId, composed, signal)
+        : undefined;
       const inspection = inspectStageSpatial(composed, {
+        precision,
         camera,
         focusObjectIds: input.focusObjectIds,
         sightlinePairs,
         overlapToleranceMeters: input.overlapToleranceMeters,
-        modelBoundsByPath,
+        ...(modelBoundsByPath ? { modelBoundsByPath } : {}),
+        ...(modelGeometriesByPath ? { modelGeometriesByPath } : {}),
       });
       return {
         content: [text({
