@@ -75,11 +75,15 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
         ...exact, description: "Optional temporary camera pose to evaluate framing and occlusion instead of the shot camera.",
       })),
       focusObjectIds: Type.Optional(Type.Array(id, { maxItems: FILM_STAGE_MAX_OBJECTS, uniqueItems: true })),
-      sightlinePairs: Type.Optional(Type.Array(Type.Tuple([id, id]), { maxItems: 30, description: "Explicit [fromObjectId, toObjectId] sightline pairs to check. Defaults to all visible person pairs." })),
+      sightlinePairs: Type.Optional(Type.Array(Type.Array(id, { minItems: 2, maxItems: 2 }), { maxItems: 30, description: "Explicit [fromObjectId, toObjectId] sightline pairs to check. Defaults to all visible person pairs." })),
       overlapToleranceMeters: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Minimum penetration depth in meters to flag as an overlap. Defaults to 0.02." })),
     }, exact),
     execute: async (_callId, input) => {
       if (input.camera && !isStageCameraPose(input.camera)) throw new FilmError("Choose a camera position and a different look-at target.");
+      const sightlinePairs = input.sightlinePairs?.map((pair): readonly [string, string] => {
+        if (pair.length !== 2) throw new FilmError("Each sightlinePairs entry must contain exactly [fromObjectId, toObjectId].");
+        return [pair[0]!, pair[1]!];
+      });
       const document = await film.read(projectId);
       const scene = document.scenes.find(({ id }) => id === input.sceneId);
       if (!scene?.stage?.objects.length) throw new FilmError("Choose a scene with a saved 3D stage.", 404);
@@ -94,7 +98,7 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
       const inspection = inspectStageSpatial(composed, {
         camera,
         focusObjectIds: input.focusObjectIds,
-        sightlinePairs: input.sightlinePairs,
+        sightlinePairs,
         overlapToleranceMeters: input.overlapToleranceMeters,
       });
       return {

@@ -1148,6 +1148,14 @@ describe("film projects", () => {
     expect(aToB.angleErrorDegrees).toBeLessThan(10);
     expect(bToA.lookingAtTarget).toBe(false);
 
+    // Explicit sightlinePairs uses fixed-length string arrays (compatible with Codex CLI dynamic tool schemas).
+    const explicitPair = await callTool<{ sightlines: Array<{ from: { objectId: string }; to: { objectId: string } }> }>("inspect_stage_spatial", {
+      sceneId: "scene-one",
+      sightlinePairs: [["actor-a", "crate"]],
+    });
+    expect(explicitPair.sightlines).toHaveLength(1);
+    expect(explicitPair.sightlines[0]).toMatchObject({ from: { objectId: "actor-a" }, to: { objectId: "crate" } });
+
     // render_previs_preview and export_previs_clip both forward objectTracks.
     await callTool("render_previs_preview", { sceneId: "scene-one", shotIds: ["shot-one"], views: ["shot"], frame: 0.5 });
     expect(renderMock.mock.calls.at(-1)?.[0]).toMatchObject({

@@ -6,6 +6,11 @@ import { ToolBridge } from "../src/daemon/agent-runtimes/tool-bridge.js";
 import { appendSystemPromptForProject } from "../src/daemon/agent-prompts.js";
 import { readProjectPlugins } from "../src/daemon/project-plugin-index.js";
 import { createBrowserUseTool } from "../src/daemon/browser-tools.js";
+import { createCanvasAgentTools } from "../src/daemon/canvas-agent-tools.js";
+import { createEditorControlTools } from "../src/daemon/editor-control.js";
+import { createFilmAgentTools } from "../src/daemon/film-agent-tools.js";
+import { createFilmStageTools } from "../src/daemon/film-stage-tools.js";
+import { createProjectPanelTools } from "../src/daemon/project-panel-tools.js";
 import { indexPluginPackage } from "../src/daemon/plugin-index.js";
 import { TEST_GLB } from "./model3d-fixture.js";
 import { mkdir, mkdtemp, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
@@ -757,5 +762,65 @@ describe("asset_search", () => {
     const output = await tool.execute("search", { source: icons.id, query: "sword" }, signal, undefined, {} as never);
     expect(searchAssets).toHaveBeenCalledWith({ source: icons.id, query: "sword" }, signal);
     expect(output.content).toEqual([{ type: "text", text: "Asset sources to search with source:" }]);
+  });
+
+  it("emits Codex-compatible JSON Schemas without tuple arrays across all built-in tools", () => {
+    const dummyProject: ProjectState = {
+      id: "schema-check",
+      name: "Schema Check",
+      type: "film",
+      workspacePath: process.cwd(),
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      preview: { status: "stopped" },
+    };
+    const dummy = {
+      available: true,
+      searchModels: async () => ({ items: [] }),
+      searchTemplates: async () => ({ items: [] }),
+    } as never;
+    const bridge = new ToolBridge([
+      ...createAgentTools(dummyProject, dummy, dummy, dummy, dummy, dummy, dummy, dummy, dummy, dummy, dummy, dummy, dummy),
+      ...createFilmAgentTools(dummyProject.id, dummy, dummyProject.workspacePath),
+      ...createFilmStageTools(dummyProject.id, dummy, dummy, async () => ({ images: [] })),
+      ...createCanvasAgentTools(dummyProject.id, dummy, dummy),
+      ...createProjectPanelTools(dummyProject, dummy, dummy),
+      ...createEditorControlTools(dummyProject.id, dummy),
+      createBrowserUseTool(dummyProject.id, dummy, dummyProject.workspacePath),
+    ]);
+    const problems: string[] = [];
+    const inspectNode = (toolName: string, node: unknown, location: string) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        node.forEach((item, index) => inspectNode(toolName, item, `${location}[${index}]`));
+        return;
+      }
+      const record = node as Record<string, unknown>;
+      if ("type" in record && typeof record.type !== "string") {
+        problems.push(`${toolName} ${location}: non-string type`);
+      }
+      if (record.type === "array") {
+        if (!record.items || Array.isArray(record.items)) {
+          problems.push(`${toolName} ${location}: array items must be a single schema object`);
+        }
+      }
+      if ("prefixItems" in record || "additionalItems" in record) {
+        problems.push(`${toolName} ${location}: tuple schema keywords are unsupported by Codex CLI`);
+      }
+      for (const [key, value] of Object.entries(record)) {
+        if (key === "properties" && value && typeof value === "object") {
+          for (const [prop, schema] of Object.entries(value as Record<string, unknown>)) {
+            inspectNode(toolName, schema, `${location}.${prop}`);
+          }
+        } else if (key === "items" || key === "anyOf" || key === "oneOf" || key === "allOf") {
+          inspectNode(toolName, value, `${location}.${key}`);
+        }
+      }
+    };
+    const listed = bridge.list("all");
+    expect(listed.length).toBeGreaterThan(50);
+    for (const tool of listed) {
+      inspectNode(tool.name, tool.inputSchema, "$");
+    }
+    expect(problems).toEqual([]);
   });
 });
