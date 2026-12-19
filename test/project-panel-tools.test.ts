@@ -366,6 +366,13 @@ describe("editor control MCP tools", () => {
     control.answer("proj-1", closePlayReq.request, { result: { playback: { active: false, playing: false, totalShots: 1, currentTimeSeconds: 0, durationSeconds: 0 } } });
     expect(JSON.parse(((await closePlayPromise).content[0] as { text: string }).text)).toMatchObject({ playback: { active: false } });
 
+    const reloadCanvasPromise = exec("reload_canvas_board", { boardId: "board-2" });
+    const reloadCanvasReq = published.at(-1)!.data as { request: string; command: { command: string; boardId?: string } };
+    expect(reloadCanvasReq.command).toEqual({ command: "reload_canvas_board", boardId: "board-2" });
+    control.answer("proj-1", reloadCanvasReq.request, { started: true });
+    control.answer("proj-1", reloadCanvasReq.request, { result: { panel: "canvas", canvas: { activeBoardId: "board-2", loadStatus: "ready", selectedNodeIds: [] } } });
+    expect(JSON.parse(((await reloadCanvasPromise).content[0] as { text: string }).text)).toMatchObject({ canvas: { activeBoardId: "board-2", loadStatus: "ready" } });
+
     // Multi-window decline + desktop claim for capture_editor_panel returns both metadata and image block.
     const capturePromise = exec("capture_editor_panel", { panel: "stage", keepOpen: true });
     const captureReq = published.at(-1)!.data as { request: string; command: { command: string; panel: string; keepOpen?: boolean } };

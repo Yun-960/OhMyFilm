@@ -74,6 +74,10 @@ export type EditorControlCommand =
       command: "minimize_window";
     }
   | {
+      command: "reload_canvas_board";
+      boardId?: string;
+    }
+  | {
       command: "control_playback";
       action: EditorPlaybackAction;
       shotId?: string;
@@ -119,6 +123,8 @@ export interface EditorStateSnapshot {
   canvas?: {
     activeBoardId?: string;
     activeBoardName?: string;
+    loadStatus?: "loading" | "ready" | "error";
+    loadError?: string;
     selectedNodeIds: string[];
     openDocumentId?: string;
     openTableId?: string;

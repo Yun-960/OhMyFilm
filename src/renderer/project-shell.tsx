@@ -1799,6 +1799,12 @@ export function ProjectShell({
           const codeState = await ctrl.select({ path: command.path, line: command.line });
           outcome = { result: { panel: targetPanel, code: codeState } };
         }
+      } else if (command.command === "reload_canvas_board") {
+        const canvasPanel = ensurePanelOffered("canvas");
+        if (!latestLayout.current.visible.includes(canvasPanel)) revealPanel(canvasPanel);
+        const ctrl = await waitUntil(() => canvasController.current, 6_000, "Canvas workspace");
+        const canvas = await ctrl.reloadBoard(command.boardId);
+        outcome = { result: { panel: canvasPanel, canvas } };
       } else if (command.command === "control_playback") {
         const filmPanel = ensurePanelOffered("film");
         if (!latestLayout.current.visible.includes(filmPanel)) revealPanel(filmPanel);

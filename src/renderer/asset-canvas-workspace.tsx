@@ -260,10 +260,13 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   const projectId = project.id;
   const [writeVersion] = useState(() => workspaceVersion(projectId));
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
+  const phaseRef = useRef<"loading" | "ready" | "error">(phase);
   // "action" reports a failed action; a finished one shows its result on the board instead.
   const [saveError, setSaveError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
+  const loadErrorRef = useRef<string | undefined>(loadError);
+  const loadWaiters = useRef<Array<(outcome: { status: "ready" } | { status: "error"; error?: string }) => void>>([]);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const closing = useDesktopClosing();
   const [resolving, setResolving] = useState(false);
@@ -422,19 +425,28 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
 
   useEffect(() => {
     let disposed = false;
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    phaseRef.current = "loading";
+    loadErrorRef.current = undefined;
     setPhase("loading");
     setLoadError(undefined);
     onSyncFailedChange?.(false);
     resetHistory();
     setCanvasContextMenu(undefined);
     const emptyCatalog = { models: [], providers: [], defaultModel: undefined, backgroundRemovalModels: [] };
-    void Promise.all([storage.load(), listImageModelCatalog().catch(() => emptyCatalog), listVideoModelCatalog().catch(() => emptyCatalog), listModel3DCatalog().catch(() => emptyCatalog), listModel3DOperations().catch(() => [])]).then(([story, imageCatalog, videoCatalog, model3DCatalog, operationModels]) => {
+    const settleWaiters = (outcome: { status: "ready" } | { status: "error"; error?: string }) => {
+      const pending = loadWaiters.current.splice(0);
+      for (const resolve of pending) resolve(outcome);
+    };
+    void Promise.all([storage.load(loadAttempt > 0), listImageModelCatalog().catch(() => emptyCatalog), listVideoModelCatalog().catch(() => emptyCatalog), listModel3DCatalog().catch(() => emptyCatalog), listModel3DOperations().catch(() => [])]).then(([story, imageCatalog, videoCatalog, model3DCatalog, operationModels]) => {
       const models = imageCatalog.models;
       const loadedVideoModels = videoCatalog.models;
       if (disposed) return;
       setViewport(story.viewport);
-      const loadedNodes = orderedCanvasNodes(story.nodes).map((node) => toFlowNode(node, models, loadedVideoModels));
-      setNodes(loadedNodes.map((node) => ({ ...node, selected: false })));
+      const loadedNodes = orderedCanvasNodes(story.nodes)
+        .map((node) => ({ ...toFlowNode(node, models, loadedVideoModels), selected: false }));
+      nodesRef.current = loadedNodes;
+      setNodes(loadedNodes);
       setEditorLayout(story.editorLayout);
       setEdges(story.edges);
       queuedCanvas.current = undefined;
@@ -459,11 +471,22 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       }).catch(() => undefined);
       setSaveError(undefined);
       setActionNotice(undefined);
+      const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+      if (elapsed >= 3_000) {
+        console.warn(`[canvas] slow board load (${Math.round(elapsed)}ms): ${storage.boardId}`);
+      }
+      phaseRef.current = "ready";
+      loadErrorRef.current = undefined;
       setPhase("ready");
+      settleWaiters({ status: "ready" });
     }).catch((error) => {
       if (disposed) return;
-      setLoadError(errorMessage(error));
+      const message = errorMessage(error);
+      phaseRef.current = "error";
+      loadErrorRef.current = message;
+      setLoadError(message);
       setPhase("error");
+      settleWaiters({ status: "error", error: message });
     });
     return () => { disposed = true; };
   }, [projectId, storage, loadAttempt]);
@@ -811,15 +834,45 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       const existing = new Set(nodesRef.current.map((node) => node.id));
       const selectedNodeIds = [...wanted].filter((id) => existing.has(id));
       const missingNodeIds = [...wanted].filter((id) => !existing.has(id));
-      setNodes((current) => current.map((node) => ({ ...node, selected: wanted.has(node.id) })));
+      const nextNodes = nodesRef.current.map((node) => ({ ...node, selected: wanted.has(node.id) }));
+      nodesRef.current = nextNodes;
+      setNodes(nextNodes);
       setMarqueeSelectedIds(new Set());
       return { selectedNodeIds, missingNodeIds };
     };
     const controller: CanvasBoardController = {
       boardId: storage.boardId,
+      getStatus() {
+        return {
+          status: phaseRef.current,
+          ...(loadErrorRef.current ? { error: loadErrorRef.current } : {}),
+        };
+      },
+      async reload() {
+        phaseRef.current = "loading";
+        loadErrorRef.current = undefined;
+        const outcome = await new Promise<{ status: "ready" } | { status: "error"; error?: string }>((resolve) => {
+          const timer = window.setTimeout(() => {
+            const idx = loadWaiters.current.indexOf(onSettled);
+            if (idx >= 0) loadWaiters.current.splice(idx, 1);
+            resolve({ status: "error", error: t("canvas.timeout") });
+          }, 15_000);
+          const onSettled = (result: { status: "ready" } | { status: "error"; error?: string }) => {
+            window.clearTimeout(timer);
+            resolve(result);
+          };
+          loadWaiters.current.push(onSettled);
+          setLoadAttempt((value) => value + 1);
+        });
+        if (outcome.status === "error") {
+          throw new Error(outcome.error ?? `Canvas board "${storage.boardId}" failed to reload.`);
+        }
+      },
       getState() {
         const vp = flowInstance.current?.getViewport() ?? editorLayoutRef.current.viewport;
         return {
+          loadStatus: phaseRef.current,
+          ...(loadErrorRef.current ? { loadError: loadErrorRef.current } : {}),
           selectedNodeIds: nodesRef.current.filter((node) => node.selected).map((node) => node.id),
           ...(vp ? { viewport: { x: Math.round(vp.x), y: Math.round(vp.y), zoom: Math.round(vp.zoom * 1000) / 1000 } } : {}),
         };

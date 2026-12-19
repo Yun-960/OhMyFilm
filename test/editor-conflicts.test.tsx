@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import path from "node:path";
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Node } from "@xyflow/react";
@@ -29,7 +29,7 @@ const api = {
   model3DOperations: vi.fn(),
   animationActions: vi.fn(),
   balance: vi.fn(),
-  getBoard: vi.fn<() => Promise<CanvasBoardDetail>>(),
+  getBoard: vi.fn<(projectId?: string, boardId?: string) => Promise<CanvasBoardDetail>>(),
   getWorkspace: vi.fn<() => Promise<CanvasWorkspaceDetail>>(),
   getTable: vi.fn<(projectId: string, tableId: string) => Promise<CanvasTableDetail>>(),
   saveDocument: vi.fn<(projectId: string, detail: CanvasDocumentDetail, id?: string) => Promise<CanvasDocumentDetail>>(),
@@ -668,4 +668,85 @@ it("keeps the Agent version when the canvas changes the same field during a save
   expect(
     JSON.parse(localStorage.getItem("canvas-board:p:b")!).local.nodes[0].title,
   ).toBe("Local title");
+});
+
+it("waits for target board load on cross-board select, reports load errors separately, and recovers via reloadBoard", async () => {
+  vi.useRealTimers();
+  const board2: CanvasBoardDetail = {
+    revision: "b2-0",
+    board: {
+      ...createAssetCanvasDocument(),
+      id: "b2",
+      nodes: [
+        { id: "n2-a", type: "text", title: "Shot 1", position: { x: 0, y: 0 }, data: { text: "A", instruction: "" } },
+        { id: "n2-b", type: "text", title: "Shot 2", position: { x: 200, y: 0 }, data: { text: "B", instruction: "" } },
+        { id: "n2-c", type: "text", title: "Shot 3", position: { x: 400, y: 0 }, data: { text: "C", instruction: "" } },
+      ],
+      editorLayout: {
+        version: 1,
+        nodes: { "n2-a": { x: 0, y: 0 }, "n2-b": { x: 200, y: 0 }, "n2-c": { x: 400, y: 0 } },
+        viewport: { x: 0, y: 0, zoom: 1 },
+        view: "canvas",
+      },
+    },
+  };
+  workspaceDisk.boards = [{ id: "b", name: "Main" }, { id: "b2", name: "Scene 2" }];
+  let resolveBoard2!: (detail: CanvasBoardDetail) => void;
+  let board2Deferred = true;
+  let failBoard2 = false;
+  let board2Calls = 0;
+  api.getBoard.mockImplementation(async (_projectId?: string, boardId?: string) => {
+    if (boardId === "b2") {
+      board2Calls += 1;
+      if (board2Deferred) {
+        board2Deferred = false;
+        return new Promise<CanvasBoardDetail>((resolve) => { resolveBoard2 = resolve; });
+      }
+      if (failBoard2) {
+        throw new Error("Local canvas service timed out");
+      }
+      return structuredClone(board2);
+    }
+    return structuredClone(boardDisk);
+  });
+
+  let canvasCtrl: Parameters<NonNullable<ComponentProps<typeof CanvasWorkspace>["onControllerReady"]>>[0];
+  await act(async () => root.render(
+    <CanvasWorkspace
+      project={{ id: "p", type: "asset-canvas" } as ProjectState}
+      onControllerReady={(ctrl) => { canvasCtrl = ctrl; }}
+    />,
+  ));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+  expect(canvasCtrl?.getState()).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+
+  // Switch from board "b" -> "b2" and select all 3 nodes while board "b2" is still loading asynchronously.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const selectPromise = canvasCtrl!.select({ boardId: "b2", nodeIds: ["n2-a", "n2-b", "n2-c"] });
+  // Wait briefly so board "b2" mounts in "loading" phase, then resolve its async fetch.
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(board2Calls).toBe(1);
+  resolveBoard2(structuredClone(board2));
+  const selected = await selectPromise;
+  expect(selected.missingNodeIds).toBeUndefined();
+  expect(selected.canvas).toMatchObject({
+    activeBoardId: "b2",
+    loadStatus: "ready",
+    selectedNodeIds: ["n2-a", "n2-b", "n2-c"],
+  });
+
+  // Trigger a failing reload -> select must report a load error, NOT missingNodeIds.
+  failBoard2 = true;
+  await expect(canvasCtrl!.reloadBoard("b2")).rejects.toThrow(/timed out/i);
+  expect(canvasCtrl!.getState()).toMatchObject({ activeBoardId: "b2", loadStatus: "error" });
+  await expect(canvasCtrl!.select({ boardId: "b2", nodeIds: ["n2-a"] })).rejects.toThrow(/failed to load/i);
+
+  // Calling reloadBoard recovers cleanly once the backend responds.
+  failBoard2 = false;
+  const recovered = await canvasCtrl!.reloadBoard("b2");
+  expect(recovered).toMatchObject({ activeBoardId: "b2", loadStatus: "ready" });
+  const afterRecover = await canvasCtrl!.select({ boardId: "b2", nodeIds: ["n2-a", "n2-c"] });
+  expect(afterRecover.missingNodeIds).toBeUndefined();
+  expect(afterRecover.canvas?.selectedNodeIds).toEqual(["n2-a", "n2-c"]);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });

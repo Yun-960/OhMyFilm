@@ -646,6 +646,7 @@ it("serves the public contract from the daemon without the app token", async () 
     "control_playback",
     "restore_editor_window",
     "minimize_editor_window",
+    "reload_canvas_board",
   ]);
 
   const created = await app.inject({

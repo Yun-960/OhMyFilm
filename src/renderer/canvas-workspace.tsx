@@ -109,36 +109,68 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
   useEffect(() => { setSelectedNodes([]); }, [activeId]);
   useEffect(() => { setBoardConflict(undefined); }, [project.id, activeId]);
   useEffect(() => () => onContextChange?.(undefined), [onContextChange]);
-  const latestCanvas = useRef({ activeId, boardName, selectedNodes, documentView, expandedTable, workspace });
-  latestCanvas.current = { activeId, boardName, selectedNodes, documentView, expandedTable, workspace };
+  const latestCanvas = useRef({ activeId, boardName, selectedNodes, documentView, expandedTable, workspace, workspaceLoadError: docs.loadError });
+  latestCanvas.current = { activeId, boardName, selectedNodes, documentView, expandedTable, workspace, workspaceLoadError: docs.loadError };
   useEffect(() => {
     if (!onControllerReady) return;
     const readState = () => {
       const current = latestCanvas.current;
       const boardState = boardController.current?.getState();
+      const loadStatus = boardState?.loadStatus ?? (current.workspaceLoadError && !current.workspace ? "error" : "loading");
+      const loadError = boardState?.loadError ?? (!current.workspace ? current.workspaceLoadError : undefined);
       return {
         ...(current.activeId ? { activeBoardId: current.activeId } : {}),
         ...(current.boardName ? { activeBoardName: current.boardName } : {}),
+        loadStatus,
+        ...(loadError ? { loadError } : {}),
         selectedNodeIds: boardState?.selectedNodeIds ?? current.selectedNodes.map((node) => node.id),
         ...(current.documentView ? { openDocumentId: current.documentView.id } : {}),
         ...(current.expandedTable ? { openTableId: current.expandedTable.id } : {}),
         ...(boardState?.viewport ? { viewport: boardState.viewport } : {}),
       };
     };
-    const ensureBoard = async (boardId?: string) => {
-      const current = latestCanvas.current;
-      const targetBoardId = boardId ?? current.activeId;
-      if (boardId && boardId !== current.activeId) {
-        if (!current.workspace?.boards.some((board) => board.id === boardId)) {
-          throw new Error(`Canvas board not found: ${boardId}`);
+    const waitForWorkspace = async () => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const current = latestCanvas.current;
+        if (current.workspace) return current.workspace;
+        if (current.workspaceLoadError) {
+          throw new Error(`Canvas workspace failed to load: ${current.workspaceLoadError}`);
         }
-        await flush();
-        setActiveId(boardId);
+        await new Promise((resolve) => setTimeout(resolve, 40));
       }
-      const deadline = Date.now() + 5_000;
+      throw new Error("Canvas workspace did not finish loading in time.");
+    };
+    const waitForBoardController = async (targetBoardId?: string) => {
+      const deadline = Date.now() + 12_000;
       while (Date.now() < deadline) {
         const ctrl = boardController.current;
         if (ctrl && (!targetBoardId || ctrl.boardId === targetBoardId)) return ctrl;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      throw new Error("Canvas board editor did not finish mounting in time.");
+    };
+    const ensureBoard = async (boardId?: string) => {
+      const ws = await waitForWorkspace();
+      const current = latestCanvas.current;
+      const targetBoardId = boardId ?? current.activeId ?? ws.boards[0]?.id;
+      if (boardId && boardId !== current.activeId) {
+        if (!ws.boards.some((board) => board.id === boardId)) {
+          throw new Error(`Canvas board not found: ${boardId}`);
+        }
+        try { await flush(); } catch { /* Allow switching away from a board that failed to load. */ }
+        setActiveId(boardId);
+      }
+      const deadline = Date.now() + 12_000;
+      while (Date.now() < deadline) {
+        const ctrl = boardController.current;
+        if (ctrl && (!targetBoardId || ctrl.boardId === targetBoardId)) {
+          const status = ctrl.getStatus();
+          if (status.status === "ready") return ctrl;
+          if (status.status === "error") {
+            throw new Error(`Canvas board "${ctrl.boardId}" failed to load: ${status.error ?? "unknown error"}`);
+          }
+        }
         await new Promise((resolve) => setTimeout(resolve, 40));
       }
       throw new Error("Canvas board editor did not finish loading in time.");
@@ -163,6 +195,24 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
           canvas: readState(),
           ...(outcome.missingNodeIds.length ? { missingNodeIds: outcome.missingNodeIds } : {}),
         };
+      },
+      async reloadBoard(boardId) {
+        if (!latestCanvas.current.workspace || latestCanvas.current.workspaceLoadError) {
+          await docsRef.current.refresh();
+        }
+        const ws = await waitForWorkspace();
+        const targetBoardId = boardId ?? latestCanvas.current.activeId ?? ws.boards[0]?.id;
+        if (targetBoardId && !ws.boards.some((board) => board.id === targetBoardId)) {
+          throw new Error(`Canvas board not found: ${targetBoardId}`);
+        }
+        if (targetBoardId && targetBoardId !== latestCanvas.current.activeId) {
+          try { await flush(); } catch { /* Allow switching away from a failed board during reload. */ }
+          setActiveId(targetBoardId);
+        }
+        const ctrl = await waitForBoardController(targetBoardId);
+        await ctrl.reload();
+        await nextPaint();
+        return readState();
       },
     });
     return () => onControllerReady(undefined);

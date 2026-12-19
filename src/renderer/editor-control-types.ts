@@ -49,7 +49,14 @@ export interface FilmEditorController {
 
 export interface CanvasBoardController {
   readonly boardId: string;
+  getStatus(): {
+    status: "loading" | "ready" | "error";
+    error?: string;
+  };
+  reload(): Promise<void>;
   getState(): {
+    loadStatus: "loading" | "ready" | "error";
+    loadError?: string;
     selectedNodeIds: string[];
     viewport?: { x: number; y: number; zoom: number };
   };
@@ -80,6 +87,7 @@ export interface CanvasEditorController {
     canvas: EditorStateSnapshot["canvas"];
     missingNodeIds?: string[];
   }>;
+  reloadBoard(boardId?: string): Promise<EditorStateSnapshot["canvas"]>;
 }
 
 export interface AssetsEditorControlInput {

@@ -59,12 +59,44 @@ export const getCanvasTable = (id: string, tableId: string): Promise<CanvasTable
 export const saveCanvasTable = (id: string, detail: CanvasTableDetail, version?: string): Promise<CanvasTableDetail> => canvasRequest(`${base(id)}/tables/${encodeURIComponent(detail.table.id)}`, { method: "PUT", body: JSON.stringify(detail), workspaceVersion: version });
 export const generateCanvasTable = (id: string, tableId: string, input: CanvasTableGenerationRequest, version?: string): Promise<CanvasTableGenerationResponse> => request(`${base(id)}/tables/${encodeURIComponent(tableId)}/generate`, { method: "POST", body: JSON.stringify(input), workspaceVersion: version });
 
-// Local canvas I/O should settle before the desktop close handshake expires.
-async function canvasRequest<T>(path: string, init: WorkspaceRequestInit = {}): Promise<T> {
-  const signal = AbortSignal.timeout(10_000);
-  try { return await request<T>(path, { ...init, signal }); }
-  catch (cause) {
-    if (signal.aborted) throw new Error(t("canvas.timeout"));
-    throw cause;
+const CANVAS_REQUEST_TIMEOUT_MS = 10_000;
+const CANVAS_SLOW_REQUEST_LOG_MS = 3_000;
+
+function isRetriableCanvasError(cause: unknown, timedOut: boolean): boolean {
+  if (timedOut) return true;
+  if (cause && typeof cause === "object" && "status" in cause && typeof (cause as { status?: unknown }).status === "number") {
+    const status = (cause as { status: number }).status;
+    return status >= 500 || status === 408;
   }
+  return true;
+}
+
+// Local canvas I/O should settle before the desktop close handshake expires.
+// Idempotent GET reads retry once after a transient timeout so temporary daemon congestion recovers automatically.
+async function canvasRequest<T>(path: string, init: WorkspaceRequestInit = {}): Promise<T> {
+  const isRead = !init.method || init.method.toUpperCase() === "GET";
+  const maxAttempts = isRead ? 2 : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const signal = AbortSignal.timeout(CANVAS_REQUEST_TIMEOUT_MS);
+    try {
+      const result = await request<T>(path, { ...init, signal });
+      const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+      if (elapsed >= CANVAS_SLOW_REQUEST_LOG_MS) {
+        console.warn(`[canvas] slow request (${Math.round(elapsed)}ms, attempt ${attempt}): ${path}`);
+      }
+      return result;
+    } catch (cause) {
+      const timedOut = signal.aborted;
+      const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+      if (isRead && attempt < maxAttempts && isRetriableCanvasError(cause, timedOut)) {
+        console.warn(`[canvas] retrying read after ${Math.round(elapsed)}ms (${timedOut ? "timeout" : "error"}): ${path}`);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      if (timedOut) throw new Error(t("canvas.timeout"));
+      throw cause;
+    }
+  }
+  throw new Error(t("canvas.timeout"));
 }

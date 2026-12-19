@@ -127,6 +127,7 @@ export const EXTERNAL_PROJECT_TOOLS = [
   "control_playback",
   "restore_editor_window",
   "minimize_editor_window",
+  "reload_canvas_board",
   "browser_use",
   "panel_screenshot",
   "web_fetch",
@@ -181,7 +182,7 @@ const INSTRUCTIONS = [
   "Use get_canvas_workspace and get_canvas_board before editing a board. Use patch_canvas_board for incremental node/edge edits, layout_canvas_board for automatic graph layout, or save_canvas_board for full saves with the current revision. Use list_project_media, inspect_project_media, query_media_references, list_unused_media, find_duplicate_media, batch_manage_media and replace_media_references for Assets, and read_project_file (with line ranges), patch_project_file and search_project_files for Code. Open the selected project in the desktop app to operate tabs with browser_use (including wait_for, drag, and workspace-file upload).",
   "In 3D previs, person stand-ins support articulated pose presets, headYaw/headPitch, and automatic lookAt orientation in edit_stage_objects, set_shot_object_overrides, and set_shot_object_tracks (animated blocking keyframes). Call inspect_stage_spatial to check collisions, camera framing/occlusion, and character sightlines without needing a renderer window.",
   "Use inspect_film_video for source duration, dimensions and fps, then trim_film_video, crop_film_video, join_film_clips (supporting custom or \"source\" fps and audioTracks), mix_film_audio (lossless video copy with multi-track audio mixing), resize_film_video, mask_film_video_regions and the frame tools for video edits. Use update_film_shot and set_film_audio_tracks for targeted Film updates.",
-  "When the selected project is open in the desktop app, use get_editor_state to inspect windowMinimized/windowVisible/documentVisibilityState, active panel, selected shot/nodes/files and playback position; restore_editor_window and minimize_editor_window to manage window visibility; switch_panel, select_editor_items, focus_editor_item and control_playback (including close) to collaborate in the live UI; and capture_editor_panel to inspect any built-in panel visually.",
+  "When the selected project is open in the desktop app, use get_editor_state to inspect windowMinimized/windowVisible/documentVisibilityState, active panel, selected shot/nodes/files, canvas loadStatus/loadError and playback position; restore_editor_window and minimize_editor_window to manage window visibility; reload_canvas_board to recover a timed-out or stale Canvas board; switch_panel, select_editor_items, focus_editor_item and control_playback (including close) to collaborate in the live UI; and capture_editor_panel to inspect any built-in panel visually.",
   "Generated files are saved in the project workspace; results name each file's workspace-relative path. Read them with your own file tools.",
 ].join("\n");
 

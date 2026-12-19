@@ -338,5 +338,23 @@ export function createEditorControlTools(
         return jsonResult(outcome.result);
       },
     }),
+    defineTool({
+      name: "reload_canvas_board",
+      label: "Reload Canvas board",
+      description:
+        "Reload the active (or specified) Canvas board in the live editor UI, recovering from transient load timeouts or refreshing disk state, and wait until the board is ready.",
+      parameters: Type.Object({
+        boardId: Type.Optional(shortId),
+      }, exact),
+      executionMode: "sequential",
+      execute: async (_id, { boardId }, signal) => {
+        const outcome = await editor.run(
+          projectId,
+          { command: "reload_canvas_board", ...(boardId !== undefined ? { boardId } : {}) },
+          signal,
+        );
+        return jsonResult(outcome.result);
+      },
+    }),
   ];
 }

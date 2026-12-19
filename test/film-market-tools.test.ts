@@ -363,6 +363,179 @@ describe("Toonflow marketplace film tools", () => {
       expect(means[item.framesPerClip * 2 - 1]).toBeGreaterThan(200);
     }
   }), 90_000);
+
+  it("preserves full duration and tail audio/video on VFR sources without truncating to packetCount/fps", async () => withWorkspace(async (project, media) => {
+    const dir = project.workspacePath;
+    const ffmpeg = ffmpegExecutable();
+    const tools = createFilmEditTools(project, media);
+    // Construct a true 6.000s VFR video: 3s @ 30fps black (90 frames), 2s @ 15fps black (30 frames),
+    // and 1s @ 15fps white (15 frames) -> 135 packets over 6.000s, with a loud 1kHz beep in [5.2s..5.8s].
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=64x36:r=30:d=3",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      path.join(dir, "vfr-a.mp4"),
+    ]);
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=64x36:r=15:d=2",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      path.join(dir, "vfr-b.mp4"),
+    ]);
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi", "-i", "color=c=white:s=64x36:r=15:d=1",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      path.join(dir, "vfr-c.mp4"),
+    ]);
+    await writeFile(path.join(dir, "vfr.ffconcat"), "ffconcat version 1.0\nfile 'vfr-a.mp4'\nfile 'vfr-b.mp4'\nfile 'vfr-c.mp4'\n", "utf8");
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "concat", "-safe", "0", "-i", path.join(dir, "vfr.ffconcat"),
+      "-f", "lavfi", "-i", "aevalsrc=if(between(t\\,5.2\\,5.8)\\,0.7*sin(2*PI*1000*t)\\,0):s=48000:c=stereo:d=6",
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "copy", "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", "128k",
+      path.join(dir, "vfr-6s.mp4"),
+    ]);
+
+    const info = await readFilmVideoInfo(path.join(dir, "vfr-6s.mp4"));
+    expect(info.duration).toBeCloseTo(6.0, 1);
+    expect(info.frameCount).toBe(135);
+
+    for (const targetFps of ["source", 30] as const) {
+      const joined = await call(tools, "join_film_clips", {
+        clips: [{ path: "vfr-6s.mp4" }],
+        fps: targetFps,
+        width: 64,
+        height: 36,
+      });
+      const outPath = (joined.details as { path: string; durationSeconds: number }).path;
+      expect((joined.details as { durationSeconds: number }).durationSeconds).toBeCloseTo(6.0, 1);
+      const outInfo = await readFilmVideoInfo(path.join(dir, outPath));
+      expect(outInfo.duration).toBeCloseTo(6.0, 1);
+      // Verify the white tail frame at 5.5s is preserved.
+      const { stdout: tailPng } = await execute(ffmpeg, [
+        "-loglevel", "error", "-ss", "5.5", "-i", path.join(dir, outPath),
+        "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1",
+      ], { encoding: "buffer" });
+      const px = await sharp(tailPng).extract({ left: 32, top: 18, width: 1, height: 1 }).raw().toBuffer();
+      expect(px[0]).toBeGreaterThan(200);
+      // Verify the audio beep in [5.2s..5.8s] is preserved.
+      const { stdout: pcm } = await execute(ffmpeg, [
+        "-loglevel", "error", "-ss", "5.25", "-t", "0.4", "-i", path.join(dir, outPath),
+        "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1",
+      ], { encoding: "buffer" });
+      const samples = new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
+      let peak = 0;
+      for (let i = 0; i < samples.length; i += 1) peak = Math.max(peak, Math.abs(samples[i]!));
+      expect(peak).toBeGreaterThan(0.3);
+    }
+  }), 90_000);
+
+  it("keeps gapless sample-exact audio and tail markers when joining 7 short fractional-FPS clips", async () => withWorkspace(async (project, media) => {
+    const dir = project.workspacePath;
+    const ffmpeg = ffmpegExecutable();
+    const tools = createFilmEditTools(project, media);
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi",
+      "-i", "aevalsrc=if(lt(t\\,0.015)\\,0.85\\,0):s=48000:c=stereo:d=0.05",
+      path.join(dir, "global-marker.wav"),
+    ]);
+
+    const shortCases = [
+      { label: "2997-23f", rate: "30000/1001", num: 30000, den: 1001, framesPerClip: 23 },
+      { label: "5994-37f", rate: "60000/1001", num: 60000, den: 1001, framesPerClip: 37 },
+    ] as const;
+
+    for (const item of shortCases) {
+      const clipSeconds = (item.framesPerClip * item.den) / item.num;
+      const clipSamples = Math.round(clipSeconds * 48_000);
+      const tailMarkerStart = clipSeconds - 0.012;
+      const clipName = `short-${item.label}.mp4`;
+      await execute(ffmpeg, [
+        "-loglevel", "error",
+        "-f", "lavfi", "-i", `color=c=black:s=64x36:r=${item.rate}`,
+        "-f", "lavfi", "-i", `aevalsrc=if(between(t\\,${tailMarkerStart.toFixed(6)}\\,${(tailMarkerStart + 0.005).toFixed(6)})\\,0.35\\,0):s=48000:c=stereo:d=${(clipSeconds + 0.05).toFixed(6)}`,
+        "-filter_complex", `[0:v:0]trim=end_frame=${item.framesPerClip},setpts=PTS-STARTPTS[v];[1:a:0]atrim=end_sample=${clipSamples},asetpts=N/SR/TB[a]`,
+        "-map", "[v]", "-map", "[a]",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k",
+        path.join(dir, clipName),
+      ]);
+
+      const clip7StartSeconds = (6 * item.framesPerClip * item.den) / item.num;
+      const joined = await call(tools, "join_film_clips", {
+        clips: Array.from({ length: 7 }, () => ({ path: clipName })),
+        fps: "source",
+        width: 64,
+        height: 36,
+        audioTracks: [{ path: "global-marker.wav", startSeconds: clip7StartSeconds, volume: 1 }],
+      });
+      const outPath = (joined.details as { path: string; frameCount: number }).path;
+      expect((joined.details as { frameCount: number }).frameCount).toBe(item.framesPerClip * 7);
+
+      const { stdout: pcmBuf } = await execute(ffmpeg, [
+        "-loglevel", "error", "-i", path.join(dir, outPath),
+        "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1",
+      ], { encoding: "buffer" });
+      const samples = new Float32Array(pcmBuf.buffer, pcmBuf.byteOffset, Math.floor(pcmBuf.byteLength / 4));
+      const expectedTotalSamples = Math.round((7 * item.framesPerClip * item.den * 48_000) / item.num);
+      // Audio length matches full cumulative duration (no ~20ms/clip truncation).
+      expect(samples.length).toBeGreaterThanOrEqual(expectedTotalSamples - 128);
+
+      // Verify the 7th clip's tail marker (10ms before end) is preserved.
+      const tail7Center = Math.round(((6 * item.framesPerClip * item.den) / item.num + tailMarkerStart + 0.0025) * 48_000);
+      let tail7Peak = 0;
+      for (let i = Math.max(0, tail7Center - 240); i < Math.min(samples.length, tail7Center + 240); i += 1) {
+        tail7Peak = Math.max(tail7Peak, Math.abs(samples[i]!));
+      }
+      expect(tail7Peak).toBeGreaterThan(0.15);
+
+      // Verify the global audio track marker (amp 0.85, well above clip 6's 0.35 tail marker) lands right on clip7StartSeconds (< 1ms, NOT +129ms!).
+      const searchStart = Math.max(0, Math.round((clip7StartSeconds - 0.004) * 48_000));
+      const searchEnd = Math.min(samples.length, Math.round((clip7StartSeconds + 0.05) * 48_000));
+      let globalOnset = -1;
+      for (let i = searchStart; i < searchEnd; i += 1) {
+        if (Math.abs(samples[i]!) > 0.55) { globalOnset = i; break; }
+      }
+      expect(globalOnset).toBeGreaterThan(0);
+      expect(Math.abs(globalOnset / 48_000 - clip7StartSeconds)).toBeLessThan(0.001);
+    }
+  }), 90_000);
+
+  it("supports keyframed dynamic pan/follow reframing in crop_film_video", async () => withWorkspace(async (project, media) => {
+    const dir = project.workspacePath;
+    const ffmpeg = ffmpegExecutable();
+    const tools = createFilmEditTools(project, media);
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=128x64:d=1:r=24",
+      "-vf", "drawbox=x=64:y=0:w=64:h=64:color=blue:t=fill",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "split-pan.mp4"),
+    ]);
+
+    const cropped = await call(tools, "crop_film_video", {
+      path: "split-pan.mp4",
+      width: 32,
+      height: 32,
+      keyframes: [
+        { atSeconds: 0, x: 8, y: 16 },
+        { atSeconds: 0.9, x: 88, y: 16 },
+      ],
+      easing: "ease-in-out",
+    });
+    const outPath = (cropped.details as { path: string }).path;
+    const sampleAt = async (ss: string) => {
+      const { stdout: png } = await execute(ffmpeg, [
+        "-loglevel", "error", "-ss", ss, "-i", path.join(dir, outPath),
+        "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1",
+      ], { encoding: "buffer" });
+      return sharp(png).extract({ left: 16, top: 16, width: 1, height: 1 }).raw().toBuffer();
+    };
+    const startPx = await sampleAt("0.04");
+    const endPx = await sampleAt("0.92");
+    expect(startPx[0]).toBeGreaterThan(200);
+    expect(startPx[2]).toBeLessThan(35);
+    expect(endPx[2]).toBeGreaterThan(200);
+    expect(endPx[0]).toBeLessThan(35);
+  }), 60_000);
 });
 
 async function zip(destination: string, contents: Record<string, string>) {

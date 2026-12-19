@@ -11,7 +11,7 @@ import { t } from "./i18n.js";
 export interface CanvasBoardStorage {
   key: string;
   boardId: string;
-  load(): Promise<AssetCanvasDocument>;
+  load(force?: boolean): Promise<AssetCanvasDocument>;
   save(canvas: AssetCanvasDocument): Promise<AssetCanvasDocument>;
   refresh(canvas: AssetCanvasDocument): Promise<AssetCanvasDocument | undefined>;
   reconcile(submitted: AssetCanvasDocument, current: AssetCanvasDocument, saved: AssetCanvasDocument): AssetCanvasDocument;
@@ -73,7 +73,8 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
   return {
     key: `${projectId}:${boardId}`,
     boardId,
-    load: () => {
+    load: (force = false) => {
+      if (force) loading = undefined;
       // Strict Mode and repeated renders must share one initialized storage session.
       loading ??= (async () => {
         base = await getCanvasBoard(projectId, boardId);

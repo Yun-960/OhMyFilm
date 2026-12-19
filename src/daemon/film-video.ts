@@ -15,6 +15,7 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
   fps?: number;
   exactFps?: number;
   frameCount?: number;
+  frameRateIsConstant?: boolean;
 }> {
   signal?.throwIfAborted();
   const input = new Input({ source: new FilePathSource(file), formats: ALL_FORMATS });
@@ -41,6 +42,9 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
     const frameCount = packetStats && Number.isSafeInteger(packetStats.packetCount) && packetStats.packetCount > 0
       ? packetStats.packetCount
       : undefined;
+    const frameRateIsConstant = typeof metrics?.frameRateIsConstant === "boolean"
+      ? metrics.frameRateIsConstant
+      : undefined;
     return {
       duration,
       hasAudio: Boolean(audio),
@@ -49,6 +53,7 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
       ...(fps !== undefined ? { fps } : {}),
       ...(exactFps !== undefined ? { exactFps } : {}),
       ...(frameCount !== undefined ? { frameCount } : {}),
+      ...(frameRateIsConstant !== undefined ? { frameRateIsConstant } : {}),
     };
   } catch (cause) {
     signal?.throwIfAborted();

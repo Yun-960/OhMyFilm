@@ -85,24 +85,62 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "crop_film_video", label: "Crop video frame",
-    description: "Keep a fixed rectangle for the full video and save a new MP4 with its original audio when present. Supply exactly one project-relative path or Canvas assetId. Use inspect_film_video for dimensions. x and y are offsets from the displayed top-left in square pixels after rotation. Use even output width and height and keep the rectangle inside the frame.",
-    parameters: Type.Object({ ...videoInput, x: pixel, y: pixel, width: dimension, height: dimension }, shape),
-    execute: async (_callId, { x, y, width, height, ...input }, cancel) => withMediaTask(async () => {
+    description: "Crop a project video with either a fixed rectangle (x, y, width, height) or smooth keyframed pan/follow reframing (keyframes + width, height, optional easing) and save a new MP4 with its original audio when present. Supply exactly one project-relative path or Canvas assetId. Use inspect_film_video for dimensions. Coordinates are offsets from the displayed top-left in square pixels after rotation. Use even output width and height and keep every rectangle inside the source frame.",
+    parameters: Type.Object({
+      ...videoInput,
+      x: Type.Optional(pixel),
+      y: Type.Optional(pixel),
+      width: dimension,
+      height: dimension,
+      keyframes: Type.Optional(Type.Array(Type.Object({
+        atSeconds: seconds,
+        x: pixel,
+        y: pixel,
+      }, shape), { minItems: 2, maxItems: 32 })),
+      easing: Type.Optional(Type.Union([Type.Literal("linear"), Type.Literal("ease-in-out")])),
+    }, shape),
+    execute: async (_callId, { x, y, width, height, keyframes, easing = "linear", ...input }, cancel) => withMediaTask(async () => {
       if (![width, height].every((size) => Number.isSafeInteger(size) && size >= 16 && size <= 4096 && size % 2 === 0) || width * height > 4096 * 2160) {
         throw new Error("Use even crop dimensions from 16 to 4096 pixels and up to 4096 × 2160 pixels total.");
       }
       const signal = deadline(cancel);
       const source = await videoSource(project.workspacePath, input, signal);
-      if (![x, y].every((offset) => Number.isSafeInteger(offset) && offset >= 0) || x + width > source.width || y + height > source.height) {
-        throw new Error("Choose a crop rectangle within the source frame.");
-      }
       if (source.width * source.height > MAX_MEDIA_TOTAL_PIXELS) throw new Error("The source frame exceeds the 64 megapixel processing limit.");
+
+      let cropFilter: string;
+      let summary: Record<string, unknown>;
+      if (keyframes && keyframes.length > 0) {
+        if (keyframes.length < 2) throw new Error("Supply at least two keyframes for dynamic cropping.");
+        const sorted = [...keyframes].sort((a, b) => a.atSeconds - b.atSeconds);
+        for (let i = 0; i < sorted.length; i += 1) {
+          const kf = sorted[i]!;
+          if (!Number.isFinite(kf.atSeconds) || kf.atSeconds < 0) {
+            throw new Error("Keyframe timestamps must be non-negative numbers.");
+          }
+          if (i > 0 && kf.atSeconds <= sorted[i - 1]!.atSeconds) {
+            throw new Error("Keyframe timestamps must be strictly increasing.");
+          }
+          if (![kf.x, kf.y].every((offset) => Number.isSafeInteger(offset) && offset >= 0) || kf.x + width > source.width || kf.y + height > source.height) {
+            throw new Error(`Keyframe ${i + 1} crop rectangle exceeds the source frame.`);
+          }
+        }
+        const xExpr = buildCropAxisExpression(sorted, "x", source.width - width, easing);
+        const yExpr = buildCropAxisExpression(sorted, "y", source.height - height, easing);
+        cropFilter = `crop=w=${width}:h=${height}:x='${xExpr}':y='${yExpr}':exact=1`;
+        summary = { keyframes: sorted, easing };
+      } else {
+        if (x === undefined || y === undefined || ![x, y].every((offset) => Number.isSafeInteger(offset) && offset >= 0) || x + width > source.width || y + height > source.height) {
+          throw new Error("Choose a crop rectangle within the source frame.");
+        }
+        cropFilter = `crop=w=${width}:h=${height}:x=${x}:y=${y}:exact=1`;
+        summary = { x, y };
+      }
       // FFmpeg applies metadata rotation first. Match the displayed, square-pixel grid used by inspection before cropping.
-      const filters = [`scale=${source.width}:${source.height}:flags=lanczos`, "setsar=1", `crop=w=${width}:h=${height}:x=${x}:y=${y}:exact=1`];
+      const filters = [`scale=${source.width}:${source.height}:flags=lanczos`, "setsar=1", cropFilter];
       const output = await renderVideo(source.file, filters, signal, saveEdit("cropped-video", source.relativePath, signal), {
         startSeconds: 0, durationSeconds: source.duration,
       });
-      return result({ ...output, x, y });
+      return result({ ...output, ...summary });
     }),
   }), defineTool({
     name: "join_film_clips", label: "Join edited video clips",
@@ -329,6 +367,36 @@ async function renderVideo<T>(source: string, filters: string[], signal: AbortSi
     await rm(file, { force: true });
     await rmdir(directory);
   }
+}
+
+function buildCropAxisExpression(
+  keyframes: ReadonlyArray<{ atSeconds: number; x: number; y: number }>,
+  axis: "x" | "y",
+  maxOffset: number,
+  easing: "linear" | "ease-in-out",
+): string {
+  const first = keyframes[0]!;
+  const last = keyframes[keyframes.length - 1]!;
+  const terms: string[] = [];
+  if (first.atSeconds > 0) {
+    terms.push(`lt(t,${first.atSeconds.toFixed(6)})*${first[axis]}`);
+  }
+  for (let i = 0; i < keyframes.length - 1; i += 1) {
+    const a = keyframes[i]!;
+    const b = keyframes[i + 1]!;
+    const t0 = a.atSeconds.toFixed(6);
+    const t1 = b.atSeconds.toFixed(6);
+    const dt = (b.atSeconds - a.atSeconds).toFixed(6);
+    const dv = b[axis] - a[axis];
+    const valueExpr = dv === 0
+      ? String(a[axis])
+      : easing === "ease-in-out"
+      ? `(${a[axis]}+(${dv})*pow((t-${t0})/${dt},2)*(3-2*((t-${t0})/${dt})))`
+      : `(${a[axis]}+(${dv})*((t-${t0})/${dt}))`;
+    terms.push(`gte(t,${t0})*lt(t,${t1})*${valueExpr}`);
+  }
+  terms.push(`gte(t,${last.atSeconds.toFixed(6)})*${last[axis]}`);
+  return `clip(${terms.join("+")},0,${maxOffset})`;
 }
 
 const result = (details: Record<string, unknown>) => ({
