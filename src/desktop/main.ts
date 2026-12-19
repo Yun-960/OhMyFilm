@@ -191,9 +191,14 @@ const browserViews = new BrowserViews({
   onCommand: (projectId, command) => mainWindow?.webContents.send("ohmygame:browser-command", projectId, command),
   openExternal: (url) => void shell.openExternal(url).catch(() => {}),
 });
-const agentBrowser = new ElectronBrowserDriver(browserViews, (projectId) => {
+const agentBrowser = new ElectronBrowserDriver(browserViews, (projectId, options) => {
   const window = mainWindow;
   if (!window || window.isDestroyed()) return;
+  if (options?.restoreWindow === false) {
+    // Metadata queries (tabs/downloads) should attach the browser panel without un-minimizing the window.
+    window.webContents.send("ohmygame:browser-command", projectId, "reveal");
+    return;
+  }
   const trace = beginWindowTrace("browser-reveal");
   if (windowStep(trace, "is-minimized", () => window.isMinimized())) {
     windowStep(trace, "restore", () => window.restore());

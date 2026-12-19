@@ -36,6 +36,8 @@ export interface TrackSubjectOptions {
   durationSeconds: number;
   /** Video stream's container start timestamp in seconds (0 for standard media). */
   videoStartSeconds?: number;
+  /** Whether the source may be variable-frame-rate (enables full-timeline resampling before range slicing). */
+  isVfr?: boolean;
   fps: number;
   sourceFrameCount?: number;
   target: TrackSubjectBox;
@@ -180,8 +182,9 @@ function streamGrayscaleFrames(
   procH: number,
   startSeconds: number,
   videoStartSeconds: number,
+  isVfr: boolean,
   durationSeconds: number,
-  fpsExpr: string,
+  spec: ReturnType<typeof toFrameRateSpec>,
   maxFrames: number,
   onFrame: (frame: Uint8Array, index: number) => void,
   signal?: AbortSignal,
@@ -190,21 +193,23 @@ function streamGrayscaleFrames(
   return new Promise((resolve, reject) => {
     const decodeLimit = maxFrames + 1;
     const hasVideoOffset = videoStartSeconds > 1e-4;
-    const absStart = Math.max(0, videoStartSeconds) + startSeconds;
-    // When videoStartSeconds > 0 and startSeconds > 0, use -copyts + filter trim on container timestamps so
-    // FFmpeg's container-relative input -ss never drifts by containerStartSeconds (e.g. dual-positive start or delayed video).
-    const useContainerTrim = startSeconds > 0 && hasVideoOffset;
-    const vf = useContainerTrim
-      ? `trim=start=${Math.max(0, absStart - 1e-4).toFixed(6)}:duration=${durationSeconds.toFixed(6)},scale=${procW}:${procH}:flags=bilinear,setpts=PTS-STARTPTS,fps=${fpsExpr},format=gray`
-      : `scale=${procW}:${procH}:flags=bilinear,setpts=PTS-STARTPTS,fps=${fpsExpr},format=gray`;
+    // When cutting into a non-zero startSeconds on VFR or offset media, resample on the FULL original timeline FIRST
+    // (preserving held-frame gaps accurately) and trim by output frame index afterward so frames never shift early.
+    const useFullTimelineResample = startSeconds > 0 && (isVfr || hasVideoOffset);
+    const startFrame = Math.max(0, Math.round((startSeconds * spec.num) / spec.den));
+    const segmentFrames = Math.max(2, Math.round((durationSeconds * spec.num) / spec.den));
+    const endFrame = startFrame + Math.min(decodeLimit, segmentFrames);
+    const vf = useFullTimelineResample
+      ? `scale=${procW}:${procH}:flags=bilinear,fps=${spec.ffmpegExpr}:start_time=${Math.max(0, videoStartSeconds).toFixed(6)},trim=start_frame=${startFrame}:end_frame=${endFrame},setpts=PTS-STARTPTS,format=gray`
+      : `scale=${procW}:${procH}:flags=bilinear,setpts=PTS-STARTPTS,fps=${spec.ffmpegExpr},format=gray`;
     const args = [
       "-nostdin", "-hide_banner", "-loglevel", "error",
-      ...(useContainerTrim ? ["-copyts"] : startSeconds > 0 ? ["-ss", startSeconds.toFixed(6)] : []),
+      ...(useFullTimelineResample ? ["-copyts"] : startSeconds > 0 ? ["-ss", startSeconds.toFixed(6)] : []),
       ...filmMediaInput(file),
       "-map", "0:v:0",
       "-vf", vf,
       "-frames:v", String(decodeLimit),
-      ...(!useContainerTrim ? ["-t", durationSeconds.toFixed(6)] : []),
+      ...(!useFullTimelineResample ? ["-t", durationSeconds.toFixed(6)] : []),
       "-f", "rawvideo",
       "pipe:1",
     ];
@@ -764,6 +769,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     sourceHeight,
     durationSeconds,
     videoStartSeconds = 0,
+    isVfr = false,
     fps,
     sourceFrameCount,
     target,
@@ -835,8 +841,9 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     procH,
     startSeconds,
     videoStartSeconds,
+    isVfr,
     endSeconds - startSeconds,
-    spec.ffmpegExpr,
+    spec,
     frameLimit,
     (frame, idx) => {
       signal?.throwIfAborted();
@@ -1203,6 +1210,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   const averageFlowConfidence = round(flowConfidences.reduce((sum, c) => sum + c, 0) / flowConfidences.length, 3);
   const averageAppearanceConfidence = round(appearanceConfidences.reduce((sum, c) => sum + c, 0) / appearanceConfidences.length, 3);
   const requiresReview = truncated
+    || coverageRatio < 0.95
     || lostRanges.length > 0
     || Boolean(framingRisk?.hasRisk)
     || Boolean(anchorBudgetWarning)

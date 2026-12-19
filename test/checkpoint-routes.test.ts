@@ -728,3 +728,42 @@ it("rolls back unfinished HTTP recovery transactionally if final workspace notic
   cleanup.push(() => restarted.close());
   expect((await restarted.inject({ method: "GET", url: `/projects/${project.id}` })).headers["x-workspace-version"]).toBe(committedVersion);
 });
+
+it("does not allow a stale write delayed in async pre-write guard to bypass a concurrent restore", async () => {
+  const { ProjectWrites } = await import("../src/daemon/project-writes.js");
+  const writes = new ProjectWrites();
+  writes.initialize("p1", "v1");
+
+  let releaseGuard!: () => void;
+  let guardEntered!: () => void;
+  const entered = new Promise<void>((resolve) => { guardEntered = resolve; });
+  writes.setWriteGuard(async () => {
+    guardEntered();
+    await new Promise<void>((resolve) => { releaseGuard = resolve; });
+  });
+
+  // Stale request with v1 enters and pauses inside the async pre-write guard.
+  const staleEnter = writes.enter("p1", false, "v1");
+  await entered;
+
+  // Concurrent exclusive restore must wait for the registered in-flight check (cannot slip ahead),
+  // AND even if version advances during the guard, re-validation rejects the stale request with workspace_busy/stale.
+  let restoreStarted = false;
+  const restorePromise = writes.exclusive("p1", async () => {
+    restoreStarted = true;
+    writes.initialize("p1", "v2");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  expect(restoreStarted).toBe(false);
+
+  // Release the delayed pre-write guard: because an exclusive mutation is now waiting, staleEnter is rejected
+  // with workspace_busy (and releases its active slot so restore immediately runs to v2).
+  releaseGuard();
+  await expect(staleEnter).rejects.toMatchObject({ code: "workspace_busy" });
+  await restorePromise;
+  expect(restoreStarted).toBe(true);
+  expect(writes.version("p1")).toBe("v2");
+  // Any subsequent request carrying old v1 is rejected as stale.
+  writes.setWriteGuard(async () => {});
+  await expect(writes.enter("p1", false, "v1")).rejects.toMatchObject({ code: "workspace_stale" });
+});

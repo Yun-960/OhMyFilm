@@ -12,7 +12,7 @@ import { MAX_MEDIA_TOTAL_PIXELS } from "../shared/media-tools.js";
 import { readCanvasAssets } from "./canvas-assets.js";
 import { buildAudioMixFilter, exportFilm, toFrameRateSpec, type ResolvedAudioOverlay } from "./film-export.js";
 import { trackFilmSubject } from "./film-track.js";
-import { countFilmVideoPacketsInRange, FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmAudioDuration, readFilmVideoInfo } from "./film-video.js";
+import { countFilmVideoPacketsInRange, FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmAudioTimeline, readFilmVideoInfo } from "./film-video.js";
 import { ffmpegExecutable, withMediaTask } from "./media-tools.js";
 import type { ProjectManager } from "./projects.js";
 import { getWorkspaceMedia } from "./workspace.js";
@@ -115,33 +115,42 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "trim_film_video", label: "Trim video by time",
-    description: "Keep one time range of a project video and save it as a new MP4 with its original audio when present. Supply exactly one project-relative path or Canvas assetId, and startSeconds and endSeconds from the source timeline. Use inspect_film_video to find the duration. The source video remains available.",
-    parameters: Type.Object({ ...videoInput, startSeconds: seconds, endSeconds: seconds }, shape),
-    execute: async (_callId, { startSeconds, endSeconds, ...input }, cancel) => withMediaTask(async () => {
+    description: "Keep one time range of a project video and save it as a new MP4 with its original audio when present. Supply exactly one project-relative path or Canvas assetId, and startSeconds and endSeconds. Defaults to timeBase=\"presentation\" (shared container timeline from inspect_film_video.timeline); pass timeBase=\"video\" to supply video-local [0, durationSeconds] coordinates. The source video remains available.",
+    parameters: Type.Object({
+      ...videoInput,
+      startSeconds: seconds,
+      endSeconds: seconds,
+      timeBase: Type.Optional(Type.Union([Type.Literal("presentation"), Type.Literal("video")], {
+        description: "Coordinate basis for startSeconds/endSeconds: \"presentation\" (default, shared container timeline) or \"video\" (video-local 0..durationSeconds).",
+      })),
+    }, shape),
+    execute: async (_callId, { startSeconds, endSeconds, timeBase = "presentation", ...input }, cancel) => withMediaTask(async () => {
       const signal = deadline(cancel);
       const source = await videoSource(project.workspacePath, input, signal);
-      const maxEnd = source.timeline.presentationEndSeconds;
+      const presStart = timeBase === "video" ? source.videoStartSeconds + startSeconds : startSeconds;
+      const presEnd = timeBase === "video" ? source.videoStartSeconds + endSeconds : endSeconds;
+      const maxEnd = timeBase === "video" ? source.videoEndSeconds : source.timeline.presentationEndSeconds;
       if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || startSeconds < 0 ||
-          endSeconds > maxEnd + 0.0000005 || endSeconds - startSeconds < 0.000001) {
+          presEnd > maxEnd + 0.0000005 || presEnd - presStart < 0.000001) {
         throw new Error("Choose a non-empty time range within the source video.");
       }
-      const clampedEnd = Math.min(endSeconds, maxEnd);
-      if (clampedEnd <= source.videoStartSeconds + 1e-4 || startSeconds >= source.videoEndSeconds - 1e-4) {
+      const clampedEnd = Math.min(presEnd, maxEnd);
+      if (clampedEnd <= source.videoStartSeconds + 1e-4 || presStart >= source.videoEndSeconds - 1e-4) {
         throw new Error("The selected trim range does not overlap any video frames.");
       }
       const hasStreamOffset = source.videoStartSeconds > 1e-4
         || (source.audioStartSeconds !== undefined && source.audioStartSeconds > 1e-4);
       if (!hasStreamOffset) {
         const output = await renderVideo(source.file, [evenFrame], signal, saveEdit("trimmed-video", source.relativePath, signal), {
-          startSeconds, durationSeconds: clampedEnd - startSeconds,
+          startSeconds: presStart, durationSeconds: clampedEnd - presStart,
         });
-        return result({ ...output, startSeconds, endSeconds: clampedEnd });
+        return result({ ...output, startSeconds, endSeconds: timeBase === "video" ? clampedEnd - source.videoStartSeconds : clampedEnd, timeBase });
       }
       // Preserve shared container-timeline alignment on media with delayed video/audio start offsets.
-      const relVideoStart = Math.max(0, source.videoStartSeconds - startSeconds);
+      const relVideoStart = Math.max(0, source.videoStartSeconds - presStart);
       const spec = toFrameRateSpec(source.exactFps ?? source.fps ?? 24);
       const vFilters: string[] = [
-        `trim=start=${Math.max(0, startSeconds - 1e-4).toFixed(6)}:end=${clampedEnd.toFixed(6)}`,
+        `trim=start=${Math.max(0, presStart - 1e-4).toFixed(6)}:end=${clampedEnd.toFixed(6)}`,
         evenFrame,
       ];
       let fpsMode: "passthrough" | undefined;
@@ -151,7 +160,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         fpsMode = "passthrough";
         if (source.frameRateIsConstant === false) {
           encTimeBase = "demux";
-          vFilters.push(`setpts=PTS-${startSeconds.toFixed(6)}/TB`);
+          vFilters.push(`setpts=PTS-${presStart.toFixed(6)}/TB`);
         } else {
           videoTrackTimescale = spec.timescale;
           encTimeBase = `1/${spec.timescale}`;
@@ -169,7 +178,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         }
       }
       const audioFilter = source.hasAudio
-        ? `aresample=48000:first_pts=0,atrim=start=${startSeconds.toFixed(6)}:end=${clampedEnd.toFixed(6)},asetpts=PTS-STARTPTS`
+        ? `aresample=48000:first_pts=0,atrim=start=${presStart.toFixed(6)}:end=${clampedEnd.toFixed(6)},asetpts=PTS-STARTPTS`
         : undefined;
       const output = await renderVideo(source.file, vFilters, signal, saveEdit("trimmed-video", source.relativePath, signal), {
         copyTs: true,
@@ -178,7 +187,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         ...(encTimeBase ? { encTimeBase } : {}),
         ...(videoTrackTimescale ? { videoTrackTimescale } : {}),
       });
-      return result({ ...output, startSeconds, endSeconds: clampedEnd });
+      return result({ ...output, startSeconds, endSeconds: timeBase === "video" ? clampedEnd - source.videoStartSeconds : clampedEnd, timeBase });
     }),
   }), defineTool({
     name: "crop_film_video", label: "Crop video frame",
@@ -495,7 +504,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "track_film_subject", label: "Track subject motion in video",
-    description: "Track a user-specified target bounding box (head, actor, or prop) across a project video using streaming pyramidal Lucas-Kanade optical flow with forward-backward consistency, adaptive NCC appearance verification, two-tier occlusion re-acquisition, optional multi-timepoint anchorTargets (for mid-shot turns or manual corrections), and trajectory smoothing (no external detection models). Returns simplified keyframes, split flowConfidence/appearanceConfidence, expectedSampleCount/coverageRatio/truncated status, lostRanges, requiresReview, and optional ready-to-use cropKeyframes when cropWidth/cropHeight are provided.",
+    description: "Track a user-specified target bounding box (head, actor, or prop) across a project video using streaming pyramidal Lucas-Kanade optical flow with forward-backward consistency, adaptive NCC appearance verification, two-tier occlusion re-acquisition, optional multi-timepoint anchorTargets (for mid-shot turns or manual corrections), and trajectory smoothing (no external detection models). Input startSeconds/endSeconds/anchorTargets default to timeBase=\"video\" (video-local [0, durationSeconds], matching crop_film_video/reframe_film_video); pass timeBase=\"presentation\" to supply container-timeline timestamps. Returns simplified keyframes (video-local atSeconds), split flowConfidence/appearanceConfidence, expectedSampleCount/coverageRatio/truncated status, lostRanges, anchorBudgetWarning, requiresReview, and optional ready-to-use cropKeyframes when cropWidth/cropHeight are provided.",
     parameters: Type.Object({
       ...videoInput,
       target: Type.Object({
@@ -512,6 +521,9 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         height: Type.Integer({ minimum: 8, maximum: 4096 }),
       }, shape), { maxItems: 16, description: "Optional later-timepoint target boxes to re-anchor tracking after complex turns or occlusions." })),
       anchorMode: Type.Optional(Type.Union([Type.Literal("exact"), Type.Literal("soft")], { description: "How smoothing treats anchorTargets and abrupt cuts: \"exact\" (default) segments smoothing at anchors so anchors are passed through precisely; \"soft\" smooths continuously across anchors." })),
+      timeBase: Type.Optional(Type.Union([Type.Literal("video"), Type.Literal("presentation")], {
+        description: "Coordinate basis for startSeconds, endSeconds, and anchorTargets[].atSeconds: \"video\" (default, 0..durationSeconds) or \"presentation\" (shared container timeline).",
+      })),
       startSeconds: Type.Optional(seconds),
       endSeconds: Type.Optional(seconds),
       smoothing: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Trajectory smoothing factor 0 (raw) to 1 (very smooth). Defaults to 0.65." })),
@@ -520,7 +532,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       cropWidth: Type.Optional(dimension),
       cropHeight: Type.Optional(dimension),
     }, shape),
-    execute: async (_callId, { target, anchorTargets, anchorMode = "exact", startSeconds, endSeconds, smoothing, maxKeyframes, maxFrames, cropWidth, cropHeight, ...input }, cancel) => withMediaTask(async () => {
+    execute: async (_callId, { target, anchorTargets, anchorMode = "exact", timeBase = "video", startSeconds, endSeconds, smoothing, maxKeyframes, maxFrames, cropWidth, cropHeight, ...input }, cancel) => withMediaTask(async () => {
       const signal = deadline(cancel);
       const source = await videoSource(project.workspacePath, input, signal);
       if (target.x + target.width > source.width || target.y + target.height > source.height) {
@@ -542,9 +554,18 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
           throw new Error(`Crop size (${cropWidth}×${cropHeight}) exceeds the source frame (${source.width}×${source.height}).`);
         }
       }
-      const rangeStart = Math.max(0, startSeconds ?? 0);
-      const rangeEnd = Math.min(source.duration, endSeconds ?? source.duration);
-      const isSubRange = startSeconds !== undefined || endSeconds !== undefined;
+      const localStart = startSeconds !== undefined
+        ? (timeBase === "presentation" ? Math.max(0, startSeconds - source.videoStartSeconds) : startSeconds)
+        : undefined;
+      const localEnd = endSeconds !== undefined
+        ? (timeBase === "presentation" ? Math.max(0, endSeconds - source.videoStartSeconds) : endSeconds)
+        : undefined;
+      const localAnchors = anchorTargets && timeBase === "presentation"
+        ? anchorTargets.map((anchor) => ({ ...anchor, atSeconds: Math.max(0, anchor.atSeconds - source.videoStartSeconds) }))
+        : anchorTargets;
+      const rangeStart = Math.max(0, localStart ?? 0);
+      const rangeEnd = Math.min(source.duration, localEnd ?? source.duration);
+      const isSubRange = localStart !== undefined || localEnd !== undefined;
       const rangeSourceFrameCount = isSubRange
         ? await countFilmVideoPacketsInRange(source.file, source.videoStartSeconds + rangeStart, source.videoStartSeconds + rangeEnd, signal)
         : source.frameCount;
@@ -554,13 +575,14 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         sourceHeight: source.height,
         durationSeconds: source.duration,
         videoStartSeconds: source.videoStartSeconds,
+        isVfr: source.frameRateIsConstant !== true,
         fps: source.exactFps ?? source.fps ?? 24,
         sourceFrameCount: rangeSourceFrameCount,
         target,
-        anchorTargets,
+        anchorTargets: localAnchors,
         anchorMode,
-        startSeconds,
-        endSeconds,
+        startSeconds: localStart,
+        endSeconds: localEnd,
         smoothing,
         maxKeyframes,
         maxFrames,
@@ -568,13 +590,20 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         cropHeight,
         signal,
       });
-      return result({ path: source.relativePath, ...tracked });
+      return result({ path: source.relativePath, timeBase, ...tracked });
     }),
   }), defineTool({
     name: "join_film_clips", label: "Join edited video clips",
-    description: "Join project videos in the supplied order with optional per-clip trims, custom or source frame rate (fps), custom output dimensions, and optional multi-track audio overlays (narration, BGM, SFX, or audio extracted directly from project videos with audio streams). Maximum total length is five minutes.",
+    description: "Join project videos in the supplied order with optional per-clip trims (timeBase defaults to \"video\" [0..durationSeconds]; pass timeBase=\"presentation\" for container-timeline coordinates), custom or source frame rate (fps), custom output dimensions, and optional multi-track audio overlays (narration, BGM, SFX, or audio extracted directly from project videos with audio streams). Maximum total length is five minutes.",
     parameters: Type.Object({
-      clips: Type.Array(Type.Object({ path: videoPath, startSeconds: Type.Optional(seconds), endSeconds: Type.Optional(seconds) }, shape), { minItems: 1, maxItems: 36 }),
+      clips: Type.Array(Type.Object({
+        path: videoPath,
+        startSeconds: Type.Optional(seconds),
+        endSeconds: Type.Optional(seconds),
+        timeBase: Type.Optional(Type.Union([Type.Literal("video"), Type.Literal("presentation")], {
+          description: "Coordinate basis for this clip's startSeconds/endSeconds: \"video\" (default) or \"presentation\".",
+        })),
+      }, shape), { minItems: 1, maxItems: 36 }),
       fps: fpsOption,
       width: Type.Optional(dimension),
       height: Type.Optional(dimension),
@@ -593,14 +622,17 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       const time = new Date().toISOString();
       const shots: FilmShot[] = clips.map((clip, index) => {
         const id = String(index + 1);
-        const start = clip.startSeconds ?? 0;
-        if (clip.endSeconds !== undefined && clip.endSeconds <= start) throw new Error(`Clip ${id} has an empty trim range.`);
+        const start = clip.startSeconds ?? (clip.timeBase === "presentation" ? undefined : 0);
+        if (clip.endSeconds !== undefined && start !== undefined && clip.endSeconds <= start) throw new Error(`Clip ${id} has an empty trim range.`);
         return {
           id, sceneId: "sequence", title: `Clip ${id}`, prompt: "", durationSeconds: 300,
-          trimStartSeconds: start, trimEndSeconds: clip.endSeconds, selectedVideoId: id,
+          ...(start !== undefined ? { trimStartSeconds: start } : {}),
+          ...(clip.endSeconds !== undefined ? { trimEndSeconds: clip.endSeconds } : {}),
+          selectedVideoId: id,
           candidates: [{ id, kind: "video", path: clip.path, name: path.basename(clip.path), createdAt: time }],
         };
       });
+      const clipTimeBases = clips.map((clip) => clip.timeBase);
       const tracks: FilmAudioTrack[] | undefined = audioTracks?.map((track, index) => ({
         id: `track-${index + 1}`,
         path: track.path,
@@ -617,7 +649,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         shots,
         signal,
         async (file, metadata) => ({ path: await save("joined-clips", file), ...metadata }),
-        { fps, width, height, ...(tracks?.length ? { audioTracks: tracks } : {}) },
+        { fps, width, height, clipTimeBases, ...(tracks?.length ? { audioTracks: tracks } : {}) },
       );
       return result({ ...saved, clipCount: clips.length });
     }),
@@ -640,8 +672,8 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
           throw new Error(`Audio track ${index + 1} has an empty trim range.`);
         }
         const resolved = await audioSource(project.workspacePath, track, signal);
-        const sourceDuration = track.fadeOutSeconds && track.trimEndSeconds === undefined
-          ? await readFilmAudioDuration(resolved.file, signal)
+        const audioTimeline = track.fadeOutSeconds && track.trimEndSeconds === undefined
+          ? await readFilmAudioTimeline(resolved.file, signal)
           : undefined;
         overlays.push({
           file: resolved.file,
@@ -651,12 +683,11 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
           volume: track.volume ?? 1,
           fadeInSeconds: track.fadeInSeconds ?? 0,
           fadeOutSeconds: track.fadeOutSeconds ?? 0,
-          sourceDuration,
+          ...(audioTimeline ? { sourceAudioEndSeconds: audioTimeline.endSeconds, sourceDuration: audioTimeline.durationSeconds } : {}),
         });
       }
       const activeOverlays = overlays.filter((overlay) => overlay.volume > 0);
       const presentationEnd = source.timeline.presentationEndSeconds;
-      const preserveVideoStart = source.videoStartSeconds > 1e-4;
       const { filterComplex, outputLabel } = buildAudioMixFilter({
         baseAudioInput: source.hasAudio && videoVolume > 0
           ? { index: 0, volume: videoVolume, preserveTimeline: true }
@@ -670,7 +701,8 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       try {
         await execute(ffmpegExecutable(), [
           "-nostdin", "-hide_banner", "-loglevel", "error", "-max_alloc", "134217728", "-threads", "2",
-          ...(preserveVideoStart ? ["-copyts"] : []),
+          // Always preserve container timestamps so both base video and positive-start audio/video overlays evaluate consistently.
+          "-copyts",
           ...filmMediaInput(source.file),
           ...activeOverlays.flatMap((overlay) => filmMediaInput(overlay.file)),
           "-filter_complex_threads", "2", "-filter_complex", filterComplex,

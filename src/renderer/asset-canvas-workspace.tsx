@@ -277,6 +277,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   const syncedCanvasJson = useRef<string | undefined>(undefined);
   const discardingRef = useRef(false);
   const editorEpochRef = useRef(0);
+  const saveSeqRef = useRef(0);
   const autosaveTimerRef = useRef<number | undefined>(undefined);
   const [actionNotice, setActionNotice] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
@@ -821,24 +822,30 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     if (serialized === queuedCanvas.current) return lastSave.current;
     queuedCanvas.current = serialized;
     const saveEpoch = editorEpochRef.current;
+    const seq = ++saveSeqRef.current;
     const operation = operationChain.current
       .catch(() => undefined)
       .then(async () => {
         if (!mounted.current || discardingRef.current || editorEpochRef.current !== saveEpoch) return;
         const submitted = latestCanvas.current ?? story;
+        const submittedJson = JSON.stringify(submitted);
+        // Track the actual submitted content so returning to an earlier superseded state is never skipped as a duplicate.
+        if (saveSeqRef.current === seq) queuedCanvas.current = submittedJson;
         const saved = await storage.save(submitted);
         if (!mounted.current || discardingRef.current || editorEpochRef.current !== saveEpoch) return;
         saveErrorRef.current = undefined;
         setSaveError(undefined);
         reconcileCanvas(submitted, saved);
         const currentJson = latestCanvas.current ? JSON.stringify(latestCanvas.current) : undefined;
-        const submittedJson = JSON.stringify(submitted);
         const savedJson = JSON.stringify(saved);
         if (currentJson === submittedJson || currentJson === savedJson) {
           syncedCanvasJson.current = currentJson;
+          if (saveSeqRef.current === seq) queuedCanvas.current = currentJson;
         } else {
-          // Concurrent edits arrived while saving; record what actually landed on disk so isBoardDirty() stays true.
+          // Concurrent edits arrived while saving; record what actually landed on disk so isBoardDirty() stays true
+          // and clear stale queuedCanvas so a subsequent edit back to an earlier value is never skipped.
           syncedCanvasJson.current = savedJson;
+          if (saveSeqRef.current === seq) queuedCanvas.current = undefined;
         }
       });
     operationChain.current = operation;
@@ -852,7 +859,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       },
       (error) => {
         if (!mounted.current || discardingRef.current || editorEpochRef.current !== saveEpoch) return;
-        if (queuedCanvas.current === serialized) queuedCanvas.current = undefined;
+        if (saveSeqRef.current === seq) queuedCanvas.current = undefined;
         const msg = errorMessage(error);
         saveErrorRef.current = msg;
         setSaveError(msg);
@@ -928,6 +935,26 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
           saveErrorRef.current = undefined;
           setSaveError(undefined);
           onConflictClearedRef.current?.();
+        }
+        if (phaseRef.current === "loading" && policy !== "discard") {
+          // Wait for a newly mounted target board's initial load (and local draft recovery) to settle
+          // before evaluating abort-if-dirty / save-first so slow loads never skip dirty-draft protection.
+          await new Promise<{ status: "ready" } | { status: "error"; error?: string }>((resolve) => {
+            if (phaseRef.current !== "loading") {
+              resolve({ status: phaseRef.current, ...(loadErrorRef.current ? { error: loadErrorRef.current } : {}) });
+              return;
+            }
+            const timer = window.setTimeout(() => {
+              const idx = loadWaiters.current.indexOf(onSettled);
+              if (idx >= 0) loadWaiters.current.splice(idx, 1);
+              resolve({ status: "error", error: t("canvas.timeout") });
+            }, 17_000);
+            const onSettled = (result: { status: "ready" } | { status: "error"; error?: string }) => {
+              window.clearTimeout(timer);
+              resolve(result);
+            };
+            loadWaiters.current.push(onSettled);
+          });
         }
         if (phaseRef.current === "ready") {
           // Always drain any already-in-flight save/sync operation across ALL policies (save-first, abort-if-dirty,

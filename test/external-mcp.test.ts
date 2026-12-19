@@ -1,6 +1,6 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -755,6 +755,33 @@ it("serves the public contract from the daemon without the app token", async () 
   expect(deletion.shot).not.toHaveProperty("trimEndSeconds");
   expect((await stat(candidatePath)).size).toBeGreaterThan(0);
 
+  // External MCP fork_plugin must NOT deadlock on nested projectWrites.write -> pluginWrites.run(exclusive),
+  // and subsequent ordinary workspace writes must complete immediately.
+  const forkMissing = await call(29, "fork_plugin", { id: "missing/nonexistent-plugin" });
+  expect(forkMissing.isError).toBe(true);
+  const afterForkCreate = await call(30, "create_project_entry", { name: "after-fork.txt", kind: "file" });
+  expect(afterForkCreate.isError, afterForkCreate.content[0]?.text).not.toBe(true);
+
+  // While an interrupted checkpoint restore is pending, mutating tools that write files (including review_film_video
+  // even with includeImage=false and render_previs_preview with saveToProject=true) must be blocked.
+  const cpCreated = await call(301, "create_project_checkpoint", { name: "before-unfinished" });
+  expect(cpCreated.isError, cpCreated.content[0]?.text).not.toBe(true);
+  const cpCommit = (JSON.parse(cpCreated.content[0]!.text) as { checkpoint: { commit: string } }).checkpoint.commit;
+  const unfinishedDir = path.join(dataDirectory, "projects", filmProject.id, "checkpoints");
+  await mkdir(unfinishedDir, { recursive: true });
+  const unfinishedFile = path.join(unfinishedDir, "ohmygame-unfinished.json");
+  await writeFile(unfinishedFile, JSON.stringify({ previous: cpCommit }), "utf8");
+  try {
+    const blockedReview = await call(31, "review_film_video", { path: fixtureVideo, includeImage: false });
+    expect(blockedReview.isError).toBe(true);
+    expect(blockedReview.content[0]?.text).toMatch(/Recover the interrupted file restore/i);
+
+    const stillReadable = await call(33, "get_film", {});
+    expect(stillReadable.isError, stillReadable.content[0]?.text).not.toBe(true);
+  } finally {
+    await rm(unfinishedFile, { force: true });
+  }
+
   expect(
     (
       await app.inject({
@@ -804,4 +831,73 @@ it("lists and runs the plugin tools of the project a session uses", async () => 
   expect((await call(inStory, "acme__tiles__where")).text).toContain(
     "not available for project",
   );
+});
+
+it("guards render_previs_preview during unfinished recovery only when saveToProject is true", async () => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), "ohmygame-previs-guard-"));
+  const tinyJpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+  const app = createApp({
+    dataDirectory,
+    previsRender: async ({ views }) => ({ images: views.map(() => tinyJpeg) }),
+  });
+  cleanup.push(() => app.close());
+  cleanup.push(() => rm(dataDirectory, { recursive: true, force: true }));
+  await app.listen({ host: "127.0.0.1", port: 0 });
+
+  expect((await app.inject({ method: "PUT", url: "/settings/external-agents", payload: { enabled: true } })).statusCode).toBe(200);
+  const endpoint = JSON.parse(await readFile(path.join(dataDirectory, "external-mcp", "endpoint.json"), "utf8")) as { token: string };
+  const created = await app.inject({ method: "POST", url: "/projects", payload: { name: "Previs Guard", type: "film" } });
+  const project = created.json<{ id: string }>();
+  const savedFilm = await app.inject({
+    method: "PUT",
+    url: `/projects/${project.id}/film`,
+    payload: {
+      version: 1,
+      revision: 0,
+      script: "",
+      scenes: [{
+        id: "scene",
+        title: "Scene 1",
+        summary: "",
+        stage: { version: 1, objects: [{ id: "box", name: "Box", kind: "block", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#cccccc" }] },
+      }],
+      shots: [{ id: "shot", sceneId: "scene", title: "Shot 1", prompt: "", durationSeconds: 2, candidates: [] }],
+    } satisfies FilmDocument,
+  });
+  expect(savedFilm.statusCode, savedFilm.body).toBe(200);
+  const rev = savedFilm.json<FilmDocument>().revision;
+
+  const init = await app.inject({
+    method: "POST",
+    url: "/external-mcp",
+    headers: { authorization: `Bearer ${endpoint.token}` },
+    payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1.0" } } },
+  });
+  const session = String(init.headers["mcp-session-id"]);
+  const call = async (id: number, name: string, args: Record<string, unknown> = {}) => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/external-mcp",
+      headers: { authorization: `Bearer ${endpoint.token}`, "mcp-session-id": session },
+      payload: { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
+    });
+    return res.json<{ result: { isError?: boolean; content: Array<{ type: string; text?: string }> } }>().result;
+  };
+  expect((await call(2, "open_project", { project: project.id })).isError).not.toBe(true);
+  const cp = await call(3, "create_project_checkpoint", { name: "base" });
+  const commit = (JSON.parse(cp.content[0]!.text!) as { checkpoint: { commit: string } }).checkpoint.commit;
+  const unfinishedFile = path.join(dataDirectory, "projects", project.id, "checkpoints", "ohmygame-unfinished.json");
+  await writeFile(unfinishedFile, JSON.stringify({ previous: commit }), "utf8");
+  try {
+    // saveToProject=true writes project media -> MUST be blocked during unfinished recovery.
+    const blockedSave = await call(4, "render_previs_preview", { sceneId: "scene", saveToProject: true, revision: rev });
+    expect(blockedSave.isError).toBe(true);
+    expect(blockedSave.content[0]?.text).toMatch(/Recover the interrupted file restore/i);
+
+    // saveToProject=false (default) is read-only -> remains allowed during unfinished recovery.
+    const allowedReadOnly = await call(5, "render_previs_preview", { sceneId: "scene", saveToProject: false });
+    expect(allowedReadOnly.isError, allowedReadOnly.content[0]?.text).not.toBe(true);
+  } finally {
+    await rm(unfinishedFile, { force: true });
+  }
 });

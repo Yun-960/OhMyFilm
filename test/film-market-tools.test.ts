@@ -1093,7 +1093,151 @@ describe("Toonflow marketplace film tools", () => {
     expect(budgetTracked.anchorBudgetWarning!.omittedAnchorCount).toBe(1);
     expect(budgetTracked.anchorBudgetWarning!.requiredKeyframes).toBeGreaterThanOrEqual(3);
     expect(budgetTracked.requiresReview).toBe(true);
-  }), 120_000);
+
+    // 15. VFR held-frame gap ([2.0, 3.0) dropped frames): cut-in at 2.0s in join_film_clips keeps exact 120 frames
+    // and exact [2.0s, 3.0s] flash/beep alignment for both zero-offset and delayed-video clips!
+    for (const vOff of [0, 1]) {
+      const vfrHoldPath = path.join(dir, `vfr-hold-${vOff}.mp4`);
+      const offsetTicks = Math.round(vOff * 30000);
+      await execute(ffmpeg, [
+        "-y", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=c=black:s=160x90:r=30:d=6",
+        "-f", "lavfi", "-i", `aevalsrc='if(between(t,${vOff + 4},${vOff + 4.1})+between(t,${vOff + 5},${vOff + 5.1}),0.8*sin(2*PI*1000*t),0)':s=48000:d=${vOff + 6}`,
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-vf", [
+          "drawbox=x=0:y=0:w=160:h=90:color=white:t=fill:enable='between(t,4.0,4.09)+between(t,5.0,5.09)'",
+          "select='not(between(n,60,89))'",
+          `settb=1/30000,setpts=PTS+${offsetTicks}`,
+        ].join(","),
+        "-fps_mode", "passthrough", "-enc_time_base:v", "1/30000", "-video_track_timescale", "30000",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-movie_timescale", "240000", vfrHoldPath,
+      ]);
+      const joinedHold = await call(tools, "join_film_clips", {
+        clips: [{ path: `vfr-hold-${vOff}.mp4`, startSeconds: 2, endSeconds: 6 }],
+        fps: 30,
+        width: 160,
+        height: 90,
+      });
+      const joinedHoldDetails = joinedHold.details as { path: string; frameCount: number; durationSeconds: number };
+      expect(joinedHoldDetails.frameCount).toBe(120);
+      const joinedHoldFile = path.join(dir, joinedHoldDetails.path);
+      const joinedHoldInfo = await readFilmVideoInfo(joinedHoldFile);
+      expect(joinedHoldInfo.frameCount).toBe(120);
+      expect(joinedHoldInfo.duration).toBeCloseTo(4, 1);
+      // Verify first white flash appears at t=2.0s (frame 60), NOT t=1.0s (frame 30).
+      const grayOut = `${joinedHoldFile}.gray`;
+      await execute(ffmpeg, ["-y", "-loglevel", "error", "-i", joinedHoldFile, "-vf", "scale=16:9,format=gray", "-f", "rawvideo", grayOut]);
+      const grayBuf = await readFile(grayOut);
+      let firstWhiteFrame = -1;
+      for (let f = 0; f * 144 < grayBuf.length; f += 1) {
+        if (grayBuf[f * 144 + 72]! > 200) { firstWhiteFrame = f; break; }
+      }
+      expect(firstWhiteFrame / 30).toBeCloseTo(2.0, 1);
+      expect(await detectFirstBeepSec(joinedHoldFile)).toBeCloseTo(2.0, 1);
+    }
+
+    // VFR held-frame gap in track_film_subject ([0.5, 1.5) dropped frames, target jumps at 2.5s): sub-range [0.75, 3.75] hits exact 2.5s!
+    await execute(ffmpeg, [
+      "-y", "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=0x202020:s=320x180:r=24:d=3.75",
+      "-f", "lavfi", "-i", "color=c=white:s=36x36:r=24:d=3.75",
+      "-filter_complex", [
+        "[1:v]drawbox=x=6:y=6:w=24:h=24:color=black:t=fill,drawbox=x=12:y=12:w=12:h=12:color=white:t=fill[fg]",
+        "[0:v][fg]overlay=x='if(lt(t,2.5),32,240)':y='72',select='not(between(n,12,35))',settb=1/24000,setpts=PTS+24000[vout]",
+      ].join(";"),
+      "-map", "[vout]",
+      "-fps_mode", "passthrough", "-enc_time_base:v", "1/24000", "-video_track_timescale", "24000",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "vfr-hold-track.mp4"),
+    ]);
+    const holdTracked = (await call(tools, "track_film_subject", {
+      path: "vfr-hold-track.mp4",
+      target: { x: 28, y: 68, width: 44, height: 44 },
+      startSeconds: 0.75,
+      endSeconds: 3.75,
+      smoothing: 0,
+    })).details as typeof td;
+    const beforeJump = holdTracked.keyframes.find((kf) => kf.atSeconds >= 2.4 && kf.atSeconds < 2.49)!;
+    const afterJump = holdTracked.keyframes.find((kf) => kf.atSeconds >= 2.5)!;
+    expect(beforeJump.centerX).toBeLessThan(70);
+    expect(afterJump.centerX).toBeGreaterThan(220);
+
+    // 16. Overlay fade-out preserves late audio beep on delayed-audio video (v:0..4, a:1..4, beep at 3.5s, fadeOut=0.25s)
+    // AND dual-positive overlay (v:1..4, a:1..4, beep at 2.5s) lands identically on 0s-start and 1s-start base videos!
+    await execute(ffmpeg, [
+      "-y", "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=black:s=160x90:r=24:d=4",
+      "-itsoffset", "1", "-f", "lavfi", "-i", "aevalsrc='if(between(t,2.5,2.6),0.8*sin(2*PI*1000*t),0)':s=48000:d=3",
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "128k", "-movie_timescale", "240000",
+      path.join(dir, "ov-delayed-audio-fade.mp4"),
+    ]);
+    await execute(ffmpeg, [
+      "-y", "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=black:s=160x90:r=24:d=4",
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=4",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+      path.join(dir, "base-silent-4s.mp4"),
+    ]);
+    const mixedFade = await call(tools, "mix_film_audio", {
+      path: "base-silent-4s.mp4",
+      videoVolume: 0,
+      audioTracks: [{ path: "ov-delayed-audio-fade.mp4", startSeconds: 0, fadeOutSeconds: 0.25 }],
+    });
+    expect(await detectFirstBeepSec(path.join(dir, (mixedFade.details as { path: string }).path))).toBeCloseTo(3.5, 1);
+    const joinedFade = await call(tools, "join_film_clips", {
+      clips: [{ path: "base-silent-4s.mp4" }],
+      fps: "source",
+      width: 160,
+      height: 90,
+      audioTracks: [{ path: "ov-delayed-audio-fade.mp4", startSeconds: 0, fadeOutSeconds: 0.25 }],
+    });
+    expect(await detectFirstBeepSec(path.join(dir, (joinedFade.details as { path: string }).path))).toBeCloseTo(3.5, 1);
+
+    await execute(ffmpeg, [
+      "-y", "-loglevel", "error", "-copyts",
+      "-f", "lavfi", "-i", "color=c=black:s=160x90:r=24:d=3",
+      "-itsoffset", "1", "-f", "lavfi", "-i", "aevalsrc='if(between(t,1.5,1.6),0.8*sin(2*PI*1000*t),0)':s=48000:d=3",
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-vf", "settb=1/24000,setpts=N*1000+24000",
+      "-fps_mode", "passthrough", "-enc_time_base:v", "1/24000", "-video_track_timescale", "24000",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+      path.join(dir, "ov-dual-pos.mp4"),
+    ]);
+    const mixDualOn0 = await call(tools, "mix_film_audio", {
+      path: "base-silent-4s.mp4",
+      videoVolume: 0,
+      audioTracks: [{ path: "ov-dual-pos.mp4", startSeconds: 0 }],
+    });
+    const mixDualOn1 = await call(tools, "mix_film_audio", {
+      path: "delayed-video-av.mp4",
+      videoVolume: 0,
+      audioTracks: [{ path: "ov-dual-pos.mp4", startSeconds: 0 }],
+    });
+    const beepOn0 = await detectFirstBeepSec(path.join(dir, (mixDualOn0.details as { path: string }).path));
+    const beepOn1 = await detectFirstBeepSec(path.join(dir, (mixDualOn1.details as { path: string }).path));
+    expect(beepOn0).toBeCloseTo(2.5, 1);
+    expect(beepOn1).toBeCloseTo(2.5, 1);
+
+    // 17. Explicit timeBase ("video" vs "presentation") across trim_film_video & join_film_clips on delayed-video-av.mp4 (v:1..4).
+    const trimmedByVideoBase = await call(tools, "trim_film_video", {
+      path: "delayed-video-av.mp4",
+      startSeconds: 2,
+      endSeconds: 3,
+      timeBase: "video",
+    });
+    const trimmedByVideoInfo = await readFilmVideoInfo(path.join(dir, (trimmedByVideoBase.details as { path: string }).path));
+    expect(trimmedByVideoInfo.duration).toBeCloseTo(1, 1);
+    const joinedByPresBase = await call(tools, "join_film_clips", {
+      clips: [{ path: "delayed-video-av.mp4", startSeconds: 3, endSeconds: 4, timeBase: "presentation" }],
+      fps: "source",
+      width: 160,
+      height: 90,
+    });
+    expect((joinedByPresBase.details as { frameCount: number }).frameCount).toBe(24);
+  }), 150_000);
 });
 
 async function zip(destination: string, contents: Record<string, string>) {

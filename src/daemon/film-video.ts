@@ -170,7 +170,10 @@ export async function countFilmVideoPacketsInRange(
   }
 }
 
-export async function readFilmAudioDuration(file: string, signal?: AbortSignal): Promise<number | undefined> {
+export async function readFilmAudioTimeline(
+  file: string,
+  signal?: AbortSignal,
+): Promise<{ startSeconds: number; endSeconds: number; durationSeconds: number } | undefined> {
   signal?.throwIfAborted();
   const input = new Input({ source: new FilePathSource(file), formats: ALL_FORMATS });
   const abort = () => input.dispose();
@@ -178,13 +181,21 @@ export async function readFilmAudioDuration(file: string, signal?: AbortSignal):
   try {
     const audio = await input.getPrimaryAudioTrack();
     if (!audio) return undefined;
-    const duration = await audio.computeDuration() - await audio.getFirstTimestamp();
+    const [endSeconds, startSeconds] = await Promise.all([audio.computeDuration(), audio.getFirstTimestamp()]);
     signal?.throwIfAborted();
-    return Number.isFinite(duration) && duration > 0 ? duration : undefined;
+    const durationSeconds = endSeconds - startSeconds;
+    if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+      return undefined;
+    }
+    return { startSeconds, endSeconds, durationSeconds };
   } catch {
     return undefined;
   } finally {
     signal?.removeEventListener("abort", abort);
     input.dispose();
   }
+}
+
+export async function readFilmAudioDuration(file: string, signal?: AbortSignal): Promise<number | undefined> {
+  return (await readFilmAudioTimeline(file, signal))?.durationSeconds;
 }

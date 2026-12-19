@@ -3,7 +3,7 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FilmAudioTrack, FilmCandidate, FilmShot } from "../shared/film.js";
-import { FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmAudioDuration, readFilmVideoInfo } from "./film-video.js";
+import { FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmAudioTimeline, readFilmVideoInfo } from "./film-video.js";
 import { ffmpegExecutable } from "./media-tools.js";
 import { getWorkspaceMedia } from "./workspace.js";
 
@@ -26,6 +26,8 @@ export interface FilmExportOptions {
   height?: number;
   /** Optional global timeline audio tracks (narration, BGM, SFX) mixed over the assembled cut. */
   audioTracks?: readonly FilmAudioTrack[];
+  /** Optional per-shot time coordinate basis (`"video"` default, or `"presentation"` for shared container timeline). */
+  clipTimeBases?: readonly ("presentation" | "video" | undefined)[];
 }
 
 export interface ResolvedAudioOverlay {
@@ -36,6 +38,8 @@ export interface ResolvedAudioOverlay {
   volume: number;
   fadeInSeconds: number;
   fadeOutSeconds: number;
+  /** Audio track's presentation end timestamp in seconds (includes leading offset silence when audioStart > 0). */
+  sourceAudioEndSeconds?: number;
   sourceDuration?: number;
 }
 
@@ -98,7 +102,13 @@ export async function exportFilm<T>(
   options: FilmExportOptions = {},
 ): Promise<T> {
   const { width, height } = resolveExportDimensions(options.width, options.height);
-  const { clips, totalFrames, totalAudioSamples, frameRate } = await resolveFilmClips(workspace, shots, signal, options.fps);
+  const { clips, totalFrames, totalAudioSamples, frameRate } = await resolveFilmClips(
+    workspace,
+    shots,
+    signal,
+    options.fps,
+    options.clipTimeBases,
+  );
   const overlays = await resolveAudioOverlays(workspace, options.audioTracks ?? [], signal);
   const temporary = await mkdtemp(path.join(tmpdir(), "ohmygame-film-"));
   const timescale = frameRate.timescale;
@@ -114,6 +124,8 @@ export async function exportFilm<T>(
     if (captions) await writeFile(path.join(temporary, "film.srt"), captions, "utf8");
     const totalDurationSeconds = (totalFrames * frameRate.den) / frameRate.num;
     const args: string[] = [
+      // Preserve overlay container timestamps consistently regardless of whether overlays have positive start offsets.
+      ...(overlays.length ? ["-copyts"] : []),
       "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", "film.ffconcat",
     ];
     const subtitleInputIndex = captions ? 1 : -1;
@@ -157,12 +169,30 @@ export async function exportFilm<T>(
     const result = path.join(temporary, "film.mp4");
     if (!(await stat(result)).size) throw new FilmExportError("FFmpeg did not produce a film.", 500);
     signal.throwIfAborted();
+    const verified = await readFilmVideoInfo(result, signal).catch(() => {
+      signal.throwIfAborted();
+      throw new FilmExportError("FFmpeg export did not produce a readable video.", 500);
+    });
+    const actualFrames = verified.frameCount ?? totalFrames;
+    if (actualFrames !== totalFrames) {
+      throw new FilmExportError(
+        `FFmpeg export frame count (${actualFrames}) diverged from planned frame count (${totalFrames}).`,
+        500,
+      );
+    }
+    const durationTol = Math.max(0.08, (2.5 * frameRate.den) / frameRate.num);
+    if (Math.abs(verified.duration - totalDurationSeconds) > durationTol) {
+      throw new FilmExportError(
+        `FFmpeg export video duration (${verified.duration.toFixed(3)}s) diverged from planned duration (${totalDurationSeconds.toFixed(3)}s).`,
+        500,
+      );
+    }
     return await save(result, {
       width,
       height,
       fps: frameRate.display,
-      frameCount: totalFrames,
-      durationSeconds: Math.round(totalDurationSeconds * 1000) / 1000,
+      frameCount: actualFrames,
+      durationSeconds: Math.round(verified.duration * 1000) / 1000,
     });
   } finally {
     await rm(temporary, { recursive: true, force: true });
@@ -237,7 +267,7 @@ export function buildAudioMixFilter(options: {
     if (track.fadeOutSeconds > 0) {
       const effectiveEnd = track.trimEndSeconds !== undefined
         ? track.trimEndSeconds
-        : track.sourceDuration;
+        : (track.sourceAudioEndSeconds ?? track.sourceDuration);
       if (effectiveEnd !== undefined && effectiveEnd > track.trimStartSeconds) {
         const clipDuration = effectiveEnd - track.trimStartSeconds;
         const fadeDuration = Math.min(track.fadeOutSeconds, clipDuration);
@@ -275,17 +305,21 @@ async function resolveAudioOverlays(
       throw new FilmExportError(`Could not open audio track “${track.name}” in this project.`);
     });
     if (media.size > FILM_MAX_SOURCE_BYTES) throw new FilmExportError(`“${track.name}” exceeds the 1 GiB render input limit.`, 413);
+    let sourceAudioEndSeconds: number | undefined;
     let sourceDuration: number | undefined;
     if (media.mediaType === "video") {
       const info = await readFilmVideoInfo(media.absolutePath, signal).catch(() => {
         throw new FilmExportError(`Could not inspect video audio track “${track.name}”.`);
       });
       if (!info.hasAudio) throw new FilmExportError(`Video “${track.name}” does not contain an audio track.`);
-      if (track.fadeOutSeconds && track.trimEndSeconds === undefined) sourceDuration = info.duration;
+      sourceAudioEndSeconds = info.audioEndSeconds ?? info.timeline.presentationEndSeconds;
+      sourceDuration = info.audioDuration ?? info.duration;
     } else if (media.mediaType === "audio") {
-      sourceDuration = track.fadeOutSeconds && track.trimEndSeconds === undefined
-        ? await readFilmAudioDuration(media.absolutePath, signal)
+      const audioTimeline = track.fadeOutSeconds && track.trimEndSeconds === undefined
+        ? await readFilmAudioTimeline(media.absolutePath, signal)
         : undefined;
+      sourceAudioEndSeconds = audioTimeline?.endSeconds;
+      sourceDuration = audioTimeline?.durationSeconds;
     } else {
       throw new FilmExportError(`“${track.name}” is not an audio file or a video with an audio track.`);
     }
@@ -297,6 +331,7 @@ async function resolveAudioOverlays(
       volume,
       fadeInSeconds: track.fadeInSeconds ?? 0,
       fadeOutSeconds: track.fadeOutSeconds ?? 0,
+      ...(sourceAudioEndSeconds !== undefined ? { sourceAudioEndSeconds } : {}),
       sourceDuration,
     });
   }
@@ -368,12 +403,13 @@ async function resolveFilmClips(
   shots: FilmShot[],
   signal: AbortSignal,
   requestedFps?: number | "source",
+  clipTimeBases?: readonly ("presentation" | "video" | undefined)[],
 ) {
   if (!shots.length) throw new FilmExportError("Add a shot before exporting.");
   const rawClips: Array<Omit<Clip, "frames" | "audioSamples" | "exactDurationSeconds"> & { end: number; isFullEnd: boolean }> = [];
-  for (const shot of shots) {
+  for (let i = 0; i < shots.length; i += 1) {
     signal.throwIfAborted();
-    rawClips.push(await resolveRawClip(workspace, shot, signal));
+    rawClips.push(await resolveRawClip(workspace, shots[i]!, signal, clipTimeBases?.[i]));
   }
   const frameRate = validateFps(requestedFps, rawClips[0]?.sourceFps);
   const maxFrames = Math.round((MAX_FILM_DURATION_SECONDS * frameRate.num) / frameRate.den);
@@ -409,7 +445,12 @@ async function resolveFilmClips(
   return { clips, totalFrames, totalAudioSamples, frameRate };
 }
 
-async function resolveRawClip(workspace: string, shot: FilmShot, signal: AbortSignal) {
+async function resolveRawClip(
+  workspace: string,
+  shot: FilmShot,
+  signal: AbortSignal,
+  timeBase: "presentation" | "video" = "video",
+) {
   const label = shot.title || shot.id;
   const selectedVideo = shot.candidates.find((candidate) => candidate.id === shot.selectedVideoId);
   if (!selectedVideo) throw new FilmExportError(`Choose a video for “${label}”.`);
@@ -417,6 +458,7 @@ async function resolveRawClip(workspace: string, shot: FilmShot, signal: AbortSi
   const {
     duration,
     videoStartSeconds,
+    videoEndSeconds,
     audioStartSeconds,
     hasAudio,
     fps,
@@ -426,8 +468,20 @@ async function resolveRawClip(workspace: string, shot: FilmShot, signal: AbortSi
   } = await readFilmVideoInfo(video, signal).catch(() => {
     throw new FilmExportError(`The video selected for “${label}” could not be read.`);
   });
-  const start = shot.trimStartSeconds ?? 0;
-  const requestedEnd = shot.trimEndSeconds ?? start + shot.durationSeconds;
+  let start: number;
+  let requestedEnd: number;
+  if (timeBase === "presentation") {
+    const presStart = shot.trimStartSeconds ?? videoStartSeconds;
+    const presEnd = shot.trimEndSeconds ?? Math.min(videoEndSeconds, presStart + shot.durationSeconds);
+    if (presEnd <= videoStartSeconds + 1e-4 || presStart >= videoEndSeconds - 1e-4) {
+      throw new FilmExportError(`“${label}” presentation trim range [${presStart}, ${presEnd}] does not overlap video [${videoStartSeconds.toFixed(3)}, ${videoEndSeconds.toFixed(3)}].`);
+    }
+    start = Math.max(0, presStart - videoStartSeconds);
+    requestedEnd = Math.max(start, presEnd - videoStartSeconds);
+  } else {
+    start = shot.trimStartSeconds ?? 0;
+    requestedEnd = shot.trimEndSeconds ?? start + shot.durationSeconds;
+  }
   const end = Math.min(requestedEnd, duration);
   const isFullEnd = requestedEnd >= duration - 1e-6;
   const selectedAudio = shot.candidates.find((candidate) => candidate.id === shot.selectedAudioId);
@@ -467,14 +521,17 @@ async function sourceFile(workspace: string, candidate: FilmCandidate, expected:
 function normalizeClip(clip: Clip, name: string, frameRate: FrameRateSpec, width: number, height: number): string[] {
   const hasStreamOffset = clip.sourceVideoStartSeconds > 1e-4
     || (clip.sourceAudioStartSeconds !== undefined && clip.sourceAudioStartSeconds > 1e-4);
+  const needsFullTimelineResample = hasStreamOffset || (clip.start > 1e-6 && clip.sourceFrameRateIsConstant !== true);
   const absStart = Math.max(0, clip.sourceVideoStartSeconds) + clip.start;
+  const startFrame = Math.max(0, Math.round((clip.start * frameRate.num) / frameRate.den));
   const audioInputs: string[] = [];
-  const videoPrefix = hasStreamOffset && clip.start > 1e-6
-    ? `trim=start=${Math.max(0, absStart - 1e-4).toFixed(6)},`
-    : "";
-  const filters = [
-    `[0:v:0]${videoPrefix}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,fps=${frameRate.ffmpegExpr},tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame=${clip.frames},setpts=PTS-STARTPTS,format=yuv420p[v]`,
-  ];
+  // For VFR clips or non-zero stream offsets, resample on the FULL original timeline FIRST (holding any
+  // held-frame gaps accurately) and trim by output frame index afterward so cut-ins inside held-frame
+  // intervals never pull subsequent frames early or lose frame count.
+  const videoFilter = needsFullTimelineResample
+    ? `[0:v:0]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${frameRate.ffmpegExpr}:start_time=${Math.max(0, clip.sourceVideoStartSeconds).toFixed(6)},tpad=stop_mode=clone:stop_duration=2.0,trim=start_frame=${startFrame}:end_frame=${startFrame + clip.frames},setpts=PTS-STARTPTS,format=yuv420p[v]`
+    : `[0:v:0]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,fps=${frameRate.ffmpegExpr},tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame=${clip.frames},setpts=PTS-STARTPTS,format=yuv420p[v]`;
+  const filters = [videoFilter];
   const audio = (index: number, volume: number, label: string, offsetSeconds = 0, alignContainerStart?: number) => {
     const chain: string[] = [];
     if (alignContainerStart !== undefined) {
@@ -505,7 +562,7 @@ function normalizeClip(clip: Clip, name: string, frameRate: FrameRateSpec, width
     audioInputs.push(`[${label}]`);
   };
   if (clip.sourceHasAudio && clip.videoVolume > 0) {
-    audio(0, clip.videoVolume, "original", 0, hasStreamOffset ? absStart : undefined);
+    audio(0, clip.videoVolume, "original", 0, needsFullTimelineResample ? absStart : undefined);
   }
   const overlay = clip.audio && clip.audioVolume > 0 ? clip.audio : undefined;
   if (overlay) audio(1, clip.audioVolume, "overlay", clip.audioOffsetSeconds);
@@ -517,7 +574,7 @@ function normalizeClip(clip: Clip, name: string, frameRate: FrameRateSpec, width
     filters.push(`anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo,atrim=end_sample=${clip.audioSamples},asetpts=N/SR/TB[a]`);
   }
   return [
-    ...(hasStreamOffset ? ["-copyts"] : ["-ss", clip.start.toFixed(6)]),
+    ...(needsFullTimelineResample ? ["-copyts"] : ["-ss", clip.start.toFixed(6)]),
     ...filmMediaInput(clip.video),
     ...(overlay ? filmMediaInput(overlay) : []),
     "-filter_complex_threads", "2", "-filter_complex", filters.join(";"),

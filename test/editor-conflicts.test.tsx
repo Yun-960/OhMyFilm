@@ -751,6 +751,30 @@ it("waits for target board load on cross-board select, reports load errors separ
   const afterRecover = await canvasCtrl!.select({ boardId: "b2", nodeIds: ["n2-a", "n2-c"] });
   expect(afterRecover.missingNodeIds).toBeUndefined();
   expect(afterRecover.canvas?.selectedNodeIds).toEqual(["n2-a", "n2-c"]);
+
+  // Cross-board reload onto a slowly loading board with a local recovery draft must wait for initial load
+  // before evaluating abort-if-dirty / save-first (never reporting ready prematurely while offline).
+  await canvasCtrl!.select({ boardId: "b" });
+  const { id: _b2Id, ...b2BaseDoc } = structuredClone(board2.board);
+  const b2DraftDoc = structuredClone(b2BaseDoc);
+  b2DraftDoc.nodes[0]!.position = { x: 610, y: 40 };
+  b2DraftDoc.editorLayout.nodes["n2-a"] = { x: 610, y: 40 };
+  localStorage.setItem("canvas-board:p:b2", JSON.stringify({ base: b2BaseDoc, local: b2DraftDoc }));
+  const prevGetBoard = api.getBoard.getMockImplementation()!;
+  api.getBoard.mockImplementation(async (_projectId?: string, boardId?: string) => {
+    if (boardId === "b2") {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return structuredClone(board2);
+    }
+    return structuredClone(boardDisk);
+  });
+  await expect(canvasCtrl!.reloadBoard("b2", { unsavedChanges: "abort-if-dirty" })).rejects.toThrow(/unsaved/i);
+  await canvasCtrl!.select({ boardId: "b" });
+  const prevSaveBoard = api.saveBoard.getMockImplementation()!;
+  api.saveBoard.mockRejectedValueOnce(new Error("Offline during cross-board save-first"));
+  await expect(canvasCtrl!.reloadBoard("b2", { unsavedChanges: "save-first" })).rejects.toThrow(/Offline during cross-board/i);
+  api.saveBoard.mockImplementation(prevSaveBoard);
+  api.getBoard.mockImplementation(prevGetBoard);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 
@@ -1047,6 +1071,51 @@ it("marks recovered local board drafts as dirty and clears conflict state after 
   expect(boardDisk.board.nodes[0]!.position.x).toBe(400);
   expect(captured.props!.nodes[0]!.position.x).toBe(400);
   expect(localStorage.getItem("canvas-board:p:b")).toBeNull();
+  api.saveBoard.mockImplementation(normalSave);
+
+  // Queued save deduplication: X=400 (in-flight) -> X=800 (queued) -> X=1200 (submits 1200) -> move back to X=800
+  // must NOT skip saving X=800 as a stale duplicate of the superseded queued JSON!
+  let resolveDedupSave1!: (value: CanvasBoardDetail) => void;
+  let notifyDedupSave1!: () => void;
+  const dedupSave1Started = new Promise<void>((resolve) => { notifyDedupSave1 = resolve; });
+  let dedupSaveCount = 0;
+  api.saveBoard.mockImplementation((projectId: string, body: { board: CanvasBoardDetail["board"]; revision: string }) => {
+    dedupSaveCount += 1;
+    if (dedupSaveCount === 1) {
+      notifyDedupSave1();
+      return new Promise<CanvasBoardDetail>((resolve) => { resolveDedupSave1 = resolve; });
+    }
+    return normalSave(projectId, body);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 405, y: 80 } }]);
+  });
+  await dedupSave1Started;
+  // Move to 800, wait for autosave #2 to enqueue with serialized=800.
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 800, y: 80 } }]);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 420));
+  // Move to 1200 before save #1 finishes so save #2 actually submits X=1200!
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 1200, y: 80 } }]);
+  });
+  const accepted405 = structuredClone(boardDisk);
+  accepted405.revision = "b-dedup-405";
+  accepted405.board.nodes[0]!.position = { x: 405, y: 80 };
+  accepted405.board.editorLayout.nodes.n = { x: 405, y: 80 };
+  boardDisk = accepted405;
+  resolveDedupSave1(accepted405);
+  await vi.waitFor(() => expect(boardDisk.board.nodes[0]!.position.x).toBe(1200));
+  // Now move BACK to X=800 and save-first reload -> X=800 MUST land on disk!
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 800, y: 80 } }]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  await canvasCtrl!.reloadBoard("b");
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(800);
+  expect(dedupSaveCount).toBeGreaterThanOrEqual(3);
   api.saveBoard.mockImplementation(normalSave);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });

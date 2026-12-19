@@ -866,18 +866,31 @@ export function createApp(options: AppOptions = {}) {
     "inspect_stage_spatial",
     "search_3d_library",
     "search_stage_templates",
-    "render_previs_preview",
     "inspect_stage_model",
     "inspect_stage_model_topology",
   ]);
   const filmAgentTools = (project: ProjectState) => project.type === "film" ? [
     ...createFilmAgentTools(project.id, film, project.workspacePath),
     ...createFilmStageTools(project.id, film, stageLibrary, options.previsRender),
-  ].map((tool) => FILM_READ_ONLY_TOOLS.has(tool.name) ? tool : ({
-    ...tool,
-    execute: (...args: Parameters<typeof tool.execute>) =>
-      projectWrites.write(project.id, () => tool.execute(...args), args[2]),
-  })) : [];
+  ].map((tool) => {
+    if (FILM_READ_ONLY_TOOLS.has(tool.name)) return tool;
+    if (tool.name === "render_previs_preview") {
+      return {
+        ...tool,
+        execute: (...args: Parameters<typeof tool.execute>) => {
+          const saveToProject = Boolean((args[1] as { saveToProject?: unknown } | undefined)?.saveToProject);
+          return saveToProject
+            ? projectWrites.write(project.id, () => tool.execute(...args), args[2])
+            : tool.execute(...args);
+        },
+      };
+    }
+    return {
+      ...tool,
+      execute: (...args: Parameters<typeof tool.execute>) =>
+        projectWrites.write(project.id, () => tool.execute(...args), args[2]),
+    };
+  }) : [];
   /** Plugins: their index, the person's decisions, and the hosts that run native code. */
   // Desktop and standalone hosts supply the directory with the studio's built-in Skill plugins.
   const bundledPlugins = options.bundledPluginsDirectory;
@@ -1121,7 +1134,6 @@ export function createApp(options: AppOptions = {}) {
     "compare_shot_trials",
     "inspect_film_video",
     "track_film_subject",
-    "review_film_video",
     "compare_film_dialogue",
     "project_guide",
     "questionnaire",
@@ -1137,9 +1149,13 @@ export function createApp(options: AppOptions = {}) {
     "browser_use",
     MEDIA_MODEL_QUERY,
   ]);
-  const guardAgentTools = (project: ProjectState, list: ReturnType<typeof createAgentTools>) =>
+  const guardAgentTools = (
+    project: ProjectState,
+    list: ReturnType<typeof createAgentTools>,
+    options?: { skipWriteLock?: ReadonlySet<string> },
+  ) =>
     list.map((tool) => {
-      if (AGENT_READ_ONLY_TOOLS.has(tool.name)) return tool;
+      if (AGENT_READ_ONLY_TOOLS.has(tool.name) || options?.skipWriteLock?.has(tool.name)) return tool;
       if (GENERATION_TOOL_NAMES.has(tool.name)) {
         return {
           ...tool,
@@ -1196,10 +1212,10 @@ export function createApp(options: AppOptions = {}) {
       // An outside agent has no OhMyGame conversation to ask the person in, so it can't add a source's result.
       undefined,
       panelScreenshots,
-      // Not part of an OhMyGame turn, so a change of its own.
+      // Not part of an OhMyGame turn, so a change of its own (pluginWrites.run already takes projectWrites.exclusive and guards unfinished recovery).
       async (id) => (await pluginWrites.run(project, { plugin: id, action: "fork", title: "Copy the plugin into the project" },
         () => pluginServices.forkPlugin(project.workspacePath, id))).result,
-    )), ...projectPanelTools(project)],
+    ), { skipWriteLock: new Set(["fork_plugin"]) }), ...projectPanelTools(project)],
     // An outside agent's call isn't part of an OhMyGame turn, so it is a change of its own.
     pluginTools: async (project) => (await pluginServices.agentTools(project.workspacePath)).map((tool) => ({
       ...tool,

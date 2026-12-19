@@ -123,17 +123,32 @@ export class ProjectWrites {
       clearTimeout(timer);
     }
     // A read gets the workspace as it is now, so it has no version to match.
-    if (!read) {
-      this.assertVersion(id, version);
-      await this.#beforeWrite?.(id);
-    }
+    if (!read) this.assertVersion(id, version);
+    // Reserve the active slot synchronously BEFORE running any async pre-write guard so a concurrent
+    // exclusive restore cannot advance the workspace version past an already-validated stale request.
     state.active++;
     let released = false;
-    return () => {
+    const release = () => {
       if (released) return;
       released = true;
       if (--state.active === 0) state.drained?.();
     };
+    if (!read && this.#beforeWrite) {
+      try {
+        await this.#beforeWrite(id);
+        if (state.lock?.kind === "mutation") {
+          throw new ProjectWriteError(
+            "The workspace is being checkpointed or restored. Try again when it finishes.",
+            "workspace_busy",
+          );
+        }
+        this.assertVersion(id, version);
+      } catch (cause) {
+        release();
+        throw cause;
+      }
+    }
+    return release;
   }
   /** Runs a write the daemon makes on its own, such as saving a finished
    * generation's output. It has no editor version to match and nobody to

@@ -30,7 +30,7 @@ export class ElectronBrowserDriver implements BrowserDriver {
   readonly #controllers = new Set<AbortController>();
   constructor(
     private readonly views: BrowserViews,
-    private readonly reveal: (projectId: string) => void,
+    private readonly reveal: (projectId: string, options?: { restoreWindow?: boolean }) => void,
   ) {}
 
   async request(
@@ -56,7 +56,18 @@ export class ElectronBrowserDriver implements BrowserDriver {
         (!input.url || !isBrowserUrl(input.url))
       )
         throw new Error("Provide an HTTP or HTTPS URL without credentials");
-      this.reveal(input.projectId);
+      const metadataOnly =
+        input.operation === "tabs" ||
+        input.operation === "downloads" ||
+        input.operation === "pause-download" ||
+        input.operation === "resume-download" ||
+        input.operation === "cancel-download";
+      if (!metadataOnly) {
+        this.reveal(input.projectId);
+      } else if (!this.views.attached(input.projectId)) {
+        // Attach browser panel metadata in the renderer without restoring a minimized OS window.
+        this.reveal(input.projectId, { restoreWindow: false });
+      }
       await this.#wait(
         () => this.views.attached(input.projectId),
         cancellation,

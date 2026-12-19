@@ -728,6 +728,25 @@ it("supports wait_for, drag, and CDP file upload actions with workspace-path enf
         width: 600,
         height: 500,
       });
+
+      // Read-only metadata queries (tabs/downloads) must NOT invoke reveal when already attached,
+      // and must pass { restoreWindow: false } when attaching so minimized windows stay minimized.
+      const revealSpy = vi.fn();
+      const attachedDriver = new ElectronBrowserDriver(views, revealSpy);
+      await attachedDriver.request({ projectId: "p1", operation: "tabs" });
+      await attachedDriver.request({ projectId: "p1", operation: "downloads" });
+      expect(revealSpy).not.toHaveBeenCalled();
+      attachedDriver.close();
+
+      const { views: unattachedViews, editor: unattachedEditor } = create();
+      const silentReveal = vi.fn((projectId: string) => {
+        unattachedViews.attach(projectId, "panel", unattachedEditor, layout, saved, labels);
+        unattachedViews.ready(projectId, "panel");
+      });
+      const unattachedDriver = new ElectronBrowserDriver(unattachedViews, silentReveal);
+      await unattachedDriver.request({ projectId: "p1", operation: "tabs" });
+      expect(silentReveal).toHaveBeenCalledWith("p1", { restoreWindow: false });
+      unattachedDriver.close();
     } finally {
       driver.close();
     }
