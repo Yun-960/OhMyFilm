@@ -1,11 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAssetCanvasDocument, isAssetCanvasDocument, validateAssetCanvasDocument, withoutContentNodeSizes } from "../src/shared/asset-canvas.js";
-import { canvasHistoryKey, model3DViewLabels, toAssetCanvasNode } from "../src/renderer/asset-canvas-workspace.js";
 import type { Model3DModel } from "../src/shared/contracts.js";
 import { model3DModel } from "../src/shared/custom-models.js";
 import { MODEL_3D_PRESETS } from "../src/shared/model3d-presets.js";
 import { buildModel3DToolRequest, normalizeModel3DConfig } from "../src/shared/generation-config.js";
 import { MODEL3D_CONNECTION_ID } from "../src/shared/model3d-operations.js";
+
+vi.stubGlobal("navigator", { language: "en", languages: ["en"] });
+const { canvasHistoryKey, model3DViewLabels, toAssetCanvasNode } = await import("../src/renderer/asset-canvas-workspace.js");
+vi.unstubAllGlobals();
 
 describe("Asset Canvas node serialization", () => {
   it("preserves background removal intent and rejects prompt or multi-image processing", () => {

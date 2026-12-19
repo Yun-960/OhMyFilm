@@ -153,7 +153,8 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
           if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
           const merged = mergeCanvasDocument(mergeBase, outgoing, canvasOnly(remote.board));
           if (!merged) { conflict(outgoing, remote, mergeBase); throw new Error(conflictMessage); }
-          base = remote;
+          // Keep shared `base` pinned to the last server-confirmed version until the retry actually succeeds;
+          // advancing `base` early would cause a subsequent retry after network failure to overwrite remote edits.
           mergeBase = canvasOnly(remote.board);
           revision = remote.revision;
           outgoing = merged;

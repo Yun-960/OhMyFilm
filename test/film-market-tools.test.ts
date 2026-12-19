@@ -846,6 +846,96 @@ describe("Toonflow marketplace film tools", () => {
     expect(Math.abs(smallTracked.keyframes[0]!.centerY - 492)).toBeLessThanOrEqual(2);
     expect(Math.abs(smallTracked.keyframes.at(-1)!.centerX - 972)).toBeLessThanOrEqual(3);
     expect(Math.abs(smallTracked.keyframes.at(-1)!.centerY - 492)).toBeLessThanOrEqual(3);
+
+    // 7. Sub-range VFR sourceFrameCount reports exact raw packets in [1s, 2s) (15 raw frames @ 15fps, NOT 30 resampled).
+    const subRangeVfr = (await call(tools, "track_film_subject", {
+      path: "vfr-crop.mp4",
+      target: { x: 10, y: 10, width: 24, height: 24 },
+      startSeconds: 1,
+      endSeconds: 2,
+    })).details as { sourceFrameCount: number; expectedSampleCount: number; processedFrameCount: number };
+    expect(subRangeVfr.sourceFrameCount).toBe(15);
+    expect(subRangeVfr.processedFrameCount).toBeGreaterThanOrEqual(28);
+
+    // 8. Exact anchor preservation across an abrupt cut + framingRisk detection in soft mode.
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=0x202020:s=320x180:r=24:d=2",
+      "-f", "lavfi", "-i", "color=c=white:s=36x36:r=24:d=2",
+      "-filter_complex", [
+        "[1:v]drawbox=x=6:y=6:w=24:h=24:color=black:t=fill,drawbox=x=12:y=12:w=12:h=12:color=white:t=fill[fg]",
+        "[0:v][fg]overlay=x='if(lt(t,1),32,240)':y='72'",
+      ].join(";"),
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "cut-anchor.mp4"),
+    ]);
+    const exactAnchor = (await call(tools, "track_film_subject", {
+      path: "cut-anchor.mp4",
+      target: { x: 28, y: 68, width: 44, height: 44 },
+      anchorTargets: [{ atSeconds: 1, x: 236, y: 68, width: 44, height: 44 }],
+      anchorMode: "exact",
+      smoothing: 0.8,
+      cropWidth: 96,
+      cropHeight: 96,
+    })).details as typeof td & { framingRisk?: { hasRisk: boolean; outOfBoundsFrames: number; maxDeviationPx: number } };
+    const beforeCut = exactAnchor.keyframes.find((kf) => Math.abs(kf.atSeconds - 23 / 24) < 0.005)!;
+    const atCut = exactAnchor.keyframes.find((kf) => Math.abs(kf.atSeconds - 1) < 0.005)!;
+    expect(beforeCut.centerX).toBeLessThan(65);
+    expect(atCut.centerX).toBeGreaterThan(245);
+    expect(exactAnchor.framingRisk?.hasRisk).toBe(false);
+    expect(exactAnchor.framingRisk?.outOfBoundsFrames).toBe(0);
+
+    const softAnchor = (await call(tools, "track_film_subject", {
+      path: "cut-anchor.mp4",
+      target: { x: 28, y: 68, width: 44, height: 44 },
+      anchorTargets: [{ atSeconds: 1, x: 236, y: 68, width: 44, height: 44 }],
+      anchorMode: "soft",
+      smoothing: 1,
+      cropWidth: 96,
+      cropHeight: 96,
+    })).details as typeof td & { framingRisk?: { hasRisk: boolean; outOfBoundsFrames: number; maxDeviationPx: number } };
+    expect(softAnchor.framingRisk?.hasRisk).toBe(true);
+    expect(softAnchor.framingRisk!.outOfBoundsFrames).toBeGreaterThan(0);
+    expect(softAnchor.requiresReview).toBe(true);
+
+    // 9. Video track starting later than audio track (video 1..4s, audio 0..4s): both crop_film_video & reframe_film_video preserve relative 1.0s offset & full tail!
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-itsoffset", "1", "-f", "lavfi", "-i", "color=c=navy:s=160x90:r=24:d=3",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-fps_mode", "passthrough",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "24000",
+      "-c:a", "aac", "-b:a", "128k",
+      path.join(dir, "delayed-video-av.mp4"),
+    ]);
+    const delayedSrcInfo = await readFilmVideoInfo(path.join(dir, "delayed-video-av.mp4"));
+    expect(delayedSrcInfo.videoStartSeconds).toBeCloseTo(1, 2);
+    expect(delayedSrcInfo.videoEndSeconds).toBeCloseTo(4, 1);
+
+    const delayedCrop = await call(tools, "crop_film_video", {
+      path: "delayed-video-av.mp4",
+      width: 120,
+      height: 68,
+      keyframes: [{ atSeconds: 0, x: 0, y: 0 }, { atSeconds: 3, x: 40, y: 22 }],
+    });
+    const delayedCropInfo = await readFilmVideoInfo(path.join(dir, (delayedCrop.details as { path: string }).path));
+    expect(delayedCropInfo.videoStartSeconds).toBeCloseTo(1, 2);
+    expect(delayedCropInfo.videoEndSeconds).toBeCloseTo(4, 1);
+    expect(delayedCropInfo.audioEndSeconds).toBeCloseTo(4, 1);
+    expect(delayedCropInfo.frameCount).toBe(72);
+
+    const delayedReframe = await call(tools, "reframe_film_video", {
+      path: "delayed-video-av.mp4",
+      width: 160,
+      height: 90,
+      keyframes: [{ atSeconds: 0, centerX: 80, centerY: 45, zoom: 1 }, { atSeconds: 3, centerX: 80, centerY: 45, zoom: 1.5 }],
+    });
+    const delayedReframeInfo = await readFilmVideoInfo(path.join(dir, (delayedReframe.details as { path: string }).path));
+    expect(delayedReframeInfo.videoStartSeconds).toBeCloseTo(1, 2);
+    expect(delayedReframeInfo.videoEndSeconds).toBeCloseTo(4, 1);
+    expect(delayedReframeInfo.audioEndSeconds).toBeCloseTo(4, 1);
+    expect(delayedReframeInfo.frameCount).toBe(72);
   }), 90_000);
 });
 

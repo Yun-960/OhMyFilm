@@ -275,6 +275,8 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   const onConflictClearedRef = useRef(onConflictCleared);
   onConflictClearedRef.current = onConflictCleared;
   const syncedCanvasJson = useRef<string | undefined>(undefined);
+  const discardingRef = useRef(false);
+  const autosaveTimerRef = useRef<number | undefined>(undefined);
   const [actionNotice, setActionNotice] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const loadErrorRef = useRef<string | undefined>(loadError);
@@ -497,6 +499,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         console.warn(`[canvas] slow board load (${Math.round(elapsed)}ms): ${storage.boardId}`);
       }
       phaseRef.current = "ready";
+      discardingRef.current = false;
       loadErrorRef.current = undefined;
       setPhase("ready");
       settleWaiters({ status: "ready" });
@@ -504,6 +507,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       if (disposed) return;
       const message = errorMessage(error);
       phaseRef.current = "error";
+      discardingRef.current = false;
       loadErrorRef.current = message;
       setLoadError(message);
       setPhase("error");
@@ -896,9 +900,24 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
           dirty: isBoardDirty(),
         };
       },
+      discardPending() {
+        discardingRef.current = true;
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = undefined;
+        storage.discardDraft?.();
+        conflictedRef.current = false;
+        saveErrorRef.current = undefined;
+        setSaveError(undefined);
+        onConflictClearedRef.current?.();
+      },
       async reload(options) {
         const policy = options?.unsavedChanges ?? "save-first";
         const isConflicted = () => conflictedRef.current || storage.hasConflict?.() === true;
+        if (policy === "discard") {
+          window.clearTimeout(autosaveTimerRef.current);
+          autosaveTimerRef.current = undefined;
+          discardingRef.current = true;
+        }
         if (phaseRef.current === "ready") {
           // Always drain any already-in-flight save/sync operation across ALL policies (save-first, abort-if-dirty,
           // and discard) so a delayed 409 response from an older save can never run after reload starts.
@@ -948,6 +967,9 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
           }
         }
         if (policy === "discard") {
+          window.clearTimeout(autosaveTimerRef.current);
+          autosaveTimerRef.current = undefined;
+          discardingRef.current = true;
           storage.discardDraft?.();
           conflictedRef.current = false;
           saveErrorRef.current = undefined;
@@ -1105,14 +1127,27 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   }, [projectId, sync, phase, conflicted, resolving, closing]);
 
   useEffect(() => {
-    if (phase !== "ready" || !document || resolving || closing) return;
-    const timeout = window.setTimeout(() => { if (!isDesktopClosing()) void save(document).catch(() => {}); }, 350);
-    return () => window.clearTimeout(timeout);
+    if (phase !== "ready" || !document || resolving || closing || discardingRef.current) return;
+    const timeout = window.setTimeout(() => {
+      autosaveTimerRef.current = undefined;
+      if (!isDesktopClosing() && phaseRef.current === "ready" && !discardingRef.current) {
+        void save(document).catch(() => {});
+      }
+    }, 350);
+    autosaveTimerRef.current = timeout;
+    return () => {
+      window.clearTimeout(timeout);
+      if (autosaveTimerRef.current === timeout) autosaveTimerRef.current = undefined;
+    };
   }, [document, phase, save, resolving, closing]);
 
   useEffect(() => () => {
+    window.clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = undefined;
     const story = latestCanvas.current;
-    if (story && phase === "ready") void save(story).catch(() => {});
+    if (story && phase === "ready" && phaseRef.current === "ready" && !discardingRef.current) {
+      void save(story).catch(() => {});
+    }
   }, [save, phase]);
 
   const onNodesChange = useCallback((changes: NodeChange<AssetCanvasFlowNode>[]) => {

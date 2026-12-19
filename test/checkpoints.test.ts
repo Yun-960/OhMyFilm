@@ -448,7 +448,7 @@ describe("workspace checkpoints", () => {
     },
   );
 
-  it("records a symlinked .gitignore without following its rules", async () => {
+  it.skipIf(process.platform === "win32")("records a symlinked .gitignore without following its rules", async () => {
     const game = await project({
       "rules.txt": "notes.txt\n",
       "notes.txt": "notes",

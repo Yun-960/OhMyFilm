@@ -531,6 +531,29 @@ describe("editor control MCP tools", () => {
         await chmod(indexFile, 0o666);
       }
 
+      // Transactional safety #2: if persisting workspace-restore-notice.txt fails (read-only notice),
+      // BOTH workspace files AND named-checkpoints.json roll back untouched, memory version stays unchanged, and no event fires!
+      const noticeFile = path.join(project.storagePath!, "workspace-restore-notice.txt");
+      const versionBeforeNoticeRo = writes.version(project.id);
+      const countBeforeNoticeRo = (await callGuarded<{ totalCount: number }>("list_project_checkpoints")).totalCount;
+      const previewBeforeNoticeRo = await callGuarded<{ currentCommit: string }>("preview_restore_checkpoint", {
+        checkpointId: created.checkpoint.id,
+      });
+      await chmod(noticeFile, 0o444);
+      try {
+        await expect(callGuarded("restore_project_checkpoint", {
+          checkpointId: created.checkpoint.id,
+          expectedCommit: previewBeforeNoticeRo.currentCommit,
+        })).rejects.toThrow();
+        expect(JSON.parse(await readFile(path.join(workspace, "plan.json"), "utf8"))).toEqual({ step: 3 });
+        expect(await readFile(path.join(workspace, "extra.txt"), "utf8")).toBe("temporary note");
+        expect(writes.version(project.id)).toBe(versionBeforeNoticeRo);
+        expect(guardedEvents).toHaveLength(0);
+        expect((await callGuarded<{ totalCount: number }>("list_project_checkpoints")).totalCount).toBe(countBeforeNoticeRo);
+      } finally {
+        await chmod(noticeFile, 0o666);
+      }
+
       // Corrupt index protection: truncated/malformed JSON refuses reads and creates instead of silently overwriting.
       const corruptBytes = '{"version":1,"items":[{"id":"cp-1"';
       await writeFile(indexFile, corruptBytes, "utf8");

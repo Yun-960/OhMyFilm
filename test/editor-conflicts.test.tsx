@@ -958,5 +958,53 @@ it("marks recovered local board drafts as dirty and clears conflict state after 
   expect(boardDisk.board.nodes[0]!.position.x).toBe(0);
   expect(captured.props!.nodes[0]!.title).toBe("External winner");
   api.saveBoard.mockImplementation(normalSave);
+
+  // 409 three-way merge followed by network error on retry must NOT advance shared `base` and overwrite external edits on the next save!
+  const remoteRenamed = structuredClone(boardDisk);
+  remoteRenamed.revision = "b-remote-renamed";
+  remoteRenamed.board.nodes[0]!.title = "External preserved";
+  boardDisk = remoteRenamed;
+  let saveAttempt = 0;
+  api.saveBoard.mockImplementation((projectId: string, body: { board: CanvasBoardDetail["board"]; revision: string }) => {
+    saveAttempt += 1;
+    if (saveAttempt === 1) return Promise.reject(new ApiError("The board changed", 409));
+    if (saveAttempt === 2) return Promise.reject(new Error("Transient network drop after merge"));
+    return normalSave(projectId, body);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 420, y: 80 } }]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  await expect(canvasCtrl!.reloadBoard("b")).rejects.toThrow(/Transient network drop/i);
+  // Network recovers -> retry reload must preserve BOTH local position (420) AND remote title ("External preserved").
+  const afterMergeRetry = await canvasCtrl!.reloadBoard("b");
+  expect(afterMergeRetry).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(420);
+  expect(boardDisk.board.nodes[0]!.title).toBe("External preserved");
+  api.saveBoard.mockImplementation(normalSave);
+
+  // Immediate discard before 350ms autosave under a slow 150ms load must NOT trigger cleanup save or overwrite disk!
+  const prevSaveCalls = api.saveBoard.mock.calls.length;
+  const origGetBoard = api.getBoard.getMockImplementation()!;
+  api.getBoard.mockImplementation(async (projectId?: string, boardId?: string) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return origGetBoard(projectId, boardId);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([
+      { id: "n", type: "position", position: { x: 777, y: 111 } },
+      { id: "n", type: "replace", item: { ...captured.props!.nodes[0]!, position: { x: 777, y: 111 }, title: "Should be discarded" } },
+    ]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const afterSlowDiscard = await canvasCtrl!.reloadBoard("b", { unsavedChanges: "discard" });
+  expect(afterSlowDiscard).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(api.saveBoard.mock.calls.length).toBe(prevSaveCalls);
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(420);
+  expect(boardDisk.board.nodes[0]!.title).toBe("External preserved");
+  expect(captured.props!.nodes[0]!.title).toBe("External preserved");
+  api.getBoard.mockImplementation(origGetBoard);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });

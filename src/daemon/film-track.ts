@@ -38,6 +38,7 @@ export interface TrackSubjectOptions {
   sourceFrameCount?: number;
   target: TrackSubjectBox;
   anchorTargets?: readonly TrackSubjectAnchor[];
+  anchorMode?: "exact" | "soft";
   startSeconds?: number;
   endSeconds?: number;
   smoothing?: number;
@@ -63,6 +64,12 @@ export interface TrackSubjectCropKeyframe {
   y: number;
 }
 
+export interface TrackSubjectFramingRisk {
+  hasRisk: boolean;
+  outOfBoundsFrames: number;
+  maxDeviationPx: number;
+}
+
 export interface TrackSubjectResult {
   method: "optical-flow";
   sourceWidth: number;
@@ -77,6 +84,7 @@ export interface TrackSubjectResult {
   truncated: boolean;
   keyframes: TrackSubjectKeyframe[];
   cropKeyframes?: TrackSubjectCropKeyframe[];
+  framingRisk?: TrackSubjectFramingRisk;
   confidence: number[];
   flowConfidence: number[];
   appearanceConfidence: number[];
@@ -644,12 +652,35 @@ function smoothZeroPhase(values: number[], smoothing: number): number[] {
   return bwd;
 }
 
+function smoothSegmented(
+  values: number[],
+  smoothing: number,
+  boundaries: readonly number[],
+): number[] {
+  if (values.length <= 2 || smoothing <= 0.01) return [...values];
+  const cuts = [...new Set(boundaries.filter((idx) => idx > 0 && idx < values.length))].sort((a, b) => a - b);
+  if (cuts.length === 0) return smoothZeroPhase(values, smoothing);
+  const out = new Array<number>(values.length);
+  let start = 0;
+  for (const cut of [...cuts, values.length]) {
+    const segment = smoothZeroPhase(values.slice(start, cut), smoothing);
+    for (let i = 0; i < segment.length; i += 1) out[start + i] = segment[i]!;
+    start = cut;
+  }
+  return out;
+}
+
 function selectKeyframesRDP(
   points: ReadonlyArray<TrackSubjectKeyframe>,
   maxKeyframes: number,
+  pinnedIndices: ReadonlyArray<number> = [],
 ): TrackSubjectKeyframe[] {
   if (points.length <= maxKeyframes) return [...points];
   const kept = new Set<number>([0, points.length - 1]);
+  for (const idx of pinnedIndices) {
+    if (kept.size >= maxKeyframes) break;
+    if (idx > 0 && idx < points.length - 1) kept.add(idx);
+  }
   const pointError = (idx: number, aIdx: number, bIdx: number): number => {
     const a = points[aIdx]!;
     const b = points[bIdx]!;
@@ -682,6 +713,30 @@ function selectKeyframesRDP(
   return [...kept].sort((a, b) => a - b).map((idx) => points[idx]!);
 }
 
+function interpolateCropAt(
+  cropKeyframes: ReadonlyArray<TrackSubjectCropKeyframe>,
+  atSeconds: number,
+): { x: number; y: number } {
+  if (cropKeyframes.length === 1 || atSeconds <= cropKeyframes[0]!.atSeconds) {
+    return { x: cropKeyframes[0]!.x, y: cropKeyframes[0]!.y };
+  }
+  const last = cropKeyframes[cropKeyframes.length - 1]!;
+  if (atSeconds >= last.atSeconds) return { x: last.x, y: last.y };
+  for (let i = 0; i < cropKeyframes.length - 1; i += 1) {
+    const a = cropKeyframes[i]!;
+    const b = cropKeyframes[i + 1]!;
+    if (atSeconds >= a.atSeconds && atSeconds <= b.atSeconds) {
+      const dt = b.atSeconds - a.atSeconds;
+      const u = dt > 1e-9 ? (atSeconds - a.atSeconds) / dt : 0;
+      return {
+        x: a.x + (b.x - a.x) * u,
+        y: a.y + (b.y - a.y) * u,
+      };
+    }
+  }
+  return { x: last.x, y: last.y };
+}
+
 /** Tracks a user-specified subject bounding box (plus optional multi-timepoint anchor boxes) using streaming Pyramidal LK optical flow + NCC appearance verification and occlusion re-acquisition. */
 export async function trackFilmSubject(options: TrackSubjectOptions): Promise<TrackSubjectResult> {
   const {
@@ -693,6 +748,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     sourceFrameCount,
     target,
     anchorTargets = [],
+    anchorMode = "exact",
     smoothing = 0.65,
     maxKeyframes = 24,
     maxFrames = DEFAULT_MAX_TRACK_FRAMES,
@@ -734,6 +790,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   const flowConfidences: number[] = [];
   const appearanceConfidences: number[] = [];
   const reacquiredAtSeconds: number[] = [];
+  const anchorFrameIndices: number[] = [];
 
   const sourceCenterOf = (box: ProcTargetBox) => ({
     cx: clamp((box.boxX + box.centerOffsetX) / scaleX, 0, sourceWidth),
@@ -789,6 +846,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
           nextAnchorIdx += 1;
         }
         const anchoredBox = resolveProcBox(anchor, procW, procH, scaleX, scaleY);
+        anchorFrameIndices.push(idx);
         initializeFromBox(currPyr[0]!, anchoredBox);
         const { cx, cy } = sourceCenterOf(anchoredBox);
         if (isLost && lostStartIdx !== undefined && lostStartIdx > 0 && idx > lostStartIdx) {
@@ -999,13 +1057,12 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   );
   if (processedFrameCount < 2) throw new Error("Video segment must have at least 2 frames to track.");
 
-  const isFullRange = startSeconds <= 1e-6 && endSeconds >= durationSeconds - frameDuration * 0.5;
   const nominalSampleCount = Math.max(1, Math.round(((endSeconds - startSeconds) * spec.num) / spec.den));
   const expectedSampleCount = Math.max(
     hasMoreFrames ? processedFrameCount + 1 : processedFrameCount,
     nominalSampleCount,
   );
-  const reportedSourceFrames = isFullRange && sourceFrameCount !== undefined ? sourceFrameCount : expectedSampleCount;
+  const reportedSourceFrames = sourceFrameCount !== undefined ? sourceFrameCount : expectedSampleCount;
   const truncated = hasMoreFrames || (processedFrameCount >= frameLimit && expectedSampleCount > processedFrameCount);
   const coverageRatio = round(
     truncated
@@ -1015,8 +1072,32 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   );
   const coveredDurationSeconds = round(processedFrameCount * frameDuration, 3);
 
-  const smoothX = smoothZeroPhase(centersX, smoothing);
-  const smoothY = smoothZeroPhase(centersY, smoothing);
+  // In "exact" anchorMode (default), segment smoothing at anchor frames and large position cuts so manual
+  // anchors and abrupt cuts are never smeared away from the true subject position.
+  const segmentBoundaries: number[] = [];
+  const pinnedForRdp: number[] = [];
+  if (anchorMode === "exact") {
+    const jumpThreshold = Math.max(48, sourceWidth * 0.15);
+    const boundarySet = new Set<number>(anchorFrameIndices);
+    for (let i = 1; i < centersX.length; i += 1) {
+      if (Math.hypot(centersX[i]! - centersX[i - 1]!, centersY[i]! - centersY[i - 1]!) >= jumpThreshold) {
+        boundarySet.add(i);
+      }
+    }
+    segmentBoundaries.push(...boundarySet);
+    // Prioritize exact anchor frames first, then immediately preceding frames on abrupt jumps so cuts stay crisp.
+    for (const idx of [...boundarySet].sort((a, b) => a - b)) {
+      pinnedForRdp.push(idx);
+    }
+    for (const idx of [...boundarySet].sort((a, b) => a - b)) {
+      if (idx > 0 && Math.hypot(centersX[idx]! - centersX[idx - 1]!, centersY[idx]! - centersY[idx - 1]!) > 12) {
+        pinnedForRdp.push(idx - 1);
+      }
+    }
+  }
+
+  const smoothX = smoothSegmented(centersX, smoothing, segmentBoundaries);
+  const smoothY = smoothSegmented(centersY, smoothing, segmentBoundaries);
   const fullTrack: TrackSubjectKeyframe[] = smoothX.map((cx, idx) => ({
     atSeconds: round(startSeconds + idx * frameDuration, 6),
     centerX: round(clamp(cx, 0, sourceWidth), 1),
@@ -1026,7 +1107,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     appearanceConfidence: appearanceConfidences[idx]!,
   }));
 
-  const keyframes = selectKeyframesRDP(fullTrack, clamp(Math.trunc(maxKeyframes), 2, 32));
+  const keyframes = selectKeyframesRDP(fullTrack, clamp(Math.trunc(maxKeyframes), 2, 32), pinnedForRdp);
   const lostRanges: Array<{ startSeconds: number; endSeconds: number }> = [];
   let lostRangeStart: number | undefined;
   for (let i = 0; i < confidences.length; i += 1) {
@@ -1042,12 +1123,8 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     lostRanges.push({ startSeconds: lostRangeStart, endSeconds: round(startSeconds + (confidences.length - 1) * frameDuration, 3) });
   }
 
-  const averageConfidence = round(confidences.reduce((sum, c) => sum + c, 0) / confidences.length, 3);
-  const averageFlowConfidence = round(flowConfidences.reduce((sum, c) => sum + c, 0) / flowConfidences.length, 3);
-  const averageAppearanceConfidence = round(appearanceConfidences.reduce((sum, c) => sum + c, 0) / appearanceConfidences.length, 3);
-  const requiresReview = truncated || lostRanges.length > 0 || averageConfidence < 0.55 || averageAppearanceConfidence < 0.5;
-
   let cropKeyframes: TrackSubjectCropKeyframe[] | undefined;
+  let framingRisk: TrackSubjectFramingRisk | undefined;
   if (cropWidth !== undefined && cropHeight !== undefined) {
     const maxCropX = Math.max(0, sourceWidth - cropWidth);
     const maxCropY = Math.max(0, sourceHeight - cropHeight);
@@ -1056,7 +1133,37 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
       x: Math.round(clamp(kf.centerX - cropWidth * 0.5, 0, maxCropX)),
       y: Math.round(clamp(kf.centerY - cropHeight * 0.5, 0, maxCropY)),
     }));
+    // Audit the final simplified crop trajectory against every raw tracked frame so smoothing/RDP drift never silently drops the subject.
+    let outOfBoundsFrames = 0;
+    let maxDeviationPx = 0;
+    for (let i = 0; i < centersX.length; i += 1) {
+      const t = startSeconds + i * frameDuration;
+      const crop = interpolateCropAt(cropKeyframes, t);
+      const rawX = centersX[i]!;
+      const rawY = centersY[i]!;
+      const cropCenterX = crop.x + cropWidth * 0.5;
+      const cropCenterY = crop.y + cropHeight * 0.5;
+      const dev = Math.hypot(rawX - cropCenterX, rawY - cropCenterY);
+      if (dev > maxDeviationPx) maxDeviationPx = dev;
+      if (rawX < crop.x || rawX > crop.x + cropWidth || rawY < crop.y || rawY > crop.y + cropHeight) {
+        outOfBoundsFrames += 1;
+      }
+    }
+    framingRisk = {
+      hasRisk: outOfBoundsFrames > 0,
+      outOfBoundsFrames,
+      maxDeviationPx: round(maxDeviationPx, 1),
+    };
   }
+
+  const averageConfidence = round(confidences.reduce((sum, c) => sum + c, 0) / confidences.length, 3);
+  const averageFlowConfidence = round(flowConfidences.reduce((sum, c) => sum + c, 0) / flowConfidences.length, 3);
+  const averageAppearanceConfidence = round(appearanceConfidences.reduce((sum, c) => sum + c, 0) / appearanceConfidences.length, 3);
+  const requiresReview = truncated
+    || lostRanges.length > 0
+    || Boolean(framingRisk?.hasRisk)
+    || averageConfidence < 0.55
+    || averageAppearanceConfidence < 0.5;
 
   return {
     method: "optical-flow",
@@ -1072,6 +1179,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     truncated,
     keyframes,
     ...(cropKeyframes ? { cropKeyframes } : {}),
+    ...(framingRisk ? { framingRisk } : {}),
     confidence: confidences,
     flowConfidence: flowConfidences,
     appearanceConfidence: appearanceConfidences,

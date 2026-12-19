@@ -56,6 +56,7 @@ export interface CanvasBoardController {
     dirty?: boolean;
   };
   reload(options?: { unsavedChanges?: CanvasReloadUnsavedPolicy }): Promise<void>;
+  discardPending?(): void;
   getState(): {
     loadStatus: "loading" | "ready" | "error";
     loadError?: string;

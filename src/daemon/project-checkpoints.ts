@@ -140,7 +140,7 @@ function jsonResult(details: Record<string, unknown>) {
 
 export interface ProjectCheckpointToolDeps {
   checkpoints: CheckpointStore;
-  writes?: Pick<ProjectWrites, "exclusive" | "changed">;
+  writes?: Pick<ProjectWrites, "exclusive" | "changed" | "initialize">;
   snapshot?: (project: ProjectState) => Promise<string>;
   onRestored?: (changed: string[], checkpointId: string, version: string) => void;
 }
@@ -271,12 +271,14 @@ export function createProjectCheckpointTools(
 
           let beforeFilmRevision: number | undefined;
           let safetyEntry: NamedProjectCheckpoint | undefined;
+          const nextVersion = randomUUID();
           const outcome = await withCanvasLock(project.workspacePath, () =>
             checkpoints.restore(
               project,
               target.commit,
-              // Transactional commit hook: persist the automatic safety backup BEFORE finalizing restore.
-              // If writing named-checkpoints.json fails (e.g. EPERM), CheckpointStore rolls disk back atomically.
+              // Transactional commit hook: persist BOTH the safety backup index AND the durable workspace version notice
+              // BEFORE finalizing restore. If either write fails (e.g. EPERM on read-only file), roll back the index
+              // and let CheckpointStore roll every workspace file back atomically without updating in-memory version or firing events.
               async (previous) => {
                 const entry: NamedProjectCheckpoint = {
                   id: `cp-${randomUUID().slice(0, 8)}`,
@@ -288,6 +290,14 @@ export function createProjectCheckpointTools(
                 };
                 const latestStored = await readNamedProjectCheckpoints(project);
                 await writeNamedProjectCheckpoints(project, [...latestStored, entry]);
+                try {
+                  const changedPaths = (await checkpoints.diff(project, previous, target.commit)).map((item) => item.path);
+                  const notice = `The workspace was restored to named checkpoint "${target.name}" (${target.id}). Inspect the current files before continuing. Changed workspace paths: ${JSON.stringify(changedPaths)}.`;
+                  await writeWorkspaceNotice(project, notice, nextVersion);
+                } catch (cause) {
+                  await writeNamedProjectCheckpoints(project, latestStored).catch(() => {});
+                  throw cause;
+                }
                 safetyEntry = entry;
               },
               // Pre-apply verification hook: runs against the exact snapshot `checkpoints.restore` captured
@@ -312,13 +322,8 @@ export function createProjectCheckpointTools(
             ),
           );
 
-          const nextVersion = writes ? writes.changed(project.id) : randomUUID();
-          const notice = `The workspace was restored to named checkpoint "${target.name}" (${target.id}). Inspect the current files before continuing. Changed workspace paths: ${JSON.stringify(outcome.changed)}.`;
-          try {
-            await writeWorkspaceNotice(project, notice, nextVersion);
-          } finally {
-            onRestored?.(outcome.changed, target.id, nextVersion);
-          }
+          writes?.initialize(project.id, nextVersion);
+          onRestored?.(outcome.changed, target.id, nextVersion);
 
           return jsonResult({
             restored: true,

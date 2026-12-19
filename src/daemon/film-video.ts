@@ -1,4 +1,4 @@
-import { ALL_FORMATS, FilePathSource, Input } from "mediabunny";
+import { ALL_FORMATS, EncodedPacketSink, FilePathSource, Input } from "mediabunny";
 
 const ALLOWED_CONTAINERS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,aac,flac,avi,mpegts";
 export const FILM_MAX_SOURCE_BYTES = 1024 * 1024 * 1024;
@@ -9,7 +9,11 @@ export function filmMediaInput(file: string): string[] {
 
 export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Promise<{
   duration: number;
+  videoStartSeconds: number;
+  videoEndSeconds: number;
   audioDuration?: number;
+  audioStartSeconds?: number;
+  audioEndSeconds?: number;
   hasAudio: boolean;
   width: number;
   height: number;
@@ -25,7 +29,11 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
   try {
     const video = await input.getPrimaryVideoTrack();
     if (!video) throw new Error("Missing video track");
-    const duration = await video.computeDuration() - await video.getFirstTimestamp();
+    const [videoEndSeconds, videoStartSeconds] = await Promise.all([
+      video.computeDuration(),
+      video.getFirstTimestamp(),
+    ]);
+    const duration = videoEndSeconds - videoStartSeconds;
     if (!Number.isFinite(duration) || duration <= 0) throw new Error("Missing video duration");
     const [width, height, audio, metrics, packetStats] = await Promise.all([
       video.getDisplayWidth(),
@@ -35,13 +43,20 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
       video.computeFrameRateMetrics({ targetPacketCount: Infinity }).catch(() => undefined),
       video.computePacketStats(Infinity).catch(() => undefined),
     ]);
+    let audioStartSeconds: number | undefined;
+    let audioEndSeconds: number | undefined;
     let audioDuration: number | undefined;
     if (audio) {
-      const computedAudio = await Promise.all([audio.computeDuration(), audio.getFirstTimestamp()])
-        .then(([end, start]) => end - start)
+      const audioBounds = await Promise.all([audio.computeDuration(), audio.getFirstTimestamp()])
         .catch(() => undefined);
-      if (typeof computedAudio === "number" && Number.isFinite(computedAudio) && computedAudio > 0) {
-        audioDuration = computedAudio;
+      if (audioBounds) {
+        const [aEnd, aStart] = audioBounds;
+        const aDur = aEnd - aStart;
+        if (Number.isFinite(aStart) && Number.isFinite(aEnd) && Number.isFinite(aDur) && aDur > 0) {
+          audioStartSeconds = aStart;
+          audioEndSeconds = aEnd;
+          audioDuration = aDur;
+        }
       }
     }
     signal?.throwIfAborted();
@@ -66,7 +81,11 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
     }
     return {
       duration,
+      videoStartSeconds,
+      videoEndSeconds,
       ...(audioDuration !== undefined ? { audioDuration } : {}),
+      ...(audioStartSeconds !== undefined ? { audioStartSeconds } : {}),
+      ...(audioEndSeconds !== undefined ? { audioEndSeconds } : {}),
       hasAudio: Boolean(audio),
       width,
       height,
@@ -78,6 +97,38 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
   } catch (cause) {
     signal?.throwIfAborted();
     throw cause;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    input.dispose();
+  }
+}
+
+/** Counts raw source video packets whose presentation timestamp falls inside [startSeconds, endSeconds). */
+export async function countFilmVideoPacketsInRange(
+  file: string,
+  startSeconds: number,
+  endSeconds: number,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  signal?.throwIfAborted();
+  const input = new Input({ source: new FilePathSource(file), formats: ALL_FORMATS });
+  const abort = () => input.dispose();
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const video = await input.getPrimaryVideoTrack();
+    if (!video) return undefined;
+    const sink = new EncodedPacketSink(video);
+    let count = 0;
+    for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+      signal?.throwIfAborted();
+      if (packet.timestamp >= startSeconds - 1e-4 && packet.timestamp < endSeconds - 1e-4) {
+        count += 1;
+      }
+    }
+    return count;
+  } catch {
+    signal?.throwIfAborted();
+    return undefined;
   } finally {
     signal?.removeEventListener("abort", abort);
     input.dispose();

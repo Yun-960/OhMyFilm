@@ -227,7 +227,12 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
           if (policy === "abort-if-dirty" && currentCtrl?.getStatus().dirty) {
             throw new Error(`Canvas board "${currentCtrl.boardId}" has unsaved local changes. Save before switching or pass unsavedChanges: "save-first" or "discard".`);
           }
-          await flushBeforeSwitch(policy === "discard");
+          if (policy === "discard") {
+            // Explicitly discard pending edits on the source board instead of saving them during cross-board discard.
+            currentCtrl?.discardPending?.();
+          } else {
+            await flushBeforeSwitch(false);
+          }
           setActiveId(targetBoardId);
         }
         const ctrl = await waitForBoardController(targetBoardId);
