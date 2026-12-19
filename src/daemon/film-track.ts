@@ -5,11 +5,19 @@ import { ffmpegExecutable } from "./media-tools.js";
 
 const MAX_TRACK_WIDTH = 320;
 const MAX_TRACK_HEIGHT = 240;
-const MAX_TRACK_FRAMES = 1800;
+export const DEFAULT_MAX_TRACK_FRAMES = 7200;
 const MAX_FEATURES = 36;
 const LK_WINDOW_RADIUS = 3;
 const LK_ITERATIONS = 8;
 const FB_MAX_ERROR_PX = 1.8;
+
+const FINE_TEMPLATE_SIZE = 16;
+const COARSE_TEMPLATE_SIZE = 8;
+const APPEARANCE_LOST_THRESHOLD = 0.45;
+const APPEARANCE_RESEED_THRESHOLD = 0.5;
+const APPEARANCE_UPDATE_THRESHOLD = 0.68;
+const REACQUIRE_THRESHOLD = 0.68;
+const MIN_TEMPLATE_STD = 2.5;
 
 export interface TrackSubjectBox {
   x: number;
@@ -24,11 +32,13 @@ export interface TrackSubjectOptions {
   sourceHeight: number;
   durationSeconds: number;
   fps: number;
+  sourceFrameCount?: number;
   target: TrackSubjectBox;
   startSeconds?: number;
   endSeconds?: number;
   smoothing?: number;
   maxKeyframes?: number;
+  maxFrames?: number;
   cropWidth?: number;
   cropHeight?: number;
   signal?: AbortSignal;
@@ -39,6 +49,8 @@ export interface TrackSubjectKeyframe {
   centerX: number;
   centerY: number;
   confidence: number;
+  flowConfidence: number;
+  appearanceConfidence: number;
 }
 
 export interface TrackSubjectCropKeyframe {
@@ -53,11 +65,20 @@ export interface TrackSubjectResult {
   sourceHeight: number;
   fps: number;
   frameCount: number;
+  sourceFrameCount: number;
+  processedFrameCount: number;
+  coverageRatio: number;
+  truncated: boolean;
   keyframes: TrackSubjectKeyframe[];
   cropKeyframes?: TrackSubjectCropKeyframe[];
   confidence: number[];
+  flowConfidence: number[];
+  appearanceConfidence: number[];
   averageConfidence: number;
+  averageFlowConfidence: number;
+  averageAppearanceConfidence: number;
   lostRanges: Array<{ startSeconds: number; endSeconds: number }>;
+  reacquiredAtSeconds: number[];
   requiresReview: boolean;
 }
 
@@ -74,6 +95,14 @@ interface Point2D {
   y: number;
 }
 
+interface AppearanceTemplate {
+  size: number;
+  /** Zero-mean, unit-L2-norm patch values. */
+  norm: Float32Array;
+  /** Standard deviation of the source patch intensity (0..255 scale). */
+  std: number;
+}
+
 function round(value: number, places = 3): number {
   const factor = 10 ** places;
   return Math.round(value * factor) / factor;
@@ -83,7 +112,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function decodeGrayscaleFrames(
+/** Streams decoded grayscale frames one at a time so tracking uses O(1) memory even for multi-thousand-frame shots. */
+function streamGrayscaleFrames(
   file: string,
   procW: number,
   procH: number,
@@ -91,8 +121,9 @@ function decodeGrayscaleFrames(
   durationSeconds: number,
   fpsExpr: string,
   maxFrames: number,
+  onFrame: (frame: Uint8Array, index: number) => void,
   signal?: AbortSignal,
-): Promise<Uint8Array[]> {
+): Promise<number> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const args = [
@@ -107,9 +138,8 @@ function decodeGrayscaleFrames(
       "pipe:1",
     ];
     const frameBytes = procW * procH;
-    const maxTotalBytes = frameBytes * maxFrames + frameBytes;
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
+    let carry = Buffer.alloc(0);
+    let frameIndex = 0;
     let stderr = "";
     let failed: Error | undefined;
     const child = spawn(ffmpegExecutable(), args, {
@@ -118,9 +148,22 @@ function decodeGrayscaleFrames(
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stdout.on("data", (chunk: Buffer) => {
-      if (totalBytes + chunk.length > maxTotalBytes) return;
-      chunks.push(chunk);
-      totalBytes += chunk.length;
+      if (failed || frameIndex >= maxFrames) return;
+      const combined = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+      let offset = 0;
+      try {
+        while (offset + frameBytes <= combined.length && frameIndex < maxFrames) {
+          const view = new Uint8Array(combined.buffer, combined.byteOffset + offset, frameBytes);
+          onFrame(view, frameIndex);
+          frameIndex += 1;
+          offset += frameBytes;
+        }
+      } catch (error) {
+        failed = error instanceof Error ? error : new Error(String(error));
+        child.kill();
+        return;
+      }
+      carry = offset < combined.length ? Buffer.from(combined.subarray(offset)) : Buffer.alloc(0);
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-1200);
@@ -132,14 +175,7 @@ function decodeGrayscaleFrames(
         reject(new Error(`FFmpeg frame decode failed: ${failed?.message ?? (stderr.trim() || `exit ${code}`)}`));
         return;
       }
-      const all = Buffer.concat(chunks);
-      const count = Math.floor(all.length / frameBytes);
-      const frames: Uint8Array[] = [];
-      for (let i = 0; i < count; i += 1) {
-        const start = i * frameBytes;
-        frames.push(new Uint8Array(all.buffer, all.byteOffset + start, frameBytes));
-      }
-      resolve(frames);
+      resolve(frameIndex);
     });
   });
 }
@@ -191,6 +227,146 @@ function sampleBilinear(img: GrayImage, x: number, y: number): number {
     + d[row1]! * (1 - fx) * fy
     + d[row1 + 1]! * fx * fy
   );
+}
+
+/** Extracts a zero-mean, unit-L2-norm grayscale appearance template for NCC verification & re-acquisition. */
+function extractTemplate(
+  img: GrayImage,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  size: number,
+): AppearanceTemplate {
+  const count = size * size;
+  const values = new Float32Array(count);
+  let sum = 0;
+  let k = 0;
+  for (let iy = 0; iy < size; iy += 1) {
+    const sy = by + ((iy + 0.5) / size) * bh;
+    for (let ix = 0; ix < size; ix += 1) {
+      const sx = bx + ((ix + 0.5) / size) * bw;
+      const v = sampleBilinear(img, sx, sy);
+      values[k] = v;
+      sum += v;
+      k += 1;
+    }
+  }
+  const mean = sum / count;
+  let sumSq = 0;
+  for (let i = 0; i < count; i += 1) {
+    const centered = values[i]! - mean;
+    values[i] = centered;
+    sumSq += centered * centered;
+  }
+  const std = Math.sqrt(sumSq / count);
+  const norm = new Float32Array(count);
+  if (sumSq > 1e-6) {
+    const invLen = 1 / Math.sqrt(sumSq);
+    for (let i = 0; i < count; i += 1) norm[i] = values[i]! * invLen;
+  }
+  return { size, norm, std };
+}
+
+/** Computes Normalized Cross-Correlation in [-1, 1], rejecting low-contrast flat patches to prevent noise matches. */
+function templateNCC(candidate: AppearanceTemplate, reference: AppearanceTemplate): number {
+  if (reference.std < MIN_TEMPLATE_STD) return 0;
+  const minCandidateStd = Math.max(MIN_TEMPLATE_STD, reference.std * 0.25);
+  if (candidate.std < minCandidateStd) return 0;
+  let dot = 0;
+  const a = candidate.norm;
+  const b = reference.norm;
+  for (let i = 0; i < a.length; i += 1) dot += a[i]! * b[i]!;
+  return clamp(dot, -1, 1);
+}
+
+function blendTemplate(recent: AppearanceTemplate, current: AppearanceTemplate, alpha: number): AppearanceTemplate {
+  const count = recent.norm.length;
+  const merged = new Float32Array(count);
+  let sumSq = 0;
+  for (let i = 0; i < count; i += 1) {
+    const v = (1 - alpha) * recent.norm[i]! + alpha * current.norm[i]!;
+    merged[i] = v;
+    sumSq += v * v;
+  }
+  if (sumSq > 1e-6) {
+    const invLen = 1 / Math.sqrt(sumSq);
+    for (let i = 0; i < count; i += 1) merged[i] = merged[i]! * invLen;
+  }
+  return {
+    size: recent.size,
+    norm: merged,
+    std: (1 - alpha) * recent.std + alpha * current.std,
+  };
+}
+
+/** Coarse-to-fine full-frame NCC search to re-acquire a target after occlusion without external ML models. */
+function searchTargetByAppearance(
+  img: GrayImage,
+  boxW: number,
+  boxH: number,
+  initCoarse: AppearanceTemplate,
+  recentCoarse: AppearanceTemplate,
+  initFine: AppearanceTemplate,
+  recentFine: AppearanceTemplate,
+): { x: number; y: number; score: number } | undefined {
+  if (initFine.std < MIN_TEMPLATE_STD) return undefined;
+  const maxX = Math.max(0, img.width - boxW);
+  const maxY = Math.max(0, img.height - boxH);
+  const stepX = Math.max(4, Math.round(boxW / 4));
+  const stepY = Math.max(4, Math.round(boxH / 4));
+
+  const coarseTop: Array<{ x: number; y: number; score: number }> = [];
+  for (let y = 0; y <= maxY; y += stepY) {
+    for (let x = 0; x <= maxX; x += stepX) {
+      const patch = extractTemplate(img, x, y, boxW, boxH, COARSE_TEMPLATE_SIZE);
+      const score = Math.max(templateNCC(patch, initCoarse), templateNCC(patch, recentCoarse));
+      if (score < 0.45) continue;
+      if (coarseTop.length < 4) {
+        coarseTop.push({ x, y, score });
+        coarseTop.sort((a, b) => b.score - a.score);
+      } else if (score > coarseTop[coarseTop.length - 1]!.score) {
+        coarseTop[coarseTop.length - 1] = { x, y, score };
+        coarseTop.sort((a, b) => b.score - a.score);
+      }
+    }
+  }
+  if (coarseTop.length === 0) return undefined;
+
+  let best: { x: number; y: number; score: number } | undefined;
+  for (const cand of coarseTop) {
+    let curX = cand.x;
+    let curY = cand.y;
+    let curScore = -1;
+    // Two-pass local refinement: 2px grid, then 1px grid around peak.
+    for (const [radius, stride] of [[Math.max(stepX, stepY), 2], [3, 1]] as const) {
+      let localBestX = curX;
+      let localBestY = curY;
+      let localBestScore = curScore;
+      const xMin = Math.max(0, Math.round(curX - radius));
+      const xMax = Math.min(maxX, Math.round(curX + radius));
+      const yMin = Math.max(0, Math.round(curY - radius));
+      const yMax = Math.min(maxY, Math.round(curY + radius));
+      for (let y = yMin; y <= yMax; y += stride) {
+        for (let x = xMin; x <= xMax; x += stride) {
+          const fine = extractTemplate(img, x, y, boxW, boxH, FINE_TEMPLATE_SIZE);
+          const score = Math.max(templateNCC(fine, initFine), templateNCC(fine, recentFine));
+          if (score > localBestScore) {
+            localBestScore = score;
+            localBestX = x;
+            localBestY = y;
+          }
+        }
+      }
+      curX = localBestX;
+      curY = localBestY;
+      curScore = localBestScore;
+    }
+    if (!best || curScore > best.score) {
+      best = { x: curX, y: curY, score: curScore };
+    }
+  }
+  return best;
 }
 
 function detectShiTomasiFeatures(
@@ -431,7 +607,7 @@ function selectKeyframesRDP(
   return [...kept].sort((a, b) => a - b).map((idx) => points[idx]!);
 }
 
-/** Tracks a user-specified subject bounding box across video frames using Pyramidal Lucas-Kanade optical flow. */
+/** Tracks a user-specified subject bounding box across video frames using streaming Pyramidal LK optical flow + NCC appearance verification and occlusion re-acquisition. */
 export async function trackFilmSubject(options: TrackSubjectOptions): Promise<TrackSubjectResult> {
   const {
     file,
@@ -439,9 +615,11 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     sourceHeight,
     durationSeconds,
     fps,
+    sourceFrameCount,
     target,
     smoothing = 0.65,
     maxKeyframes = 24,
+    maxFrames = DEFAULT_MAX_TRACK_FRAMES,
     cropWidth,
     cropHeight,
     signal,
@@ -456,95 +634,241 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   const scaleX = procW / sourceWidth;
   const scaleY = procH / sourceHeight;
 
-  const frames = await decodeGrayscaleFrames(
+  let boxX = target.x * scaleX;
+  let boxY = target.y * scaleY;
+  const boxW = Math.max(8, target.width * scaleX);
+  const boxH = Math.max(8, target.height * scaleY);
+
+  let prevPyr: Pyramid | undefined;
+  let features: Point2D[] = [];
+  let initFine!: AppearanceTemplate;
+  let recentFine!: AppearanceTemplate;
+  let initCoarse!: AppearanceTemplate;
+  let recentCoarse!: AppearanceTemplate;
+  let isLost = false;
+  let lostStartIdx: number | undefined;
+
+  const centersX: number[] = [];
+  const centersY: number[] = [];
+  const confidences: number[] = [];
+  const flowConfidences: number[] = [];
+  const appearanceConfidences: number[] = [];
+  const reacquiredAtSeconds: number[] = [];
+
+  const frameLimit = clamp(Math.trunc(maxFrames), 2, 18_000);
+  const processedFrameCount = await streamGrayscaleFrames(
     file,
     procW,
     procH,
     startSeconds,
     endSeconds - startSeconds,
     spec.ffmpegExpr,
-    MAX_TRACK_FRAMES,
+    frameLimit,
+    (frame, idx) => {
+      signal?.throwIfAborted();
+      const currPyr = buildPyramid(frame, procW, procH);
+      if (idx === 0) {
+        prevPyr = currPyr;
+        initFine = extractTemplate(currPyr[0]!, boxX, boxY, boxW, boxH, FINE_TEMPLATE_SIZE);
+        recentFine = initFine;
+        initCoarse = extractTemplate(currPyr[0]!, boxX, boxY, boxW, boxH, COARSE_TEMPLATE_SIZE);
+        recentCoarse = initCoarse;
+        features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+        const hasTexture = initFine.std >= MIN_TEMPLATE_STD;
+        centersX.push((boxX + boxW * 0.5) / scaleX);
+        centersY.push((boxY + boxH * 0.5) / scaleY);
+        const initialScore = hasTexture ? 1 : 0;
+        flowConfidences.push(initialScore);
+        appearanceConfidences.push(initialScore);
+        confidences.push(initialScore);
+        if (!hasTexture) {
+          isLost = true;
+          lostStartIdx = 0;
+        }
+        return;
+      }
+
+      if (isLost) {
+        // Stay in lost state instead of locking onto occluders or static background; attempt full-frame NCC re-acquisition.
+        const found = searchTargetByAppearance(
+          currPyr[0]!,
+          boxW,
+          boxH,
+          initCoarse,
+          recentCoarse,
+          initFine,
+          recentFine,
+        );
+        if (found && found.score >= REACQUIRE_THRESHOLD) {
+          boxX = found.x;
+          boxY = found.y;
+          const reacquiredX = clamp((boxX + boxW * 0.5) / scaleX, 0, sourceWidth);
+          const reacquiredY = clamp((boxY + boxH * 0.5) / scaleY, 0, sourceHeight);
+          // Smoothly bridge occluded center positions between last reliable frame and re-acquired location.
+          if (lostStartIdx !== undefined && lostStartIdx > 0 && idx > lostStartIdx) {
+            const anchorIdx = lostStartIdx - 1;
+            const ax = centersX[anchorIdx]!;
+            const ay = centersY[anchorIdx]!;
+            const span = idx - anchorIdx;
+            for (let j = lostStartIdx; j < idx; j += 1) {
+              const u = (j - anchorIdx) / span;
+              centersX[j] = ax + (reacquiredX - ax) * u;
+              centersY[j] = ay + (reacquiredY - ay) * u;
+            }
+          }
+          isLost = false;
+          lostStartIdx = undefined;
+          reacquiredAtSeconds.push(round(startSeconds + (idx * spec.den) / spec.num, 3));
+          features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+          const appScore = round(clamp(found.score, 0, 1), 3);
+          centersX.push(reacquiredX);
+          centersY.push(reacquiredY);
+          flowConfidences.push(appScore);
+          appearanceConfidences.push(appScore);
+          confidences.push(appScore);
+          prevPyr = currPyr;
+          return;
+        }
+        // Still occluded or absent: hold last center and report zero confidence so lostRanges stays accurate.
+        const bestScore = found ? round(clamp(found.score * 0.4, 0, 0.2), 3) : 0;
+        centersX.push(centersX[centersX.length - 1]!);
+        centersY.push(centersY[centersY.length - 1]!);
+        flowConfidences.push(0);
+        appearanceConfidences.push(bestScore);
+        confidences.push(0);
+        prevPyr = currPyr;
+        return;
+      }
+
+      const matches: Array<{ pt: Point2D; dx: number; dy: number; fbErr: number }> = [];
+      const totalTried = Math.max(1, features.length);
+      for (const pt of features) {
+        const fwd = trackPointLK(prevPyr!, currPyr, pt);
+        if (!fwd) continue;
+        const bwd = trackPointLK(currPyr, prevPyr!, fwd);
+        if (!bwd) continue;
+        const fbErr = Math.hypot(bwd.x - pt.x, bwd.y - pt.y);
+        if (fbErr > FB_MAX_ERROR_PX) continue;
+        matches.push({ pt: fwd, dx: fwd.x - pt.x, dy: fwd.y - pt.y, fbErr });
+      }
+
+      let dx = 0;
+      let dy = 0;
+      let flowConf = 0;
+      const survivors: Point2D[] = [];
+
+      if (matches.length >= 3) {
+        const medDx = median(matches.map((m) => m.dx));
+        const medDy = median(matches.map((m) => m.dy));
+        const residuals = matches.map((m) => Math.hypot(m.dx - medDx, m.dy - medDy));
+        const mad = median(residuals);
+        const threshold = Math.max(1.5, 2.5 * mad);
+        const inliers = matches.filter((_, mIdx) => residuals[mIdx]! <= threshold);
+        if (inliers.length >= 2) {
+          let sumDx = 0;
+          let sumDy = 0;
+          let sumFb = 0;
+          for (const m of inliers) {
+            sumDx += m.dx;
+            sumDy += m.dy;
+            sumFb += m.fbErr;
+            survivors.push(m.pt);
+          }
+          dx = sumDx / inliers.length;
+          dy = sumDy / inliers.length;
+          const avgFb = sumFb / inliers.length;
+          const survivalRatio = Math.min(1, inliers.length / Math.min(12, totalTried));
+          const fbScore = clamp(1 - avgFb / FB_MAX_ERROR_PX, 0, 1);
+          flowConf = round(clamp(survivalRatio * 0.65 + fbScore * 0.35, 0, 1), 3);
+        }
+      } else if (matches.length > 0) {
+        dx = matches.reduce((s, m) => s + m.dx, 0) / matches.length;
+        dy = matches.reduce((s, m) => s + m.dy, 0) / matches.length;
+        flowConf = round(clamp((matches.length / Math.min(10, totalTried)) * 0.5, 0, 0.5), 3);
+        for (const m of matches) survivors.push(m.pt);
+      }
+
+      const candidateX = clamp(boxX + dx, 0, Math.max(0, procW - boxW));
+      const candidateY = clamp(boxY + dy, 0, Math.max(0, procH - boxH));
+      const currFine = extractTemplate(currPyr[0]!, candidateX, candidateY, boxW, boxH, FINE_TEMPLATE_SIZE);
+      const nccInit = templateNCC(currFine, initFine);
+      const nccRecent = templateNCC(currFine, recentFine);
+      const appConf = round(clamp(Math.max(nccInit, nccRecent), 0, 1), 3);
+
+      // Detect occlusion or target exit immediately whenever appearance diverges or optical flow collapses.
+      if (appConf < APPEARANCE_LOST_THRESHOLD || flowConf < 0.25) {
+        // Before marking lost, check if the target moved quickly within the frame and is immediately re-acquirable.
+        const recovered = searchTargetByAppearance(
+          currPyr[0]!,
+          boxW,
+          boxH,
+          initCoarse,
+          recentCoarse,
+          initFine,
+          recentFine,
+        );
+        if (recovered && recovered.score >= REACQUIRE_THRESHOLD) {
+          boxX = recovered.x;
+          boxY = recovered.y;
+          features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+          const recScore = round(clamp(recovered.score, 0, 1), 3);
+          centersX.push(clamp((boxX + boxW * 0.5) / scaleX, 0, sourceWidth));
+          centersY.push(clamp((boxY + boxH * 0.5) / scaleY, 0, sourceHeight));
+          flowConfidences.push(flowConf);
+          appearanceConfidences.push(recScore);
+          confidences.push(round(Math.max(0.35, recScore * 0.8), 3));
+          prevPyr = currPyr;
+          return;
+        }
+        isLost = true;
+        lostStartIdx = idx;
+        features = [];
+        centersX.push(centersX[centersX.length - 1]!);
+        centersY.push(centersY[centersY.length - 1]!);
+        flowConfidences.push(flowConf);
+        appearanceConfidences.push(appConf);
+        confidences.push(0);
+        prevPyr = currPyr;
+        return;
+      }
+
+      boxX = candidateX;
+      boxY = candidateY;
+      const combinedConf = round(clamp(Math.min(flowConf, appConf * 1.05), 0, 1), 3);
+      centersX.push(clamp((boxX + boxW * 0.5) / scaleX, 0, sourceWidth));
+      centersY.push(clamp((boxY + boxH * 0.5) / scaleY, 0, sourceHeight));
+      flowConfidences.push(flowConf);
+      appearanceConfidences.push(appConf);
+      confidences.push(combinedConf);
+
+      // Update recent appearance template gently ONLY when both flow & appearance match strongly.
+      if (flowConf >= 0.55 && appConf >= APPEARANCE_UPDATE_THRESHOLD) {
+        recentFine = blendTemplate(recentFine, currFine, 0.08);
+        const currCoarse = extractTemplate(currPyr[0]!, boxX, boxY, boxW, boxH, COARSE_TEMPLATE_SIZE);
+        recentCoarse = blendTemplate(recentCoarse, currCoarse, 0.08);
+      }
+
+      // Re-seed features inside the updated box ONLY when appearance confirms we are still on the real target.
+      if (survivors.length < 10 && appConf >= APPEARANCE_RESEED_THRESHOLD) {
+        features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+      } else {
+        features = survivors;
+      }
+      prevPyr = currPyr;
+    },
     signal,
   );
-  if (frames.length < 2) throw new Error("Video segment must have at least 2 frames to track.");
+  if (processedFrameCount < 2) throw new Error("Video segment must have at least 2 frames to track.");
 
-  let boxX = target.x * scaleX;
-  let boxY = target.y * scaleY;
-  const boxW = Math.max(8, target.width * scaleX);
-  const boxH = Math.max(8, target.height * scaleY);
-
-  let prevPyr = buildPyramid(frames[0]!, procW, procH);
-  let features = detectShiTomasiFeatures(prevPyr[0]!, boxX, boxY, boxW, boxH);
-
-  const centersX: number[] = [(boxX + boxW * 0.5) / scaleX];
-  const centersY: number[] = [(boxY + boxH * 0.5) / scaleY];
-  const confidences: number[] = [1];
-
-  for (let i = 1; i < frames.length; i += 1) {
-    signal?.throwIfAborted();
-    const currPyr = buildPyramid(frames[i]!, procW, procH);
-    const matches: Array<{ pt: Point2D; dx: number; dy: number; fbErr: number }> = [];
-    const totalTried = Math.max(1, features.length);
-    for (const pt of features) {
-      const fwd = trackPointLK(prevPyr, currPyr, pt);
-      if (!fwd) continue;
-      const bwd = trackPointLK(currPyr, prevPyr, fwd);
-      if (!bwd) continue;
-      const fbErr = Math.hypot(bwd.x - pt.x, bwd.y - pt.y);
-      if (fbErr > FB_MAX_ERROR_PX) continue;
-      matches.push({ pt: fwd, dx: fwd.x - pt.x, dy: fwd.y - pt.y, fbErr });
-    }
-
-    let dx = 0;
-    let dy = 0;
-    let confidence = 0;
-    const survivors: Point2D[] = [];
-
-    if (matches.length >= 3) {
-      const medDx = median(matches.map((m) => m.dx));
-      const medDy = median(matches.map((m) => m.dy));
-      const residuals = matches.map((m) => Math.hypot(m.dx - medDx, m.dy - medDy));
-      const mad = median(residuals);
-      const threshold = Math.max(1.5, 2.5 * mad);
-      const inliers = matches.filter((_, idx) => residuals[idx]! <= threshold);
-      if (inliers.length >= 2) {
-        let sumDx = 0;
-        let sumDy = 0;
-        let sumFb = 0;
-        for (const m of inliers) {
-          sumDx += m.dx;
-          sumDy += m.dy;
-          sumFb += m.fbErr;
-          survivors.push(m.pt);
-        }
-        dx = sumDx / inliers.length;
-        dy = sumDy / inliers.length;
-        const avgFb = sumFb / inliers.length;
-        const survivalRatio = Math.min(1, inliers.length / Math.min(12, totalTried));
-        const fbScore = clamp(1 - avgFb / FB_MAX_ERROR_PX, 0, 1);
-        confidence = round(clamp(survivalRatio * 0.65 + fbScore * 0.35, 0, 1), 3);
-      }
-    } else if (matches.length > 0) {
-      dx = matches.reduce((s, m) => s + m.dx, 0) / matches.length;
-      dy = matches.reduce((s, m) => s + m.dy, 0) / matches.length;
-      confidence = round(clamp((matches.length / Math.min(10, totalTried)) * 0.5, 0, 0.5), 3);
-      for (const m of matches) survivors.push(m.pt);
-    }
-
-    boxX = clamp(boxX + dx, 0, Math.max(0, procW - boxW));
-    boxY = clamp(boxY + dy, 0, Math.max(0, procH - boxH));
-    centersX.push(clamp((boxX + boxW * 0.5) / scaleX, 0, sourceWidth));
-    centersY.push(clamp((boxY + boxH * 0.5) / scaleY, 0, sourceHeight));
-    confidences.push(confidence);
-
-    // Re-seed features inside the updated target box whenever tracks thin out.
-    if (survivors.length < 10) {
-      features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
-    } else {
-      features = survivors;
-    }
-    prevPyr = currPyr;
-  }
+  const isFullRange = startSeconds <= 1e-6 && endSeconds >= durationSeconds - (0.5 * spec.den) / spec.num;
+  const estimatedRangeFrames = Math.max(
+    processedFrameCount,
+    isFullRange && sourceFrameCount !== undefined
+      ? sourceFrameCount
+      : Math.round(((endSeconds - startSeconds) * spec.num) / spec.den),
+  );
+  const truncated = processedFrameCount >= frameLimit && estimatedRangeFrames > processedFrameCount;
+  const coverageRatio = round(estimatedRangeFrames > 0 ? processedFrameCount / estimatedRangeFrames : 1, 4);
 
   const smoothX = smoothZeroPhase(centersX, smoothing);
   const smoothY = smoothZeroPhase(centersY, smoothing);
@@ -553,26 +877,30 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     centerX: round(clamp(cx, 0, sourceWidth), 1),
     centerY: round(clamp(smoothY[idx]!, 0, sourceHeight), 1),
     confidence: confidences[idx]!,
+    flowConfidence: flowConfidences[idx]!,
+    appearanceConfidence: appearanceConfidences[idx]!,
   }));
 
   const keyframes = selectKeyframesRDP(fullTrack, clamp(Math.trunc(maxKeyframes), 2, 32));
   const lostRanges: Array<{ startSeconds: number; endSeconds: number }> = [];
-  let lostStart: number | undefined;
+  let lostRangeStart: number | undefined;
   for (let i = 0; i < confidences.length; i += 1) {
     const low = confidences[i]! < 0.25;
-    if (low && lostStart === undefined) {
-      lostStart = round(startSeconds + (i * spec.den) / spec.num, 3);
-    } else if (!low && lostStart !== undefined) {
-      lostRanges.push({ startSeconds: lostStart, endSeconds: round(startSeconds + ((i - 1) * spec.den) / spec.num, 3) });
-      lostStart = undefined;
+    if (low && lostRangeStart === undefined) {
+      lostRangeStart = round(startSeconds + (i * spec.den) / spec.num, 3);
+    } else if (!low && lostRangeStart !== undefined) {
+      lostRanges.push({ startSeconds: lostRangeStart, endSeconds: round(startSeconds + ((i - 1) * spec.den) / spec.num, 3) });
+      lostRangeStart = undefined;
     }
   }
-  if (lostStart !== undefined) {
-    lostRanges.push({ startSeconds: lostStart, endSeconds: round(startSeconds + ((confidences.length - 1) * spec.den) / spec.num, 3) });
+  if (lostRangeStart !== undefined) {
+    lostRanges.push({ startSeconds: lostRangeStart, endSeconds: round(startSeconds + ((confidences.length - 1) * spec.den) / spec.num, 3) });
   }
 
   const averageConfidence = round(confidences.reduce((sum, c) => sum + c, 0) / confidences.length, 3);
-  const requiresReview = lostRanges.length > 0 || averageConfidence < 0.55;
+  const averageFlowConfidence = round(flowConfidences.reduce((sum, c) => sum + c, 0) / flowConfidences.length, 3);
+  const averageAppearanceConfidence = round(appearanceConfidences.reduce((sum, c) => sum + c, 0) / appearanceConfidences.length, 3);
+  const requiresReview = truncated || lostRanges.length > 0 || averageConfidence < 0.55 || averageAppearanceConfidence < 0.5;
 
   let cropKeyframes: TrackSubjectCropKeyframe[] | undefined;
   if (cropWidth !== undefined && cropHeight !== undefined) {
@@ -590,12 +918,21 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     sourceWidth,
     sourceHeight,
     fps: spec.display,
-    frameCount: frames.length,
+    frameCount: processedFrameCount,
+    sourceFrameCount: estimatedRangeFrames,
+    processedFrameCount,
+    coverageRatio,
+    truncated,
     keyframes,
     ...(cropKeyframes ? { cropKeyframes } : {}),
     confidence: confidences,
+    flowConfidence: flowConfidences,
+    appearanceConfidence: appearanceConfidences,
     averageConfidence,
+    averageFlowConfidence,
+    averageAppearanceConfidence,
     lostRanges,
+    reacquiredAtSeconds,
     requiresReview,
   };
 }

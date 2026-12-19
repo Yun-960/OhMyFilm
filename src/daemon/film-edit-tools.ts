@@ -162,7 +162,12 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         ...(fpsMode ? { fpsMode } : {}),
         ...(videoTrackTimescale ? { videoTrackTimescale } : {}),
       });
-      return result({ ...output, ...summary });
+      return result({
+        ...output,
+        ...summary,
+        inputFrameRateMode: source.frameRateIsConstant === false ? "vfr" : "cfr",
+        outputFrameRateMode: fpsMode === "passthrough" ? "vfr" : "cfr",
+      });
     }),
   }), defineTool({
     name: "reframe_film_video", label: "Reframe video with dynamic zoom and pan",
@@ -210,56 +215,113 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       const rawTargetFps = typeof fps === "number" ? fps : (source.exactFps ?? source.fps ?? 30);
       const spec = toFrameRateSpec(rawTargetFps);
 
-      // Keep exact 1:1 square pixels even when reframing across aspect ratios (e.g. 16:9 -> 9:16):
-      // pad the input to the target aspect ratio, multiply zoom by the aspect factor, and clamp (x, y) strictly inside the real source image.
+      // Keep exact 1:1 square pixels AND full 1x..8x zoom headroom even across extreme aspect ratios (e.g. 16:9 -> 9:16):
+      // First pre-crop a target-aspect moving window centered on (centerX(t), centerY(t)), then apply zoompan inside that window
+      // so zoompan's aspect compensation stays near 1.0x instead of hitting FFmpeg zoompan's internal 10x ceiling.
       const srcAspect = source.width / source.height;
       const dstAspect = width / height;
+      let baseW = source.width;
+      let baseH = source.height;
       let padW = source.width;
       let padH = source.height;
       let aspectZoom = 1;
       if (Math.abs(srcAspect - dstAspect) > 1e-4) {
         if (srcAspect > dstAspect) {
-          padH = Math.max(source.height, Math.ceil((source.width / dstAspect) / 2) * 2);
-          aspectZoom = padH / source.height;
+          baseW = Math.min(source.width, Math.max(2, Math.ceil(source.height * dstAspect)));
+          baseH = source.height;
+          padW = baseW;
+          padH = Math.max(baseH, Math.ceil(baseW / dstAspect));
+          aspectZoom = padH / baseH;
         } else {
-          padW = Math.max(source.width, Math.ceil((source.height * dstAspect) / 2) * 2);
-          aspectZoom = padW / source.width;
+          baseW = source.width;
+          baseH = Math.min(source.height, Math.max(2, Math.ceil(source.width / dstAspect)));
+          padW = Math.max(baseW, Math.ceil(baseH * dstAspect));
+          padH = baseH;
+          aspectZoom = padW / baseW;
         }
       }
+      const maxRequestedZoom = Math.max(...sorted.map((kf) => kf.zoom));
+      if (maxRequestedZoom * aspectZoom > 10) {
+        const supportedMax = Math.floor((10 / aspectZoom) * 100) / 100;
+        throw new Error(`Requested zoom (${maxRequestedZoom}x) exceeds the supported limit (${supportedMax}x) for ${source.width}×${source.height} → ${width}×${height}.`);
+      }
 
-      const tExpr = `(on*${spec.den}/${spec.num})`;
+      const tCropExpr = `(n*${spec.den}/${spec.num})`;
+      const tZoomExpr = `(on*${spec.den}/${spec.num})`;
       const zExpr = buildPiecewiseExpression(
         sorted.map((kf) => ({ t: kf.atSeconds, v: kf.zoom * aspectZoom })),
-        tExpr,
+        tZoomExpr,
         easing,
         aspectZoom,
-        8 * aspectZoom,
+        Math.min(10, 8 * aspectZoom),
       );
-      const cxExpr = buildPiecewiseExpression(
+      const cxZoomExpr = buildPiecewiseExpression(
         sorted.map((kf) => ({ t: kf.atSeconds, v: kf.centerX })),
-        tExpr,
+        tZoomExpr,
         easing,
         0,
         source.width,
       );
-      const cyExpr = buildPiecewiseExpression(
+      const cyZoomExpr = buildPiecewiseExpression(
         sorted.map((kf) => ({ t: kf.atSeconds, v: kf.centerY })),
-        tExpr,
+        tZoomExpr,
         easing,
         0,
         source.height,
       );
-      // Clamp crop top-left strictly inside the unpadded real source bounds [0, source.width - iw/zoom] x [0, source.height - ih/zoom].
-      const xExpr = `clip((${cxExpr})-iw/(2*zoom),0,max(0,${source.width}-iw/zoom))`;
-      const yExpr = `clip((${cyExpr})-ih/(2*zoom),0,max(0,${source.height}-ih/zoom))`;
 
       const filters: string[] = [`scale=${source.width}:${source.height}:flags=lanczos`, "setsar=1"];
       if (typeof fps === "number" || source.frameRateIsConstant === false) {
         filters.push("setpts=PTS-STARTPTS", `fps=${spec.ffmpegExpr}`);
+      } else {
+        filters.push("setpts=PTS-STARTPTS");
       }
-      if (padW !== source.width || padH !== source.height) {
+
+      const needsPreCrop = baseW < source.width || baseH < source.height;
+      const needsPad = padW !== baseW || padH !== baseH;
+      if (needsPreCrop || needsPad) {
+        // Use 4:4:4 during sub-frame pre-crop/pad so odd pixel boundaries keep exact geometry before final yuv420p encode.
+        filters.push("format=yuv444p");
+      }
+
+      let relCxExpr = cxZoomExpr;
+      let relCyExpr = cyZoomExpr;
+      if (needsPreCrop) {
+        const maxPreX = Math.max(0, source.width - baseW);
+        const maxPreY = Math.max(0, source.height - baseH);
+        const cxCropExpr = buildPiecewiseExpression(
+          sorted.map((kf) => ({ t: kf.atSeconds, v: kf.centerX })),
+          tCropExpr,
+          easing,
+          0,
+          source.width,
+        );
+        const cyCropExpr = buildPiecewiseExpression(
+          sorted.map((kf) => ({ t: kf.atSeconds, v: kf.centerY })),
+          tCropExpr,
+          easing,
+          0,
+          source.height,
+        );
+        const preXCropExpr = maxPreX > 0 ? `trunc(clip((${cxCropExpr})-${(baseW / 2).toFixed(6)},0,${maxPreX}))` : "0";
+        const preYCropExpr = maxPreY > 0 ? `trunc(clip((${cyCropExpr})-${(baseH / 2).toFixed(6)},0,${maxPreY}))` : "0";
+        filters.push(`crop=w=${baseW}:h=${baseH}:x='${preXCropExpr}':y='${preYCropExpr}':exact=1`);
+        if (maxPreX > 0) {
+          const preXZoomExpr = `trunc(clip((${cxZoomExpr})-${(baseW / 2).toFixed(6)},0,${maxPreX}))`;
+          relCxExpr = `((${cxZoomExpr})-(${preXZoomExpr}))`;
+        }
+        if (maxPreY > 0) {
+          const preYZoomExpr = `trunc(clip((${cyZoomExpr})-${(baseH / 2).toFixed(6)},0,${maxPreY}))`;
+          relCyExpr = `((${cyZoomExpr})-(${preYZoomExpr}))`;
+        }
+      }
+      if (needsPad) {
         filters.push(`pad=${padW}:${padH}:0:0:color=black`);
       }
+
+      // Clamp crop top-left strictly inside the real unpadded pre-crop window [0, baseW - iw/zoom] x [0, baseH - ih/zoom].
+      const xExpr = `clip((${relCxExpr})-iw/(2*zoom),0,max(0,${baseW}-iw/zoom))`;
+      const yExpr = `clip((${relCyExpr})-ih/(2*zoom),0,max(0,${baseH}-ih/zoom))`;
       filters.push(
         `zoompan=z='${zExpr}':x='${xExpr}':y='${yExpr}':d=1:s=${width}x${height}:fps=${spec.ffmpegExpr}`,
         "setsar=1",
@@ -270,11 +332,18 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         videoTrackTimescale: spec.timescale,
         copyAudio: canCopyAudio,
       });
-      return result({ ...output, keyframes: sorted, easing, targetFps: spec.display });
+      return result({
+        ...output,
+        keyframes: sorted,
+        easing,
+        targetFps: spec.display,
+        inputFrameRateMode: source.frameRateIsConstant === false ? "vfr" : "cfr",
+        outputFrameRateMode: "cfr",
+      });
     }),
   }), defineTool({
     name: "track_film_subject", label: "Track subject motion in video",
-    description: "Track a user-specified target bounding box (head, actor, or prop) across a project video using lightweight pyramidal Lucas-Kanade optical flow with forward-backward consistency checking and trajectory smoothing (no external detection models). Returns simplified keyframes, per-frame confidence, lostRanges, requiresReview, and optional ready-to-use cropKeyframes when cropWidth/cropHeight are provided. Review keyframes before calling crop_film_video or reframe_film_video.",
+    description: "Track a user-specified target bounding box (head, actor, or prop) across a project video using streaming pyramidal Lucas-Kanade optical flow with forward-backward consistency, NCC appearance verification, occlusion detection/re-acquisition, and trajectory smoothing (no external detection models). Returns simplified keyframes, split flowConfidence/appearanceConfidence, coverageRatio/truncated status, lostRanges, requiresReview, and optional ready-to-use cropKeyframes when cropWidth/cropHeight are provided. Review keyframes (or resume from a later startSeconds with a refreshed target box after complex occlusions) before calling crop_film_video or reframe_film_video.",
     parameters: Type.Object({
       ...videoInput,
       target: Type.Object({
@@ -287,10 +356,11 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       endSeconds: Type.Optional(seconds),
       smoothing: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Trajectory smoothing factor 0 (raw) to 1 (very smooth). Defaults to 0.65." })),
       maxKeyframes: Type.Optional(Type.Integer({ minimum: 2, maximum: 32, description: "Maximum simplified keyframes returned (2-32). Defaults to 24." })),
+      maxFrames: Type.Optional(Type.Integer({ minimum: 2, maximum: 18000, description: "Optional cap on processed frames (defaults to 7200). If exceeded, returns truncated: true and requiresReview: true." })),
       cropWidth: Type.Optional(dimension),
       cropHeight: Type.Optional(dimension),
     }, shape),
-    execute: async (_callId, { target, startSeconds, endSeconds, smoothing, maxKeyframes, cropWidth, cropHeight, ...input }, cancel) => withMediaTask(async () => {
+    execute: async (_callId, { target, startSeconds, endSeconds, smoothing, maxKeyframes, maxFrames, cropWidth, cropHeight, ...input }, cancel) => withMediaTask(async () => {
       const signal = deadline(cancel);
       const source = await videoSource(project.workspacePath, input, signal);
       if (target.x + target.width > source.width || target.y + target.height > source.height) {
@@ -310,11 +380,13 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         sourceHeight: source.height,
         durationSeconds: source.duration,
         fps: source.exactFps ?? source.fps ?? 24,
+        sourceFrameCount: source.frameCount,
         target,
         startSeconds,
         endSeconds,
         smoothing,
         maxKeyframes,
+        maxFrames,
         cropWidth,
         cropHeight,
         signal,
@@ -544,6 +616,7 @@ async function renderVideo<T>(source: string, filters: string[], signal: AbortSi
       "-map", "0:v:0", "-map", "0:a:0?", "-filter_threads", "2", "-vf", filters.join(","),
       "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
       ...(options?.fpsMode ? ["-fps_mode", options.fpsMode] : []),
+      ...(options?.fpsMode === "passthrough" ? ["-enc_time_base:v", "demux"] : []),
       ...(options?.videoTrackTimescale ? ["-video_track_timescale", String(options.videoTrackTimescale)] : []),
       "-movie_timescale", "240000",
       ...(options?.copyAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]),

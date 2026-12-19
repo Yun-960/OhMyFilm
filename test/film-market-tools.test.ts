@@ -605,19 +605,54 @@ describe("Toonflow marketplace film tools", () => {
     ]);
     expect(zShowinfo).toContain("30k tbn");
     expect(zShowinfo).toMatch(/duration:\s*1001\b/);
-    // Also verify cross-aspect 16:9 -> 9:16 reframing without error.
-    const portrait = await call(tools, "reframe_film_video", {
-      path: "zoom-src.mp4",
-      width: 64,
-      height: 112,
+    // Also verify cross-aspect 16:9 -> 9:16 reframing up to 6x zoom (past legacy 3.16x cap!):
+    // An 18px centered white marker in 640x360 reframed to 180x320 must scale ~16px at 1x and ~96px at 6x.
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=black:s=640x360:r=24:d=0.5",
+      "-vf", "drawbox=x=311:y=171:w=18:h=18:color=white:t=fill",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "marker-16x9.mp4"),
+    ]);
+    const measureWhiteWidth = async (relPath: string): Promise<number> => {
+      const { stdout } = await execute(ffmpeg, [
+        "-loglevel", "error", "-i", path.join(dir, relPath),
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+      ], { encoding: "buffer" as never });
+      const raw = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout, "binary");
+      let count = 0;
+      for (let x = 0; x < 180; x += 1) {
+        if (raw[160 * 180 + x]! > 180) count += 1;
+      }
+      return count;
+    };
+    const portrait1x = await call(tools, "reframe_film_video", {
+      path: "marker-16x9.mp4",
+      width: 180,
+      height: 320,
       keyframes: [
-        { atSeconds: 0, centerX: 80, centerY: 45, zoom: 1 },
-        { atSeconds: 2, centerX: 80, centerY: 45, zoom: 1.5 },
+        { atSeconds: 0, centerX: 320, centerY: 180, zoom: 1 },
+        { atSeconds: 0.5, centerX: 320, centerY: 180, zoom: 1 },
       ],
     });
-    expect(portrait.details).toMatchObject({ width: 64, height: 112, frameCount: 60 });
+    const portrait6x = await call(tools, "reframe_film_video", {
+      path: "marker-16x9.mp4",
+      width: 180,
+      height: 320,
+      keyframes: [
+        { atSeconds: 0, centerX: 320, centerY: 180, zoom: 6 },
+        { atSeconds: 0.5, centerX: 320, centerY: 180, zoom: 6 },
+      ],
+    });
+    expect(portrait6x.details).toMatchObject({ width: 180, height: 320, inputFrameRateMode: "cfr", outputFrameRateMode: "cfr" });
+    const w1x = await measureWhiteWidth((portrait1x.details as { path: string }).path);
+    const w6x = await measureWhiteWidth((portrait6x.details as { path: string }).path);
+    expect(w1x).toBeGreaterThanOrEqual(14);
+    expect(w1x).toBeLessThanOrEqual(18);
+    expect(w6x).toBeGreaterThanOrEqual(90);
+    expect(w6x).toBeLessThanOrEqual(102);
 
-    // 3. Lightweight pyramidal LK optical-flow tracking (track_film_subject) on a moving textured block.
+    // 3. Lightweight pyramidal LK optical-flow tracking (track_film_subject): normal, truncation reporting, occlusion re-acquisition, and permanent exit.
     await execute(ffmpeg, [
       "-loglevel", "error",
       "-f", "lavfi", "-i", "color=c=0x202020:s=240x136:r=24:d=1",
@@ -640,20 +675,94 @@ describe("Toonflow marketplace film tools", () => {
     const td = tracked.details as {
       method: string;
       frameCount: number;
+      sourceFrameCount: number;
+      processedFrameCount: number;
+      coverageRatio: number;
+      truncated: boolean;
       averageConfidence: number;
-      lostRanges: unknown[];
+      averageFlowConfidence: number;
+      averageAppearanceConfidence: number;
+      lostRanges: Array<{ startSeconds: number; endSeconds: number }>;
+      reacquiredAtSeconds: number[];
+      requiresReview: boolean;
       keyframes: Array<{ atSeconds: number; centerX: number; centerY: number }>;
       cropKeyframes?: Array<{ atSeconds: number; x: number; y: number }>;
     };
     expect(td.method).toBe("optical-flow");
     expect(td.frameCount).toBe(24);
+    expect(td.sourceFrameCount).toBe(24);
+    expect(td.processedFrameCount).toBe(24);
+    expect(td.coverageRatio).toBe(1);
+    expect(td.truncated).toBe(false);
     expect(td.averageConfidence).toBeGreaterThan(0.5);
+    expect(td.averageAppearanceConfidence).toBeGreaterThan(0.7);
     expect(td.lostRanges).toEqual([]);
+    expect(td.requiresReview).toBe(false);
     // Initial center ~(42, 42), final center at t=23/24 ~(157, 88).
     expect(td.keyframes[0]!.centerX).toBeCloseTo(42, -1);
     expect(td.keyframes.at(-1)!.centerX).toBeGreaterThan(135);
     expect(td.keyframes.at(-1)!.centerY).toBeGreaterThan(72);
     expect(td.cropKeyframes?.length).toBeGreaterThanOrEqual(2);
+
+    // Explicit truncation metadata when maxFrames stops before end of clip.
+    const truncatedTrack = await call(tools, "track_film_subject", {
+      path: "moving-subject.mp4",
+      target: { x: 20, y: 20, width: 44, height: 44 },
+      maxFrames: 12,
+    });
+    expect(truncatedTrack.details).toMatchObject({
+      sourceFrameCount: 24,
+      processedFrameCount: 12,
+      coverageRatio: 0.5,
+      truncated: true,
+      requiresReview: true,
+    });
+
+    // Occlusion + re-acquisition: subject hidden between t=0.6s..1.1s, then reappears further right -> re-acquires instead of locking onto background!
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=0x202020:s=240x136:r=24:d=2",
+      "-f", "lavfi", "-i", "color=c=white:s=36x36:r=24:d=2",
+      "-filter_complex", [
+        "[1:v]drawbox=x=6:y=6:w=24:h=24:color=black:t=fill,drawbox=x=12:y=12:w=12:h=12:color=white:t=fill,drawbox=x=16:y=16:w=4:h=4:color=black:t=fill[fg]",
+        "[0:v][fg]overlay=x='16+84*t':y='48':enable='not(between(t,0.6,1.1))'",
+      ].join(";"),
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "occluded-subject.mp4"),
+    ]);
+    const occluded = (await call(tools, "track_film_subject", {
+      path: "occluded-subject.mp4",
+      target: { x: 12, y: 44, width: 44, height: 44 },
+      smoothing: 0.2,
+    })).details as typeof td;
+    expect(occluded.requiresReview).toBe(true);
+    expect(occluded.lostRanges.length).toBeGreaterThanOrEqual(1);
+    expect(occluded.lostRanges[0]!.endSeconds - occluded.lostRanges[0]!.startSeconds).toBeGreaterThan(0.3);
+    expect(occluded.reacquiredAtSeconds.length).toBeGreaterThanOrEqual(1);
+    // Final center at t=47/24 (~1.958s): 16 + 84*1.958 + 18 ≈ 198.5 -> must re-acquire near right side, NOT stuck at ~84!
+    expect(occluded.keyframes.at(-1)!.centerX).toBeGreaterThan(175);
+
+    // Permanent target exit: disappears at t=0.6s and never returns -> stays lost until end without locking onto background!
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=0x202020:s=240x136:r=24:d=1.5",
+      "-f", "lavfi", "-i", "color=c=white:s=36x36:r=24:d=1.5",
+      "-filter_complex", [
+        "[1:v]drawbox=x=6:y=6:w=24:h=24:color=black:t=fill,drawbox=x=12:y=12:w=12:h=12:color=white:t=fill,drawbox=x=16:y=16:w=4:h=4:color=black:t=fill[fg]",
+        "[0:v][fg]overlay=x='20+80*t':y='48':enable='lt(t,0.6)'",
+      ].join(";"),
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "exiting-subject.mp4"),
+    ]);
+    const exited = (await call(tools, "track_film_subject", {
+      path: "exiting-subject.mp4",
+      target: { x: 16, y: 44, width: 44, height: 44 },
+    })).details as typeof td;
+    expect(exited.requiresReview).toBe(true);
+    expect(exited.lostRanges.length).toBeGreaterThanOrEqual(1);
+    expect(exited.lostRanges.at(-1)!.endSeconds).toBeGreaterThan(1.3);
+    expect(exited.reacquiredAtSeconds).toEqual([]);
+
     // Tracked cropKeyframes plug straight into crop_film_video.
     const followed = await call(tools, "crop_film_video", {
       path: "moving-subject.mp4",

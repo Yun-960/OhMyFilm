@@ -799,5 +799,101 @@ it("protects unsaved canvas edits during reloadBoard across abort-if-dirty, save
   expect(discarded).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
   expect(api.saveBoard).toHaveBeenCalledTimes(1);
   expect(captured.props!.nodes[0]!.position.x).toBe(400);
+
+  // 4. Concurrent edits arriving WHILE save-first reload is flushing must NOT be lost.
+  let resolveFirstSave!: (detail: CanvasBoardDetail) => void;
+  let notifyFirstSaveStarted!: () => void;
+  const firstSaveStarted = new Promise<void>((resolve) => { notifyFirstSaveStarted = resolve; });
+  let saveCalls = 0;
+  const originalSaveImpl = api.saveBoard.getMockImplementation()!;
+  api.saveBoard.mockImplementation((projectId: string, body: { board: CanvasBoardDetail["board"]; revision: string }) => {
+    saveCalls += 1;
+    if (saveCalls === 1) {
+      notifyFirstSaveStarted();
+      return new Promise<CanvasBoardDetail>((resolve) => {
+        resolveFirstSave = resolve;
+      });
+    }
+    return originalSaveImpl(projectId, body);
+  });
+
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 500, y: 120 } }]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const concurrentReload = canvasCtrl!.reloadBoard("b");
+  await firstSaveStarted;
+  // User edits node AGAIN to X=800 + "Second title" while save #1 (X=500) is still in flight.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([
+      { id: "n", type: "position", position: { x: 800, y: 240 } },
+      { id: "n", type: "replace", item: { ...captured.props!.nodes[0]!, position: { x: 800, y: 240 }, title: "Second title" } },
+    ]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  // Complete save #1 (disk now has X=500); reload must detect dirty X=800 and flush save #2 BEFORE reloading!
+  boardDisk = { revision: "b-concurrent-1", board: { ...boardDisk.board, nodes: [{ ...boardDisk.board.nodes[0]!, position: { x: 500, y: 120 } }], editorLayout: { ...boardDisk.board.editorLayout, nodes: { n: { x: 500, y: 120 } } } } };
+  resolveFirstSave(structuredClone(boardDisk));
+  const afterConcurrent = await concurrentReload;
+  expect(afterConcurrent).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(saveCalls).toBe(2);
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(800);
+  expect(boardDisk.board.nodes[0]!.title).toBe("Second title");
+  expect(captured.props!.nodes[0]!.position.x).toBe(800);
+  api.saveBoard.mockImplementation(originalSaveImpl);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+});
+
+it("marks recovered local board drafts as dirty and clears conflict state after discard reload", async () => {
+  vi.useRealTimers();
+  const baseCanvas = structuredClone(boardDisk.board);
+  const { id: _baseId, ...baseDoc } = baseCanvas;
+  const draftDoc = structuredClone(baseDoc);
+  draftDoc.nodes[0]!.position = { x: 320, y: 90 };
+  draftDoc.editorLayout.nodes.n = { x: 320, y: 90 };
+  localStorage.setItem("canvas-board:p:b", JSON.stringify({ base: baseDoc, local: draftDoc }));
+
+  let canvasCtrl: Parameters<NonNullable<ComponentProps<typeof CanvasWorkspace>["onControllerReady"]>>[0];
+  await act(async () => root.render(
+    <CanvasWorkspace
+      project={{ id: "p", type: "asset-canvas" } as ProjectState}
+      onControllerReady={(ctrl) => { canvasCtrl = ctrl; }}
+    />,
+  ));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+  expect(canvasCtrl?.getState()).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(captured.props!.nodes[0]!.position.x).toBe(320);
+
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  // Recovered draft must be recognized as dirty by abort-if-dirty.
+  await expect(canvasCtrl!.reloadBoard("b", { unsavedChanges: "abort-if-dirty" })).rejects.toThrow(/unsaved/i);
+  // Default save-first must flush the recovered draft to disk.
+  await canvasCtrl!.reloadBoard("b");
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(320);
+
+  // Trigger a true 409 board conflict, resolve it via discard reload, and verify a subsequent default reload succeeds without stale conflict.
+  const remoteChanged = structuredClone(boardDisk);
+  remoteChanged.revision = "b-remote-conflict";
+  remoteChanged.board.nodes[0]!.title = "Remote title";
+  boardDisk = remoteChanged;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([
+      { id: "n", type: "replace", item: { ...captured.props!.nodes[0]!, title: "Conflicting local title" } },
+    ]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  await expect(canvasCtrl!.reloadBoard("b")).rejects.toThrow();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await expect(canvasCtrl!.reloadBoard("b")).rejects.toThrow(/conflict/i);
+  const afterDiscard = await canvasCtrl!.reloadBoard("b", { unsavedChanges: "discard" });
+  expect(afterDiscard).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(captured.props!.nodes[0]!.title).toBe("Remote title");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Next default reload must NOT falsely report an unresolved conflict.
+  const afterFollowUp = await canvasCtrl!.reloadBoard("b");
+  expect(afterFollowUp).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });

@@ -13,6 +13,8 @@ export interface CanvasBoardStorage {
   boardId: string;
   load(force?: boolean): Promise<AssetCanvasDocument>;
   discardDraft?(): void;
+  hasUnsavedDraft?(): boolean;
+  hasConflict?(): boolean;
   save(canvas: AssetCanvasDocument): Promise<AssetCanvasDocument>;
   refresh(canvas: AssetCanvasDocument): Promise<AssetCanvasDocument | undefined>;
   reconcile(submitted: AssetCanvasDocument, current: AssetCanvasDocument, saved: AssetCanvasDocument): AssetCanvasDocument;
@@ -41,6 +43,7 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
   let loading: Promise<AssetCanvasDocument> | undefined;
   let operations = Promise.resolve<unknown>(undefined);
   let conflicting: (CanvasBoardConflict & { base: AssetCanvasDocument }) | undefined;
+  let recoveredDraft = false;
   const version = workspaceVersion(projectId);
   const recoveryKey = `canvas-board:${projectId}:${boardId}${version === "0" ? "" : `:${version}`}`;
   const assertWritable = (local?: AssetCanvasDocument) => {
@@ -80,13 +83,20 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
       loading ??= (async () => {
         base = await getCanvasBoard(projectId, boardId);
         let canvas = canvasOnly(base.board);
+        recoveredDraft = false;
         try {
           const stored = JSON.parse(localStorage.getItem(recoveryKey) ?? "null") as { base: AssetCanvasDocument; local: AssetCanvasDocument } | null;
           const draft = stored && { base: storedDraft(stored.base), local: storedDraft(stored.local) };
           if (draft && isAssetCanvasDocument(draft.base) && isAssetCanvasDocument(draft.local)) {
             const merged = mergeCanvasDocument(draft.base, draft.local, canvas);
-            if (merged) canvas = merged;
-            else { conflict(draft.local, base, draft.base); canvas = draft.local; }
+            if (merged) {
+              canvas = merged;
+              recoveredDraft = !sameJson(merged, canvasOnly(base.board));
+            } else {
+              conflict(draft.local, base, draft.base);
+              canvas = draft.local;
+              recoveredDraft = !sameJson(draft.local, canvasOnly(base.board));
+            }
           }
         } catch { /* Malformed recovery data does not replace the saved board. */ }
         return canvas;
@@ -97,13 +107,17 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
     },
     discardDraft: () => {
       conflicting = undefined;
+      recoveredDraft = false;
       try { localStorage.removeItem(recoveryKey); } catch { /* Ignore storage errors when discarding draft. */ }
     },
+    hasUnsavedDraft: () => recoveredDraft,
+    hasConflict: () => Boolean(conflicting),
     save: (local) => enqueue(async () => {
       await ready();
       assertWritable(local);
       // The board as loaded, its keys perhaps in another order, is not an edit.
       if (sameJson(local, canvasOnly(base!.board))) {
+        recoveredDraft = false;
         try { localStorage.removeItem(recoveryKey); } catch { /* The disk version is already saved. */ }
         return local;
       }
@@ -113,6 +127,7 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
         try {
           const saved = await saveCanvasBoard(projectId, { board: { ...outgoing, id: boardId }, revision: base!.revision }, version);
           base = saved;
+          recoveredDraft = false;
           loading = Promise.resolve(canvasOnly(saved.board));
           try { localStorage.removeItem(recoveryKey); } catch { /* A saved board remains usable without storage. */ }
           return canvasOnly(base.board);
@@ -159,6 +174,7 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
         base = saved;
       } else base = remote;
       conflicting = undefined;
+      recoveredDraft = false;
       loading = Promise.resolve(canvasOnly(base!.board));
       try { localStorage.removeItem(recoveryKey); } catch { /* The selected version is saved on disk. */ }
       return canvasOnly(base!.board);

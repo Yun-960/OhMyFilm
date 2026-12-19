@@ -235,7 +235,7 @@ function CanvasGroupNode({ data, selected }: Pick<NodeProps<AssetCanvasFlowNode>
   </div>;
 }
 
-export function CanvasBoardEditor({ project, hidden = false, storage, documents, tables, assets: localAssets, onAssetsAdded, conflicted = false, overlay, noticeTarget, onSaveReady, onSyncReady, onResolveReady, onSyncFailedChange, onSelectionChange, onBoardControllerReady, expandedDocument }: {
+export function CanvasBoardEditor({ project, hidden = false, storage, documents, tables, assets: localAssets, onAssetsAdded, conflicted = false, onConflictCleared, overlay, noticeTarget, onSaveReady, onSyncReady, onResolveReady, onSyncFailedChange, onSelectionChange, onBoardControllerReady, expandedDocument }: {
   project: ProjectState;
   hidden?: boolean;
   storage: CanvasBoardStorage;
@@ -245,6 +245,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   /** Shows media just added to the canvas before the workspace reads them back. */
   onAssetsAdded?: (assets: CanvasAssetCatalogEntry[]) => void;
   conflicted?: boolean;
+  onConflictCleared?: () => void;
   overlay?: ReactNode;
   /** The workspace's notice stack; the board's own notices join it there. Without one, the board keeps its own stack. */
   noticeTarget?: HTMLElement | null;
@@ -265,8 +266,14 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   const [saveError, setSaveError] = useState<string>();
   const saveErrorRef = useRef<string | undefined>(saveError);
   saveErrorRef.current = saveError;
+  const prevConflictedProp = useRef(conflicted);
   const conflictedRef = useRef(conflicted);
-  conflictedRef.current = conflicted;
+  if (prevConflictedProp.current !== conflicted) {
+    prevConflictedProp.current = conflicted;
+    conflictedRef.current = conflicted;
+  }
+  const onConflictClearedRef = useRef(onConflictCleared);
+  onConflictClearedRef.current = onConflictCleared;
   const syncedCanvasJson = useRef<string | undefined>(undefined);
   const [actionNotice, setActionNotice] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
@@ -456,13 +463,14 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         view: "canvas",
       }, model3DCatalog.models);
       const loadedJson = JSON.stringify(loadedDoc);
+      const hasRecoveredDraft = storage.hasUnsavedDraft?.() === true;
       nodesRef.current = loadedNodes;
       latestCanvas.current = loadedDoc;
-      syncedCanvasJson.current = loadedJson;
+      syncedCanvasJson.current = hasRecoveredDraft ? undefined : loadedJson;
       setNodes(loadedNodes);
       setEditorLayout(story.editorLayout);
       setEdges(story.edges);
-      queuedCanvas.current = loadedJson;
+      queuedCanvas.current = hasRecoveredDraft ? undefined : loadedJson;
       lastSave.current = Promise.resolve();
       setImageModels(models);
       setBackgroundRemovalModels(imageCatalog.backgroundRemovalModels ?? []);
@@ -816,8 +824,12 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
           reconcileCanvas(submitted, saved);
           const currentJson = latestCanvas.current ? JSON.stringify(latestCanvas.current) : undefined;
           const submittedJson = JSON.stringify(submitted);
-          if (currentJson === submittedJson || currentJson === JSON.stringify(saved)) {
+          const savedJson = JSON.stringify(saved);
+          if (currentJson === submittedJson || currentJson === savedJson) {
             syncedCanvasJson.current = currentJson;
+          } else {
+            // Concurrent edits arrived while saving; record what actually landed on disk so isBoardDirty() stays true.
+            syncedCanvasJson.current = savedJson;
           }
         }
       });
@@ -862,8 +874,9 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     };
     const isBoardDirty = () => {
       if (phaseRef.current !== "ready" || !latestCanvas.current) return false;
+      if (storage.hasUnsavedDraft?.()) return true;
       const currentJson = JSON.stringify(latestCanvas.current);
-      return syncedCanvasJson.current !== undefined && currentJson !== syncedCanvasJson.current;
+      return syncedCanvasJson.current === undefined || currentJson !== syncedCanvasJson.current;
     };
     const controller: CanvasBoardController = {
       boardId: storage.boardId,
@@ -876,22 +889,57 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       },
       async reload(options) {
         const policy = options?.unsavedChanges ?? "save-first";
+        const isConflicted = () => conflictedRef.current || storage.hasConflict?.() === true;
         if (phaseRef.current === "ready") {
           const dirty = isBoardDirty() || Boolean(saveErrorRef.current);
-          if (conflictedRef.current && policy !== "discard") {
+          if (isConflicted() && policy !== "discard") {
             throw new Error(`Canvas board "${storage.boardId}" has an unresolved conflict. Resolve it first or pass unsavedChanges: "discard".`);
           }
-          if (dirty) {
-            if (policy === "abort-if-dirty") {
-              throw new Error(`Canvas board "${storage.boardId}" has unsaved local changes. Pass unsavedChanges: "save-first" to save before reloading, or "discard" to discard them.`);
+          if (policy === "abort-if-dirty" && dirty) {
+            throw new Error(`Canvas board "${storage.boardId}" has unsaved local changes. Pass unsavedChanges: "save-first" to save before reloading, or "discard" to discard them.`);
+          }
+          if (policy === "save-first") {
+            const MAX_FLUSH_PASSES = 6;
+            let flushedAny = false;
+            for (let pass = 0; pass < MAX_FLUSH_PASSES; pass += 1) {
+              await pendingImport.current;
+              await operationChain.current.catch(() => {});
+              if (isConflicted()) {
+                throw new Error(`Canvas board "${storage.boardId}" has an unresolved conflict. Resolve it first or pass unsavedChanges: "discard".`);
+              }
+              const dirtyNow = isBoardDirty() || Boolean(saveErrorRef.current);
+              if (!dirtyNow) {
+                if (flushedAny) {
+                  // Yield one macrotask so any same-tick React state update from a concurrent edit commits to latestCanvas.
+                  await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+                  if (isBoardDirty() || Boolean(saveErrorRef.current)) continue;
+                }
+                break;
+              }
+              const current = latestCanvas.current;
+              if (!current) break;
+              const currentJson = JSON.stringify(current);
+              if (queuedCanvas.current === currentJson && currentJson !== syncedCanvasJson.current) {
+                queuedCanvas.current = undefined;
+              }
+              flushedAny = true;
+              await save(current);
             }
-            if (policy === "save-first" && latestCanvas.current) {
-              await save(latestCanvas.current);
+            await operationChain.current.catch(() => {});
+            if (isConflicted()) {
+              throw new Error(`Canvas board "${storage.boardId}" has an unresolved conflict. Resolve it first or pass unsavedChanges: "discard".`);
+            }
+            if (isBoardDirty() || Boolean(saveErrorRef.current)) {
+              throw new Error(`Canvas board "${storage.boardId}" kept changing while saving before reload. Aborted reload to protect unsaved changes.`);
             }
           }
         }
         if (policy === "discard") {
           storage.discardDraft?.();
+          conflictedRef.current = false;
+          saveErrorRef.current = undefined;
+          setSaveError(undefined);
+          onConflictClearedRef.current?.();
         }
         phaseRef.current = "loading";
         loadErrorRef.current = undefined;

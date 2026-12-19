@@ -825,6 +825,7 @@ export class CheckpointStore {
     project: CheckpointProject,
     commit: string,
     complete?: (previous: string) => Promise<void>,
+    beforeApply?: (previous: string) => Promise<void>,
   ): Promise<CheckpointRestoreResult> {
     return this.#serialize(project, async () => {
       const recovering = await this.unfinished(project);
@@ -837,6 +838,7 @@ export class CheckpointStore {
       const gitdir = checkpointDirectory(project);
       const target = await readCommit(gitdir, commit);
       const current = await this.#snapshot(project);
+      await beforeApply?.(current.commit);
       const { changes, omitted } = await this.#compare(gitdir, current, target);
       // A file of the target that is left out, though the target could read its place, is one whose place cannot be read now.
       const missed = unread([target]);

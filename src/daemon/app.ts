@@ -854,7 +854,11 @@ export function createApp(options: AppOptions = {}) {
   const filmAgentTools = (project: ProjectState) => project.type === "film" ? [
     ...createFilmAgentTools(project.id, film, project.workspacePath),
     ...createFilmStageTools(project.id, film, stageLibrary, options.previsRender),
-  ] : [];
+  ].map((tool) => ({
+    ...tool,
+    execute: (...args: Parameters<typeof tool.execute>) =>
+      projectWrites.write(project.id, () => tool.execute(...args), args[2]),
+  })) : [];
   /** Plugins: their index, the person's decisions, and the hosts that run native code. */
   // Desktop and standalone hosts supply the directory with the studio's built-in Skill plugins.
   const bundledPlugins = options.bundledPluginsDirectory;
@@ -1078,6 +1082,7 @@ export function createApp(options: AppOptions = {}) {
     ...createEditorControlTools(project.id, editorControl),
     ...createProjectCheckpointTools(project, {
       checkpoints,
+      writes: projectWrites,
       snapshot: snapshotWorkspace,
       onRestored: (changed, checkpointId) => {
         if (changed.length > 0) {

@@ -8,9 +8,19 @@ import { FILM_FILE } from "../shared/film.js";
 import { withCanvasLock } from "./canvas-workspace.js";
 import { writeAtomically } from "./checkpoint-objects.js";
 import type { CheckpointStore } from "./checkpoints.js";
+import type { ProjectWrites } from "./project-writes.js";
 
 const NAMED_CHECKPOINTS_FILE = "named-checkpoints.json";
 const MAX_NAMED_CHECKPOINTS = 200;
+
+export class CheckpointIndexCorruptError extends Error {
+  readonly indexPath: string;
+  constructor(indexPath: string, detail: string) {
+    super(`Named checkpoint index is corrupted and was preserved untouched (${indexPath}): ${detail}`);
+    this.name = "CheckpointIndexCorruptError";
+    this.indexPath = indexPath;
+  }
+}
 
 export interface NamedProjectCheckpoint {
   id: string;
@@ -26,6 +36,16 @@ interface StoredNamedCheckpoints {
   items: NamedProjectCheckpoint[];
 }
 
+const checkpointLocks = new Map<string, Promise<unknown>>();
+function withCheckpointIndexLock<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const result = (checkpointLocks.get(key) ?? Promise.resolve()).catch(() => {}).then(operation);
+  checkpointLocks.set(key, result);
+  void result.finally(() => {
+    if (checkpointLocks.get(key) === result) checkpointLocks.delete(key);
+  }).catch(() => {});
+  return result;
+}
+
 function projectStorageDir(project: Pick<ProjectState, "storagePath" | "workspacePath">): string {
   return project.storagePath ?? path.dirname(project.workspacePath);
 }
@@ -34,25 +54,44 @@ function namedCheckpointsPath(project: Pick<ProjectState, "storagePath" | "works
   return path.join(projectStorageDir(project), NAMED_CHECKPOINTS_FILE);
 }
 
+function isValidCheckpointEntry(item: unknown): item is NamedProjectCheckpoint {
+  if (!item || typeof item !== "object") return false;
+  const candidate = item as Record<string, unknown>;
+  return (
+    typeof candidate.id === "string" && candidate.id.length > 0
+    && typeof candidate.name === "string" && candidate.name.length > 0
+    && typeof candidate.commit === "string" && candidate.commit.length > 0
+    && typeof candidate.createdAt === "string" && candidate.createdAt.length > 0
+    && (candidate.note === undefined || typeof candidate.note === "string")
+    && (candidate.filmRevision === undefined || (typeof candidate.filmRevision === "number" && Number.isSafeInteger(candidate.filmRevision)))
+  );
+}
+
 export async function readNamedProjectCheckpoints(
   project: Pick<ProjectState, "storagePath" | "workspacePath">,
 ): Promise<NamedProjectCheckpoint[]> {
+  const indexPath = namedCheckpointsPath(project);
+  let raw: string;
   try {
-    const raw = await readFile(namedCheckpointsPath(project), "utf8");
-    const parsed = JSON.parse(raw) as Partial<StoredNamedCheckpoints>;
-    if (!Array.isArray(parsed.items)) return [];
-    return parsed.items.filter(
-      (item): item is NamedProjectCheckpoint =>
-        Boolean(item)
-        && typeof item.id === "string"
-        && typeof item.name === "string"
-        && typeof item.commit === "string"
-        && typeof item.createdAt === "string",
-    );
+    raw = await readFile(indexPath, "utf8");
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === "ENOENT") return [];
-    return [];
+    throw cause;
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (cause) {
+    throw new CheckpointIndexCorruptError(indexPath, cause instanceof Error ? cause.message : "invalid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== 1 || !Array.isArray((parsed as { items?: unknown }).items)) {
+    throw new CheckpointIndexCorruptError(indexPath, "invalid index header or unsupported version");
+  }
+  const items = (parsed as { items: unknown[] }).items;
+  if (!items.every(isValidCheckpointEntry)) {
+    throw new CheckpointIndexCorruptError(indexPath, "one or more checkpoint entries are malformed");
+  }
+  return items;
 }
 
 export async function listNamedProjectCheckpointCommits(
@@ -95,6 +134,7 @@ function jsonResult(details: Record<string, unknown>) {
 
 export interface ProjectCheckpointToolDeps {
   checkpoints: CheckpointStore;
+  writes?: Pick<ProjectWrites, "exclusive" | "changed">;
   snapshot?: (project: ProjectState) => Promise<string>;
   onRestored?: (changed: string[], checkpointId: string) => void;
 }
@@ -105,11 +145,16 @@ export function createProjectCheckpointTools(
   project: ProjectState,
   deps: ProjectCheckpointToolDeps,
 ): ToolDefinition[] {
-  const { checkpoints, onRestored } = deps;
+  const { checkpoints, writes, onRestored } = deps;
+  const lockKey = path.resolve(projectStorageDir(project));
   const takeSnapshot = () =>
     deps.snapshot
       ? deps.snapshot(project)
       : withCanvasLock(project.workspacePath, () => checkpoints.snapshot(project));
+  const runExclusive = <T>(operation: () => Promise<T>): Promise<T> =>
+    withCheckpointIndexLock(lockKey, () =>
+      writes ? writes.exclusive(project.id, operation) : operation(),
+    );
 
   return [
     defineTool({
@@ -125,21 +170,24 @@ export function createProjectCheckpointTools(
       execute: async (_id, { name, note }) => {
         const trimmedName = name.trim();
         if (!trimmedName) throw new Error("Checkpoint name cannot be empty.");
-        const [commit, filmRevision] = await Promise.all([
-          takeSnapshot(),
-          readFilmRevision(project.workspacePath),
-        ]);
-        const entry: NamedProjectCheckpoint = {
-          id: `cp-${randomUUID().slice(0, 8)}`,
-          name: trimmedName,
-          ...(note?.trim() ? { note: note.trim() } : {}),
-          commit,
-          ...(filmRevision !== undefined ? { filmRevision } : {}),
-          createdAt: new Date().toISOString(),
-        };
-        const existing = await readNamedProjectCheckpoints(project);
-        await writeNamedProjectCheckpoints(project, [...existing, entry]);
-        return jsonResult({ checkpoint: entry });
+        return withCheckpointIndexLock(lockKey, async () => {
+          // Validate existing index BEFORE taking a snapshot or writing so a corrupt index is never overwritten.
+          const existing = await readNamedProjectCheckpoints(project);
+          const [commit, filmRevision] = await Promise.all([
+            takeSnapshot(),
+            readFilmRevision(project.workspacePath),
+          ]);
+          const entry: NamedProjectCheckpoint = {
+            id: `cp-${randomUUID().slice(0, 8)}`,
+            name: trimmedName,
+            ...(note?.trim() ? { note: note.trim() } : {}),
+            commit,
+            ...(filmRevision !== undefined ? { filmRevision } : {}),
+            createdAt: new Date().toISOString(),
+          };
+          await writeNamedProjectCheckpoints(project, [...existing, entry]);
+          return jsonResult({ checkpoint: entry });
+        });
       },
     }),
     defineTool({
@@ -200,7 +248,7 @@ export function createProjectCheckpointTools(
       name: "restore_project_checkpoint",
       label: "Restore project checkpoint",
       description:
-        "Restore the project workspace to a saved named checkpoint. Automatically saves a safety backup checkpoint of the pre-restore state so the restore itself is reversible. Optionally pass expectedCommit or expectedFilmRevision (from preview_restore_checkpoint) to abort if the workspace changed since previewing.",
+        "Restore the project workspace to a saved named checkpoint inside an exclusive, rollback-safe transaction. Automatically saves a safety backup checkpoint of the pre-restore state inside the same transaction so any failure rolls disk back cleanly. Optionally pass expectedCommit or expectedFilmRevision (from preview_restore_checkpoint) to abort if the workspace changed since previewing.",
       parameters: Type.Object({
         checkpointId: Type.String({ minLength: 1, maxLength: 120 }),
         expectedCommit: Type.Optional(Type.String({ minLength: 7, maxLength: 64 })),
@@ -208,61 +256,73 @@ export function createProjectCheckpointTools(
       }, exact),
       executionMode: "sequential",
       execute: async (_id, { checkpointId, expectedCommit, expectedFilmRevision }) => {
-        const stored = await readNamedProjectCheckpoints(project);
-        const target = stored.find((item) => item.id === checkpointId);
-        if (!target) throw new Error(`Project checkpoint not found: ${checkpointId}`);
-        if (!(await checkpoints.held(project, target.commit))) {
-          throw new Error(`Checkpoint "${checkpointId}" snapshot data is no longer available.`);
-        }
-        if (await checkpoints.unfinished(project)) {
-          throw new Error("Recover the interrupted file restore before restoring another checkpoint.");
-        }
-        if (expectedFilmRevision !== undefined) {
-          const currentFilmRevision = await readFilmRevision(project.workspacePath);
-          if (currentFilmRevision !== expectedFilmRevision) {
-            throw new Error(
-              `Film revision changed since preview (expected ${expectedFilmRevision}, found ${currentFilmRevision ?? "none"}). Run preview_restore_checkpoint again before restoring.`,
-            );
+        return runExclusive(async () => {
+          const stored = await readNamedProjectCheckpoints(project);
+          const target = stored.find((item) => item.id === checkpointId);
+          if (!target) throw new Error(`Project checkpoint not found: ${checkpointId}`);
+          if (!(await checkpoints.held(project, target.commit))) {
+            throw new Error(`Checkpoint "${checkpointId}" snapshot data is no longer available.`);
           }
-        }
-        if (expectedCommit !== undefined) {
-          const currentCommit = await takeSnapshot();
-          const drift = await checkpoints.diff(project, expectedCommit, currentCommit);
-          if (drift.length > 0) {
-            const previewPaths = drift.slice(0, 10).map((item) => item.path).join(", ");
-            throw new Error(
-              `Workspace changed since preview (${drift.length} file(s): ${previewPaths}). Run preview_restore_checkpoint again before restoring.`,
-            );
+          if (await checkpoints.unfinished(project)) {
+            throw new Error("Recover the interrupted file restore before restoring another checkpoint.");
           }
-        }
 
-        const beforeFilmRevision = await readFilmRevision(project.workspacePath);
-        const outcome = await withCanvasLock(project.workspacePath, () =>
-          checkpoints.restore(project, target.commit),
-        );
+          let beforeFilmRevision: number | undefined;
+          let safetyEntry: NamedProjectCheckpoint | undefined;
+          const outcome = await withCanvasLock(project.workspacePath, () =>
+            checkpoints.restore(
+              project,
+              target.commit,
+              // Transactional commit hook: persist the automatic safety backup BEFORE finalizing restore.
+              // If writing named-checkpoints.json fails (e.g. EPERM), CheckpointStore rolls disk back atomically.
+              async (previous) => {
+                const entry: NamedProjectCheckpoint = {
+                  id: `cp-${randomUUID().slice(0, 8)}`,
+                  name: `Before restore: ${target.name}`.slice(0, 120),
+                  note: `Automatic safety backup before restoring checkpoint ${target.id}`,
+                  commit: previous,
+                  ...(beforeFilmRevision !== undefined ? { filmRevision: beforeFilmRevision } : {}),
+                  createdAt: new Date().toISOString(),
+                };
+                const latestStored = await readNamedProjectCheckpoints(project);
+                await writeNamedProjectCheckpoints(project, [...latestStored, entry]);
+                safetyEntry = entry;
+              },
+              // Pre-apply verification hook: runs against the exact snapshot `checkpoints.restore` captured
+              // immediately before applying changes, closing the TOCTOU window completely.
+              async (previous) => {
+                beforeFilmRevision = await readFilmRevision(project.workspacePath);
+                if (expectedFilmRevision !== undefined && beforeFilmRevision !== expectedFilmRevision) {
+                  throw new Error(
+                    `Film revision changed since preview (expected ${expectedFilmRevision}, found ${beforeFilmRevision ?? "none"}). Run preview_restore_checkpoint again before restoring.`,
+                  );
+                }
+                if (expectedCommit !== undefined) {
+                  const drift = await checkpoints.diff(project, expectedCommit, previous);
+                  if (drift.length > 0) {
+                    const previewPaths = drift.slice(0, 10).map((item) => item.path).join(", ");
+                    throw new Error(
+                      `Workspace changed since preview (${drift.length} file(s): ${previewPaths}). Run preview_restore_checkpoint again before restoring.`,
+                    );
+                  }
+                }
+              },
+            ),
+          );
 
-        // Save an automatic safety checkpoint pointing to the pre-restore workspace so rollback is reversible.
-        const safetyEntry: NamedProjectCheckpoint = {
-          id: `cp-${randomUUID().slice(0, 8)}`,
-          name: `Before restore: ${target.name}`.slice(0, 120),
-          note: `Automatic safety backup before restoring checkpoint ${target.id}`,
-          commit: outcome.previous,
-          ...(beforeFilmRevision !== undefined ? { filmRevision: beforeFilmRevision } : {}),
-          createdAt: new Date().toISOString(),
-        };
-        const latestStored = await readNamedProjectCheckpoints(project);
-        await writeNamedProjectCheckpoints(project, [...latestStored, safetyEntry]);
-        onRestored?.(outcome.changed, target.id);
+          writes?.changed(project.id);
+          onRestored?.(outcome.changed, target.id);
 
-        return jsonResult({
-          restored: true,
-          checkpointId: target.id,
-          name: target.name,
-          targetCommit: target.commit,
-          previousCommit: outcome.previous,
-          safetyCheckpointId: safetyEntry.id,
-          changedCount: outcome.changed.length,
-          changed: outcome.changed,
+          return jsonResult({
+            restored: true,
+            checkpointId: target.id,
+            name: target.name,
+            targetCommit: target.commit,
+            previousCommit: outcome.previous,
+            safetyCheckpointId: safetyEntry!.id,
+            changedCount: outcome.changed.length,
+            changed: outcome.changed,
+          });
         });
       },
     }),

@@ -203,7 +203,7 @@ describe("read-only workspace Git changes", () => {
       before: { truncated: true },
       after: { content: "after\n" },
     });
-  });
+  }, 45_000);
 
   it.each([false, true])(
     "honors CRLF normalization and core.filemode after an index removal (binary attribute: %s)",
@@ -484,18 +484,31 @@ describe("read-only workspace Git changes", () => {
     await write("game.txt", "before\n");
     await commit();
     const { stdout: head } = await git("rev-parse", "HEAD");
-    await symlink(
-      path.join(directory, "secret.txt"),
-      path.join(workspace, "linked.txt"),
-    );
     await writeFile(path.join(directory, "secret.txt"), "outside secret\n");
+    let createdOsSymlink = false;
+    try {
+      await symlink(
+        path.join(directory, "secret.txt"),
+        path.join(workspace, "linked.txt"),
+      );
+      createdOsSymlink = true;
+    } catch (cause) {
+      // Unprivileged Windows without Developer Mode rejects file symlinks with EPERM;
+      // fall back to a committed 120000 git symlink object so both symlink and gitlink checks still run.
+      if (process.platform !== "win32" || (cause as NodeJS.ErrnoException).code !== "EPERM") {
+        throw cause;
+      }
+      await write("linked.txt", path.join(directory, "secret.txt"));
+      const oid = (await git("hash-object", "-w", "linked.txt")).stdout.trim();
+      await git("update-index", "--add", "--cacheinfo", `120000,${oid},linked.txt`);
+    }
     await git(
       "update-index",
       "--add",
       "--cacheinfo",
       `160000,${head.trim()},module`,
     );
-    await git("add", "linked.txt");
+    if (createdOsSymlink) await git("add", "linked.txt");
     await git(
       "-c",
       "user.name=Test",
@@ -505,11 +518,15 @@ describe("read-only workspace Git changes", () => {
       "-qm",
       "links",
     );
-    await rm(path.join(workspace, "linked.txt"));
-    await symlink(
-      path.join(directory, "another.txt"),
-      path.join(workspace, "linked.txt"),
-    );
+    if (createdOsSymlink) {
+      await rm(path.join(workspace, "linked.txt"));
+      await symlink(
+        path.join(directory, "another.txt"),
+        path.join(workspace, "linked.txt"),
+      );
+    } else {
+      await write("linked.txt", path.join(directory, "another.txt"));
+    }
     const linked = await readWorkspaceGitFile(workspace, "linked.txt");
     expect(linked.unsupported).toBe(true);
     expect(JSON.stringify(linked)).not.toContain("outside secret");

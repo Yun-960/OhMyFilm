@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
@@ -461,6 +461,43 @@ describe("editor control MCP tools", () => {
       await callCp("restore_project_checkpoint", { checkpointId: restored.safetyCheckpointId });
       expect(JSON.parse(await readFile(path.join(workspace, "plan.json"), "utf8"))).toEqual({ step: 3 });
       expect(await readFile(path.join(workspace, "extra.txt"), "utf8")).toBe("temporary note");
+
+      // Transactional safety: if persisting the safety checkpoint index fails (read-only index), disk rolls back untouched!
+      const writes = new ProjectWrites();
+      const guardedEvents: Array<{ changed: string[]; checkpointId: string }> = [];
+      const guardedTools = createProjectCheckpointTools(project, {
+        checkpoints,
+        writes,
+        onRestored: (changed, checkpointId) => guardedEvents.push({ changed, checkpointId }),
+      });
+      const callGuarded = async <T>(name: string, args: Record<string, unknown> = {}) => {
+        const res = await guardedTools.find((item) => item.name === name)!.execute("cp-guard", args, undefined, undefined, {} as never);
+        return res.details as T;
+      };
+      const indexFile = path.join(project.storagePath!, "named-checkpoints.json");
+      const previewBeforeRo = await callGuarded<{ currentCommit: string }>("preview_restore_checkpoint", {
+        checkpointId: created.checkpoint.id,
+      });
+      await chmod(indexFile, 0o444);
+      try {
+        await expect(callGuarded("restore_project_checkpoint", {
+          checkpointId: created.checkpoint.id,
+          expectedCommit: previewBeforeRo.currentCommit,
+        })).rejects.toThrow();
+        // Disk state must remain intact (rolled back to step 3 + extra.txt) and no restore notification emitted.
+        expect(JSON.parse(await readFile(path.join(workspace, "plan.json"), "utf8"))).toEqual({ step: 3 });
+        expect(await readFile(path.join(workspace, "extra.txt"), "utf8")).toBe("temporary note");
+        expect(guardedEvents).toHaveLength(0);
+      } finally {
+        await chmod(indexFile, 0o666);
+      }
+
+      // Corrupt index protection: truncated/malformed JSON refuses reads and creates instead of silently overwriting.
+      const corruptBytes = '{"version":1,"items":[{"id":"cp-1"';
+      await writeFile(indexFile, corruptBytes, "utf8");
+      await expect(callGuarded("list_project_checkpoints")).rejects.toThrow(/corrupted/i);
+      await expect(callGuarded("create_project_checkpoint", { name: "Should not overwrite" })).rejects.toThrow(/corrupted/i);
+      expect(await readFile(indexFile, "utf8")).toBe(corruptBytes);
     } finally { await cleanup(); }
   });
 });
