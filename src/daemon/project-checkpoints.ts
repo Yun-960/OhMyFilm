@@ -9,6 +9,7 @@ import { withCanvasLock } from "./canvas-workspace.js";
 import { writeAtomically } from "./checkpoint-objects.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import type { ProjectWrites } from "./project-writes.js";
+import { writeWorkspaceNotice } from "./workspace-notice.js";
 
 const NAMED_CHECKPOINTS_FILE = "named-checkpoints.json";
 const MAX_NAMED_CHECKPOINTS = 200;
@@ -115,10 +116,15 @@ async function writeNamedProjectCheckpoints(
   );
 }
 
-async function readFilmRevision(workspacePath: string): Promise<number | undefined> {
+async function readFilmRevisionFromCommit(
+  checkpoints: CheckpointStore,
+  project: Pick<ProjectState, "storagePath" | "workspacePath">,
+  commit: string,
+): Promise<number | undefined> {
   try {
-    const raw = await readFile(path.join(workspacePath, FILM_FILE), "utf8");
-    const parsed = JSON.parse(raw) as { revision?: unknown };
+    const bytes = await checkpoints.read(project, commit, FILM_FILE);
+    if (!bytes) return undefined;
+    const parsed = JSON.parse(Buffer.from(bytes).toString("utf8")) as { revision?: unknown };
     return typeof parsed.revision === "number" && Number.isSafeInteger(parsed.revision) ? parsed.revision : undefined;
   } catch {
     return undefined;
@@ -136,7 +142,7 @@ export interface ProjectCheckpointToolDeps {
   checkpoints: CheckpointStore;
   writes?: Pick<ProjectWrites, "exclusive" | "changed">;
   snapshot?: (project: ProjectState) => Promise<string>;
-  onRestored?: (changed: string[], checkpointId: string) => void;
+  onRestored?: (changed: string[], checkpointId: string, version: string) => void;
 }
 
 const exact = { additionalProperties: false };
@@ -173,10 +179,8 @@ export function createProjectCheckpointTools(
         return withCheckpointIndexLock(lockKey, async () => {
           // Validate existing index BEFORE taking a snapshot or writing so a corrupt index is never overwritten.
           const existing = await readNamedProjectCheckpoints(project);
-          const [commit, filmRevision] = await Promise.all([
-            takeSnapshot(),
-            readFilmRevision(project.workspacePath),
-          ]);
+          const commit = await takeSnapshot();
+          const filmRevision = await readFilmRevisionFromCommit(checkpoints, project, commit);
           const entry: NamedProjectCheckpoint = {
             id: `cp-${randomUUID().slice(0, 8)}`,
             name: trimmedName,
@@ -225,11 +229,9 @@ export function createProjectCheckpointTools(
         if (!(await checkpoints.held(project, target.commit))) {
           throw new Error(`Checkpoint "${checkpointId}" snapshot data is no longer available.`);
         }
-        const [currentCommit, currentFilmRevision] = await Promise.all([
-          takeSnapshot(),
-          readFilmRevision(project.workspacePath),
-        ]);
-        const [changes, summary] = await Promise.all([
+        const currentCommit = await takeSnapshot();
+        const [currentFilmRevision, changes, summary] = await Promise.all([
+          readFilmRevisionFromCommit(checkpoints, project, currentCommit),
           checkpoints.diff(project, currentCommit, target.commit),
           checkpoints.summarize(project, currentCommit, target.commit),
         ]);
@@ -291,7 +293,7 @@ export function createProjectCheckpointTools(
               // Pre-apply verification hook: runs against the exact snapshot `checkpoints.restore` captured
               // immediately before applying changes, closing the TOCTOU window completely.
               async (previous) => {
-                beforeFilmRevision = await readFilmRevision(project.workspacePath);
+                beforeFilmRevision = await readFilmRevisionFromCommit(checkpoints, project, previous);
                 if (expectedFilmRevision !== undefined && beforeFilmRevision !== expectedFilmRevision) {
                   throw new Error(
                     `Film revision changed since preview (expected ${expectedFilmRevision}, found ${beforeFilmRevision ?? "none"}). Run preview_restore_checkpoint again before restoring.`,
@@ -310,8 +312,13 @@ export function createProjectCheckpointTools(
             ),
           );
 
-          writes?.changed(project.id);
-          onRestored?.(outcome.changed, target.id);
+          const nextVersion = writes ? writes.changed(project.id) : randomUUID();
+          const notice = `The workspace was restored to named checkpoint "${target.name}" (${target.id}). Inspect the current files before continuing. Changed workspace paths: ${JSON.stringify(outcome.changed)}.`;
+          try {
+            await writeWorkspaceNotice(project, notice, nextVersion);
+          } finally {
+            onRestored?.(outcome.changed, target.id, nextVersion);
+          }
 
           return jsonResult({
             restored: true,
@@ -320,6 +327,7 @@ export function createProjectCheckpointTools(
             targetCommit: target.commit,
             previousCommit: outcome.previous,
             safetyCheckpointId: safetyEntry!.id,
+            workspaceVersion: nextVersion,
             changedCount: outcome.changed.length,
             changed: outcome.changed,
           });

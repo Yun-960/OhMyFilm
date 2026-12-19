@@ -203,15 +203,26 @@ describe("workspace inspection", () => {
 
   it("rejects traversal and symbolic links", async () => {
     const workspace = await mkdtemp(path.join(tmpdir(), "ohmygame-workspace-"));
-    const outside = path.join(await mkdtemp(path.join(tmpdir(), "ohmygame-outside-")), "secret.txt");
+    const outsideDir = await mkdtemp(path.join(tmpdir(), "ohmygame-outside-"));
+    const outside = path.join(outsideDir, "secret.txt");
     await writeFile(outside, "secret");
-    await symlink(outside, path.join(workspace, "link.txt"));
+    await symlink(outsideDir, path.join(workspace, "linked"), process.platform === "win32" ? "junction" : "dir");
+    let hasFileSymlink = false;
+    try {
+      await symlink(outside, path.join(workspace, "link.txt"));
+      hasFileSymlink = true;
+    } catch (cause) {
+      if (process.platform !== "win32" || (cause as NodeJS.ErrnoException).code !== "EPERM") throw cause;
+    }
 
     await expect(readWorkspaceFile(workspace, "../secret.txt")).rejects.toThrow("Invalid workspace path");
     await expect(readWorkspaceFile(workspace, path.resolve(outside))).rejects.toThrow("Invalid workspace path");
     await expect(readWorkspaceFile(workspace, "C:\\secret.txt")).rejects.toThrow("Invalid workspace path");
     await expect(readWorkspaceFile(workspace, "C:secret.txt")).rejects.toThrow("Invalid workspace path");
-    await expect(readWorkspaceFile(workspace, "link.txt")).rejects.toThrow("Symbolic links cannot be opened");
+    await expect(readWorkspaceFile(workspace, "linked/secret.txt")).rejects.toThrow(/Symbolic links|escapes/i);
+    if (hasFileSymlink) {
+      await expect(readWorkspaceFile(workspace, "link.txt")).rejects.toThrow("Symbolic links cannot be opened");
+    }
   });
 
   it("resolves supported media and rejects other raw files", async () => {

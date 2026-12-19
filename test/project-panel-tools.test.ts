@@ -13,6 +13,7 @@ import { CheckpointStore } from "../src/daemon/checkpoints.js";
 import { createEditorControlTools, EditorControl } from "../src/daemon/editor-control.js";
 import { ProjectWrites } from "../src/daemon/project-writes.js";
 import { ProjectManager } from "../src/daemon/projects.js";
+import { readWorkspaceVersion } from "../src/daemon/workspace-notice.js";
 
 async function fixture() {
   const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-project-panels-"));
@@ -462,18 +463,56 @@ describe("editor control MCP tools", () => {
       expect(JSON.parse(await readFile(path.join(workspace, "plan.json"), "utf8"))).toEqual({ step: 3 });
       expect(await readFile(path.join(workspace, "extra.txt"), "utf8")).toBe("temporary note");
 
-      // Transactional safety: if persisting the safety checkpoint index fails (read-only index), disk rolls back untouched!
+      // Snapshot-consistent filmRevision under concurrent write lock + persisted workspace version across simulated restart.
       const writes = new ProjectWrites();
-      const guardedEvents: Array<{ changed: string[]; checkpointId: string }> = [];
+      const guardedEvents: Array<{ changed: string[]; checkpointId: string; version: string }> = [];
       const guardedTools = createProjectCheckpointTools(project, {
         checkpoints,
         writes,
-        onRestored: (changed, checkpointId) => guardedEvents.push({ changed, checkpointId }),
+        snapshot: (p) => writes.snapshot(p.id, () => checkpoints.snapshot(p)),
+        onRestored: (changed, checkpointId, version) => guardedEvents.push({ changed, checkpointId, version }),
       });
       const callGuarded = async <T>(name: string, args: Record<string, unknown> = {}) => {
         const res = await guardedTools.find((item) => item.name === name)!.execute("cp-guard", args, undefined, undefined, {} as never);
         return res.details as T;
       };
+      await mkdir(path.dirname(path.join(workspace, FILM_FILE)), { recursive: true });
+      const filmBase = emptyFilm();
+      await writeFile(path.join(workspace, FILM_FILE), JSON.stringify({ ...filmBase, revision: 13 }), "utf8");
+      let releaseWrite!: () => void;
+      const writeHolding = new Promise<void>((resolve) => { releaseWrite = resolve; });
+      let writeStarted!: () => void;
+      const writeEntered = new Promise<void>((resolve) => { writeStarted = resolve; });
+      const holding = writes.write(project.id, async () => {
+        writeStarted();
+        await writeHolding;
+        await writeFile(path.join(workspace, FILM_FILE), JSON.stringify({ ...filmBase, revision: 14 }), "utf8");
+      });
+      await writeEntered;
+      const cpDuringWritePromise = callGuarded<{ checkpoint: { id: string; filmRevision: number } }>("create_project_checkpoint", { name: "Concurrent rev 14" });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      releaseWrite();
+      await holding;
+      const cpDuringWrite = await cpDuringWritePromise;
+      // filmRevision must be read from the committed snapshot (14), never the pre-lock disk value (13).
+      expect(cpDuringWrite.checkpoint.filmRevision).toBe(14);
+
+      // Restoring persists the new workspace version to disk so a restarted daemon still rejects stale pre-restore versions.
+      const versionBefore = writes.version(project.id);
+      const restoreRes = await callGuarded<{ workspaceVersion: string }>("restore_project_checkpoint", { checkpointId: created.checkpoint.id });
+      const persistedVersion = await readWorkspaceVersion(project);
+      expect(persistedVersion).toBe(restoreRes.workspaceVersion);
+      expect(persistedVersion).not.toBe(versionBefore);
+      const restartedWrites = new ProjectWrites();
+      restartedWrites.initialize(project.id, persistedVersion);
+      expect(() => restartedWrites.assertVersion(project.id, versionBefore)).toThrow(/restored/i);
+      expect(() => restartedWrites.assertVersion(project.id, persistedVersion)).not.toThrow();
+
+      // Restore back to step 3 + extra.txt before read-only failure test.
+      await callGuarded("restore_project_checkpoint", { checkpointId: restored.safetyCheckpointId });
+      guardedEvents.length = 0;
+
+      // Transactional safety: if persisting the safety checkpoint index fails (read-only index), disk rolls back untouched!
       const indexFile = path.join(project.storagePath!, "named-checkpoints.json");
       const previewBeforeRo = await callGuarded<{ currentCommit: string }>("preview_restore_checkpoint", {
         checkpointId: created.checkpoint.id,

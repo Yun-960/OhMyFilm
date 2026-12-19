@@ -14,8 +14,7 @@ const FB_MAX_ERROR_PX = 1.8;
 const FINE_TEMPLATE_SIZE = 16;
 const COARSE_TEMPLATE_SIZE = 8;
 const APPEARANCE_LOST_THRESHOLD = 0.45;
-const APPEARANCE_RESEED_THRESHOLD = 0.5;
-const APPEARANCE_UPDATE_THRESHOLD = 0.68;
+const APPEARANCE_RESEED_THRESHOLD = 0.45;
 const REACQUIRE_THRESHOLD = 0.68;
 const MIN_TEMPLATE_STD = 2.5;
 
@@ -26,6 +25,10 @@ export interface TrackSubjectBox {
   height: number;
 }
 
+export interface TrackSubjectAnchor extends TrackSubjectBox {
+  atSeconds: number;
+}
+
 export interface TrackSubjectOptions {
   file: string;
   sourceWidth: number;
@@ -34,6 +37,7 @@ export interface TrackSubjectOptions {
   fps: number;
   sourceFrameCount?: number;
   target: TrackSubjectBox;
+  anchorTargets?: readonly TrackSubjectAnchor[];
   startSeconds?: number;
   endSeconds?: number;
   smoothing?: number;
@@ -66,7 +70,9 @@ export interface TrackSubjectResult {
   fps: number;
   frameCount: number;
   sourceFrameCount: number;
+  expectedSampleCount: number;
   processedFrameCount: number;
+  coveredDurationSeconds: number;
   coverageRatio: number;
   truncated: boolean;
   keyframes: TrackSubjectKeyframe[];
@@ -103,6 +109,16 @@ interface AppearanceTemplate {
   std: number;
 }
 
+interface ProcTargetBox {
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+  /** Exact target center offset relative to (boxX, boxY), preserving sub-box center on 4K small targets. */
+  centerOffsetX: number;
+  centerOffsetY: number;
+}
+
 function round(value: number, places = 3): number {
   const factor = 10 ** places;
   return Math.round(value * factor) / factor;
@@ -112,7 +128,34 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-/** Streams decoded grayscale frames one at a time so tracking uses O(1) memory even for multi-thousand-frame shots. */
+function resolveProcBox(
+  target: TrackSubjectBox,
+  procW: number,
+  procH: number,
+  scaleX: number,
+  scaleY: number,
+): ProcTargetBox {
+  const rawCx = (target.x + target.width * 0.5) * scaleX;
+  const rawCy = (target.y + target.height * 0.5) * scaleY;
+  const boxW = Math.min(procW, Math.max(8, target.width * scaleX));
+  const boxH = Math.min(procH, Math.max(8, target.height * scaleY));
+  const boxX = clamp(rawCx - boxW * 0.5, 0, Math.max(0, procW - boxW));
+  const boxY = clamp(rawCy - boxH * 0.5, 0, Math.max(0, procH - boxH));
+  return {
+    boxX,
+    boxY,
+    boxW,
+    boxH,
+    centerOffsetX: rawCx - boxX,
+    centerOffsetY: rawCy - boxY,
+  };
+}
+
+/**
+ * Streams decoded grayscale frames one at a time so tracking uses O(1) memory.
+ * Decodes up to `maxFrames + 1` frames so we can detect with certainty whether additional resampled
+ * frames existed beyond `maxFrames` (critical for VFR sources where raw packet count < resampled count).
+ */
 function streamGrayscaleFrames(
   file: string,
   procW: number,
@@ -123,16 +166,17 @@ function streamGrayscaleFrames(
   maxFrames: number,
   onFrame: (frame: Uint8Array, index: number) => void,
   signal?: AbortSignal,
-): Promise<number> {
+): Promise<{ processed: number; hasMoreFrames: boolean }> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
+    const decodeLimit = maxFrames + 1;
     const args = [
       "-nostdin", "-hide_banner", "-loglevel", "error",
       ...(startSeconds > 0 ? ["-ss", startSeconds.toFixed(6)] : []),
       ...filmMediaInput(file),
       "-map", "0:v:0",
       "-vf", `scale=${procW}:${procH}:flags=bilinear,setpts=PTS-STARTPTS,fps=${fpsExpr},format=gray`,
-      "-frames:v", String(maxFrames),
+      "-frames:v", String(decodeLimit),
       "-t", durationSeconds.toFixed(6),
       "-f", "rawvideo",
       "pipe:1",
@@ -140,6 +184,7 @@ function streamGrayscaleFrames(
     const frameBytes = procW * procH;
     let carry = Buffer.alloc(0);
     let frameIndex = 0;
+    let hasMoreFrames = false;
     let stderr = "";
     let failed: Error | undefined;
     const child = spawn(ffmpegExecutable(), args, {
@@ -148,11 +193,15 @@ function streamGrayscaleFrames(
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stdout.on("data", (chunk: Buffer) => {
-      if (failed || frameIndex >= maxFrames) return;
+      if (failed || hasMoreFrames) return;
       const combined = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
       let offset = 0;
       try {
-        while (offset + frameBytes <= combined.length && frameIndex < maxFrames) {
+        while (offset + frameBytes <= combined.length) {
+          if (frameIndex >= maxFrames) {
+            hasMoreFrames = true;
+            break;
+          }
           const view = new Uint8Array(combined.buffer, combined.byteOffset + offset, frameBytes);
           onFrame(view, frameIndex);
           frameIndex += 1;
@@ -163,7 +212,7 @@ function streamGrayscaleFrames(
         child.kill();
         return;
       }
-      carry = offset < combined.length ? Buffer.from(combined.subarray(offset)) : Buffer.alloc(0);
+      carry = !hasMoreFrames && offset < combined.length ? Buffer.from(combined.subarray(offset)) : Buffer.alloc(0);
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-1200);
@@ -175,7 +224,7 @@ function streamGrayscaleFrames(
         reject(new Error(`FFmpeg frame decode failed: ${failed?.message ?? (stderr.trim() || `exit ${code}`)}`));
         return;
       }
-      resolve(frameIndex);
+      resolve({ processed: frameIndex, hasMoreFrames });
     });
   });
 }
@@ -300,28 +349,26 @@ function blendTemplate(recent: AppearanceTemplate, current: AppearanceTemplate, 
   };
 }
 
-/** Coarse-to-fine full-frame NCC search to re-acquire a target after occlusion without external ML models. */
-function searchTargetByAppearance(
+/** Runs one coarse-to-fine NCC search pass at the requested grid stride. */
+function searchAppearancePass(
   img: GrayImage,
   boxW: number,
   boxH: number,
+  stepX: number,
+  stepY: number,
   initCoarse: AppearanceTemplate,
   recentCoarse: AppearanceTemplate,
   initFine: AppearanceTemplate,
   recentFine: AppearanceTemplate,
 ): { x: number; y: number; score: number } | undefined {
-  if (initFine.std < MIN_TEMPLATE_STD) return undefined;
   const maxX = Math.max(0, img.width - boxW);
   const maxY = Math.max(0, img.height - boxH);
-  const stepX = Math.max(4, Math.round(boxW / 4));
-  const stepY = Math.max(4, Math.round(boxH / 4));
-
   const coarseTop: Array<{ x: number; y: number; score: number }> = [];
   for (let y = 0; y <= maxY; y += stepY) {
     for (let x = 0; x <= maxX; x += stepX) {
       const patch = extractTemplate(img, x, y, boxW, boxH, COARSE_TEMPLATE_SIZE);
       const score = Math.max(templateNCC(patch, initCoarse), templateNCC(patch, recentCoarse));
-      if (score < 0.45) continue;
+      if (score < 0.42) continue;
       if (coarseTop.length < 4) {
         coarseTop.push({ x, y, score });
         coarseTop.sort((a, b) => b.score - a.score);
@@ -367,6 +414,34 @@ function searchTargetByAppearance(
     }
   }
   return best;
+}
+
+/**
+ * Progressive two-tier full-frame NCC search: runs fast box/4 stride first, then falls back to denser box/8
+ * stride (min 4px) only when the fast pass does not meet the re-acquisition threshold.
+ */
+function searchTargetByAppearance(
+  img: GrayImage,
+  boxW: number,
+  boxH: number,
+  initCoarse: AppearanceTemplate,
+  recentCoarse: AppearanceTemplate,
+  initFine: AppearanceTemplate,
+  recentFine: AppearanceTemplate,
+): { x: number; y: number; score: number } | undefined {
+  if (initFine.std < MIN_TEMPLATE_STD) return undefined;
+  const fastStepX = Math.max(4, Math.round(boxW / 4));
+  const fastStepY = Math.max(4, Math.round(boxH / 4));
+  const fast = searchAppearancePass(img, boxW, boxH, fastStepX, fastStepY, initCoarse, recentCoarse, initFine, recentFine);
+  if (fast && fast.score >= REACQUIRE_THRESHOLD) return fast;
+
+  const denseStepX = Math.max(4, Math.round(boxW / 8));
+  const denseStepY = Math.max(4, Math.round(boxH / 8));
+  if (denseStepX === fastStepX && denseStepY === fastStepY) return fast;
+  const dense = searchAppearancePass(img, boxW, boxH, denseStepX, denseStepY, initCoarse, recentCoarse, initFine, recentFine);
+  if (!dense) return fast;
+  if (!fast || dense.score > fast.score) return dense;
+  return fast;
 }
 
 function detectShiTomasiFeatures(
@@ -607,7 +682,7 @@ function selectKeyframesRDP(
   return [...kept].sort((a, b) => a - b).map((idx) => points[idx]!);
 }
 
-/** Tracks a user-specified subject bounding box across video frames using streaming Pyramidal LK optical flow + NCC appearance verification and occlusion re-acquisition. */
+/** Tracks a user-specified subject bounding box (plus optional multi-timepoint anchor boxes) using streaming Pyramidal LK optical flow + NCC appearance verification and occlusion re-acquisition. */
 export async function trackFilmSubject(options: TrackSubjectOptions): Promise<TrackSubjectResult> {
   const {
     file,
@@ -617,6 +692,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     fps,
     sourceFrameCount,
     target,
+    anchorTargets = [],
     smoothing = 0.65,
     maxKeyframes = 24,
     maxFrames = DEFAULT_MAX_TRACK_FRAMES,
@@ -628,25 +704,29 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   const endSeconds = Math.min(durationSeconds, options.endSeconds ?? durationSeconds);
   if (endSeconds <= startSeconds) throw new Error("Tracking time range must be non-empty.");
   const spec = toFrameRateSpec(fps);
+  const frameDuration = spec.den / spec.num;
   const scale = Math.min(1, MAX_TRACK_WIDTH / sourceWidth, MAX_TRACK_HEIGHT / sourceHeight);
   const procW = Math.max(32, Math.floor((sourceWidth * scale) / 2) * 2);
   const procH = Math.max(32, Math.floor((sourceHeight * scale) / 2) * 2);
   const scaleX = procW / sourceWidth;
   const scaleY = procH / sourceHeight;
 
-  let boxX = target.x * scaleX;
-  let boxY = target.y * scaleY;
-  const boxW = Math.max(8, target.width * scaleX);
-  const boxH = Math.max(8, target.height * scaleY);
+  let activeBox = resolveProcBox(target, procW, procH, scaleX, scaleY);
+  const sortedAnchors = [...anchorTargets]
+    .filter((anchor) => anchor.atSeconds > startSeconds + frameDuration * 0.25 && anchor.atSeconds <= endSeconds + frameDuration * 0.5)
+    .sort((a, b) => a.atSeconds - b.atSeconds);
+  let nextAnchorIdx = 0;
 
   let prevPyr: Pyramid | undefined;
   let features: Point2D[] = [];
   let initFine!: AppearanceTemplate;
   let recentFine!: AppearanceTemplate;
+  let prevFine!: AppearanceTemplate;
   let initCoarse!: AppearanceTemplate;
   let recentCoarse!: AppearanceTemplate;
   let isLost = false;
   let lostStartIdx: number | undefined;
+  let lowAppStaticStreak = 0;
 
   const centersX: number[] = [];
   const centersY: number[] = [];
@@ -655,8 +735,24 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   const appearanceConfidences: number[] = [];
   const reacquiredAtSeconds: number[] = [];
 
+  const sourceCenterOf = (box: ProcTargetBox) => ({
+    cx: clamp((box.boxX + box.centerOffsetX) / scaleX, 0, sourceWidth),
+    cy: clamp((box.boxY + box.centerOffsetY) / scaleY, 0, sourceHeight),
+  });
+
+  const initializeFromBox = (img: GrayImage, box: ProcTargetBox) => {
+    activeBox = box;
+    initFine = extractTemplate(img, box.boxX, box.boxY, box.boxW, box.boxH, FINE_TEMPLATE_SIZE);
+    recentFine = initFine;
+    prevFine = initFine;
+    initCoarse = extractTemplate(img, box.boxX, box.boxY, box.boxW, box.boxH, COARSE_TEMPLATE_SIZE);
+    recentCoarse = initCoarse;
+    features = detectShiTomasiFeatures(img, box.boxX, box.boxY, box.boxW, box.boxH);
+    lowAppStaticStreak = 0;
+  };
+
   const frameLimit = clamp(Math.trunc(maxFrames), 2, 18_000);
-  const processedFrameCount = await streamGrayscaleFrames(
+  const { processed: processedFrameCount, hasMoreFrames } = await streamGrayscaleFrames(
     file,
     procW,
     procH,
@@ -666,17 +762,15 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     frameLimit,
     (frame, idx) => {
       signal?.throwIfAborted();
+      const frameTime = startSeconds + idx * frameDuration;
       const currPyr = buildPyramid(frame, procW, procH);
       if (idx === 0) {
         prevPyr = currPyr;
-        initFine = extractTemplate(currPyr[0]!, boxX, boxY, boxW, boxH, FINE_TEMPLATE_SIZE);
-        recentFine = initFine;
-        initCoarse = extractTemplate(currPyr[0]!, boxX, boxY, boxW, boxH, COARSE_TEMPLATE_SIZE);
-        recentCoarse = initCoarse;
-        features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+        initializeFromBox(currPyr[0]!, activeBox);
         const hasTexture = initFine.std >= MIN_TEMPLATE_STD;
-        centersX.push((boxX + boxW * 0.5) / scaleX);
-        centersY.push((boxY + boxH * 0.5) / scaleY);
+        const { cx, cy } = sourceCenterOf(activeBox);
+        centersX.push(cx);
+        centersY.push(cy);
         const initialScore = hasTexture ? 1 : 0;
         flowConfidences.push(initialScore);
         appearanceConfidences.push(initialScore);
@@ -688,22 +782,53 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
         return;
       }
 
+      // Check whether the user supplied a manual anchor target box at this timestamp (e.g. after a turn/occlusion).
+      if (nextAnchorIdx < sortedAnchors.length && frameTime >= sortedAnchors[nextAnchorIdx]!.atSeconds - frameDuration * 0.5) {
+        const anchor = sortedAnchors[nextAnchorIdx]!;
+        while (nextAnchorIdx < sortedAnchors.length && frameTime >= sortedAnchors[nextAnchorIdx]!.atSeconds - frameDuration * 0.5) {
+          nextAnchorIdx += 1;
+        }
+        const anchoredBox = resolveProcBox(anchor, procW, procH, scaleX, scaleY);
+        initializeFromBox(currPyr[0]!, anchoredBox);
+        const { cx, cy } = sourceCenterOf(anchoredBox);
+        if (isLost && lostStartIdx !== undefined && lostStartIdx > 0 && idx > lostStartIdx) {
+          const anchorIdx = lostStartIdx - 1;
+          const ax = centersX[anchorIdx]!;
+          const ay = centersY[anchorIdx]!;
+          const span = idx - anchorIdx;
+          for (let j = lostStartIdx; j < idx; j += 1) {
+            const u = (j - anchorIdx) / span;
+            centersX[j] = ax + (cx - ax) * u;
+            centersY[j] = ay + (cy - ay) * u;
+          }
+          reacquiredAtSeconds.push(round(frameTime, 3));
+        }
+        isLost = false;
+        lostStartIdx = undefined;
+        const score = initFine.std >= MIN_TEMPLATE_STD ? 1 : 0;
+        centersX.push(cx);
+        centersY.push(cy);
+        flowConfidences.push(score);
+        appearanceConfidences.push(score);
+        confidences.push(score);
+        prevPyr = currPyr;
+        return;
+      }
+
       if (isLost) {
-        // Stay in lost state instead of locking onto occluders or static background; attempt full-frame NCC re-acquisition.
+        // Stay in lost state instead of locking onto occluders or static background; attempt progressive NCC re-acquisition.
         const found = searchTargetByAppearance(
           currPyr[0]!,
-          boxW,
-          boxH,
+          activeBox.boxW,
+          activeBox.boxH,
           initCoarse,
           recentCoarse,
           initFine,
           recentFine,
         );
         if (found && found.score >= REACQUIRE_THRESHOLD) {
-          boxX = found.x;
-          boxY = found.y;
-          const reacquiredX = clamp((boxX + boxW * 0.5) / scaleX, 0, sourceWidth);
-          const reacquiredY = clamp((boxY + boxH * 0.5) / scaleY, 0, sourceHeight);
+          activeBox = { ...activeBox, boxX: found.x, boxY: found.y };
+          const { cx: reacquiredX, cy: reacquiredY } = sourceCenterOf(activeBox);
           // Smoothly bridge occluded center positions between last reliable frame and re-acquired location.
           if (lostStartIdx !== undefined && lostStartIdx > 0 && idx > lostStartIdx) {
             const anchorIdx = lostStartIdx - 1;
@@ -718,8 +843,10 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
           }
           isLost = false;
           lostStartIdx = undefined;
-          reacquiredAtSeconds.push(round(startSeconds + (idx * spec.den) / spec.num, 3));
-          features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+          lowAppStaticStreak = 0;
+          reacquiredAtSeconds.push(round(frameTime, 3));
+          features = detectShiTomasiFeatures(currPyr[0]!, activeBox.boxX, activeBox.boxY, activeBox.boxW, activeBox.boxH);
+          prevFine = extractTemplate(currPyr[0]!, activeBox.boxX, activeBox.boxY, activeBox.boxW, activeBox.boxH, FINE_TEMPLATE_SIZE);
           const appScore = round(clamp(found.score, 0, 1), 3);
           centersX.push(reacquiredX);
           centersY.push(reacquiredY);
@@ -788,32 +915,42 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
         for (const m of matches) survivors.push(m.pt);
       }
 
-      const candidateX = clamp(boxX + dx, 0, Math.max(0, procW - boxW));
-      const candidateY = clamp(boxY + dy, 0, Math.max(0, procH - boxH));
-      const currFine = extractTemplate(currPyr[0]!, candidateX, candidateY, boxW, boxH, FINE_TEMPLATE_SIZE);
+      const candidateX = clamp(activeBox.boxX + dx, 0, Math.max(0, procW - activeBox.boxW));
+      const candidateY = clamp(activeBox.boxY + dy, 0, Math.max(0, procH - activeBox.boxH));
+      const currFine = extractTemplate(currPyr[0]!, candidateX, candidateY, activeBox.boxW, activeBox.boxH, FINE_TEMPLATE_SIZE);
       const nccInit = templateNCC(currFine, initFine);
       const nccRecent = templateNCC(currFine, recentFine);
-      const appConf = round(clamp(Math.max(nccInit, nccRecent), 0, 1), 3);
+      const refAppConf = round(clamp(Math.max(nccInit, nccRecent), 0, 1), 3);
+      const stepAppConf = round(clamp(templateNCC(currFine, prevFine), 0, 1), 3);
 
-      // Detect occlusion or target exit immediately whenever appearance diverges or optical flow collapses.
-      if (appConf < APPEARANCE_LOST_THRESHOLD || flowConf < 0.25) {
+      const stationaryMismatch = refAppConf < APPEARANCE_LOST_THRESHOLD && Math.hypot(dx, dy) < 0.35;
+      lowAppStaticStreak = stationaryMismatch ? lowAppStaticStreak + 1 : 0;
+
+      // Distinguish gradual real-world human pose/head turns (strong optical flow + high frame-to-frame continuity)
+      // from abrupt occlusions or target exit (collapsed flow, abrupt frame-to-frame appearance drop, or static mismatch).
+      const abruptDiscontinuity = refAppConf < 0.3 && stepAppConf < 0.55;
+      const weakFlowMismatch = refAppConf < APPEARANCE_LOST_THRESHOLD && flowConf < 0.6;
+      const stuckOnBackground = lowAppStaticStreak >= 2;
+      if (flowConf < 0.25 || abruptDiscontinuity || weakFlowMismatch || stuckOnBackground) {
         // Before marking lost, check if the target moved quickly within the frame and is immediately re-acquirable.
         const recovered = searchTargetByAppearance(
           currPyr[0]!,
-          boxW,
-          boxH,
+          activeBox.boxW,
+          activeBox.boxH,
           initCoarse,
           recentCoarse,
           initFine,
           recentFine,
         );
         if (recovered && recovered.score >= REACQUIRE_THRESHOLD) {
-          boxX = recovered.x;
-          boxY = recovered.y;
-          features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+          activeBox = { ...activeBox, boxX: recovered.x, boxY: recovered.y };
+          features = detectShiTomasiFeatures(currPyr[0]!, activeBox.boxX, activeBox.boxY, activeBox.boxW, activeBox.boxH);
+          prevFine = extractTemplate(currPyr[0]!, activeBox.boxX, activeBox.boxY, activeBox.boxW, activeBox.boxH, FINE_TEMPLATE_SIZE);
+          lowAppStaticStreak = 0;
           const recScore = round(clamp(recovered.score, 0, 1), 3);
-          centersX.push(clamp((boxX + boxW * 0.5) / scaleX, 0, sourceWidth));
-          centersY.push(clamp((boxY + boxH * 0.5) / scaleY, 0, sourceHeight));
+          const { cx, cy } = sourceCenterOf(activeBox);
+          centersX.push(cx);
+          centersY.push(cy);
           flowConfidences.push(flowConf);
           appearanceConfidences.push(recScore);
           confidences.push(round(Math.max(0.35, recScore * 0.8), 3));
@@ -826,31 +963,33 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
         centersX.push(centersX[centersX.length - 1]!);
         centersY.push(centersY[centersY.length - 1]!);
         flowConfidences.push(flowConf);
-        appearanceConfidences.push(appConf);
+        appearanceConfidences.push(refAppConf);
         confidences.push(0);
         prevPyr = currPyr;
         return;
       }
 
-      boxX = candidateX;
-      boxY = candidateY;
-      const combinedConf = round(clamp(Math.min(flowConf, appConf * 1.05), 0, 1), 3);
-      centersX.push(clamp((boxX + boxW * 0.5) / scaleX, 0, sourceWidth));
-      centersY.push(clamp((boxY + boxH * 0.5) / scaleY, 0, sourceHeight));
+      activeBox = { ...activeBox, boxX: candidateX, boxY: candidateY };
+      const effectiveAppConf = round(clamp(Math.max(refAppConf, flowConf >= 0.6 ? stepAppConf * 0.9 : 0), 0, 1), 3);
+      const combinedConf = round(clamp(flowConf * 0.65 + effectiveAppConf * 0.35, 0, 1), 3);
+      const { cx, cy } = sourceCenterOf(activeBox);
+      centersX.push(cx);
+      centersY.push(cy);
       flowConfidences.push(flowConf);
-      appearanceConfidences.push(appConf);
+      appearanceConfidences.push(effectiveAppConf);
       confidences.push(combinedConf);
+      prevFine = currFine;
 
-      // Update recent appearance template gently ONLY when both flow & appearance match strongly.
-      if (flowConf >= 0.55 && appConf >= APPEARANCE_UPDATE_THRESHOLD) {
-        recentFine = blendTemplate(recentFine, currFine, 0.08);
-        const currCoarse = extractTemplate(currPyr[0]!, boxX, boxY, boxW, boxH, COARSE_TEMPLATE_SIZE);
-        recentCoarse = blendTemplate(recentCoarse, currCoarse, 0.08);
+      // Adapt recent appearance template gently on healthy continuous frames so real human nods/turns stay locked.
+      if (flowConf >= 0.55 && (refAppConf >= 0.62 || stepAppConf >= 0.72)) {
+        recentFine = blendTemplate(recentFine, currFine, 0.14);
+        const currCoarse = extractTemplate(currPyr[0]!, activeBox.boxX, activeBox.boxY, activeBox.boxW, activeBox.boxH, COARSE_TEMPLATE_SIZE);
+        recentCoarse = blendTemplate(recentCoarse, currCoarse, 0.14);
       }
 
-      // Re-seed features inside the updated box ONLY when appearance confirms we are still on the real target.
-      if (survivors.length < 10 && appConf >= APPEARANCE_RESEED_THRESHOLD) {
-        features = detectShiTomasiFeatures(currPyr[0]!, boxX, boxY, boxW, boxH);
+      // Re-seed features inside the updated box ONLY when appearance/continuity confirms we are still on the target.
+      if (survivors.length < 10 && effectiveAppConf >= APPEARANCE_RESEED_THRESHOLD) {
+        features = detectShiTomasiFeatures(currPyr[0]!, activeBox.boxX, activeBox.boxY, activeBox.boxW, activeBox.boxH);
       } else {
         features = survivors;
       }
@@ -860,20 +999,26 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   );
   if (processedFrameCount < 2) throw new Error("Video segment must have at least 2 frames to track.");
 
-  const isFullRange = startSeconds <= 1e-6 && endSeconds >= durationSeconds - (0.5 * spec.den) / spec.num;
-  const estimatedRangeFrames = Math.max(
-    processedFrameCount,
-    isFullRange && sourceFrameCount !== undefined
-      ? sourceFrameCount
-      : Math.round(((endSeconds - startSeconds) * spec.num) / spec.den),
+  const isFullRange = startSeconds <= 1e-6 && endSeconds >= durationSeconds - frameDuration * 0.5;
+  const nominalSampleCount = Math.max(1, Math.round(((endSeconds - startSeconds) * spec.num) / spec.den));
+  const expectedSampleCount = Math.max(
+    hasMoreFrames ? processedFrameCount + 1 : processedFrameCount,
+    nominalSampleCount,
   );
-  const truncated = processedFrameCount >= frameLimit && estimatedRangeFrames > processedFrameCount;
-  const coverageRatio = round(estimatedRangeFrames > 0 ? processedFrameCount / estimatedRangeFrames : 1, 4);
+  const reportedSourceFrames = isFullRange && sourceFrameCount !== undefined ? sourceFrameCount : expectedSampleCount;
+  const truncated = hasMoreFrames || (processedFrameCount >= frameLimit && expectedSampleCount > processedFrameCount);
+  const coverageRatio = round(
+    truncated
+      ? Math.min(processedFrameCount / Math.max(processedFrameCount + 1, expectedSampleCount), 0.999999)
+      : Math.min(1, processedFrameCount / expectedSampleCount),
+    6,
+  );
+  const coveredDurationSeconds = round(processedFrameCount * frameDuration, 3);
 
   const smoothX = smoothZeroPhase(centersX, smoothing);
   const smoothY = smoothZeroPhase(centersY, smoothing);
   const fullTrack: TrackSubjectKeyframe[] = smoothX.map((cx, idx) => ({
-    atSeconds: round(startSeconds + (idx * spec.den) / spec.num, 6),
+    atSeconds: round(startSeconds + idx * frameDuration, 6),
     centerX: round(clamp(cx, 0, sourceWidth), 1),
     centerY: round(clamp(smoothY[idx]!, 0, sourceHeight), 1),
     confidence: confidences[idx]!,
@@ -887,14 +1032,14 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   for (let i = 0; i < confidences.length; i += 1) {
     const low = confidences[i]! < 0.25;
     if (low && lostRangeStart === undefined) {
-      lostRangeStart = round(startSeconds + (i * spec.den) / spec.num, 3);
+      lostRangeStart = round(startSeconds + i * frameDuration, 3);
     } else if (!low && lostRangeStart !== undefined) {
-      lostRanges.push({ startSeconds: lostRangeStart, endSeconds: round(startSeconds + ((i - 1) * spec.den) / spec.num, 3) });
+      lostRanges.push({ startSeconds: lostRangeStart, endSeconds: round(startSeconds + (i - 1) * frameDuration, 3) });
       lostRangeStart = undefined;
     }
   }
   if (lostRangeStart !== undefined) {
-    lostRanges.push({ startSeconds: lostRangeStart, endSeconds: round(startSeconds + ((confidences.length - 1) * spec.den) / spec.num, 3) });
+    lostRanges.push({ startSeconds: lostRangeStart, endSeconds: round(startSeconds + (confidences.length - 1) * frameDuration, 3) });
   }
 
   const averageConfidence = round(confidences.reduce((sum, c) => sum + c, 0) / confidences.length, 3);
@@ -919,8 +1064,10 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     sourceHeight,
     fps: spec.display,
     frameCount: processedFrameCount,
-    sourceFrameCount: estimatedRangeFrames,
+    sourceFrameCount: reportedSourceFrames,
+    expectedSampleCount,
     processedFrameCount,
+    coveredDurationSeconds,
     coverageRatio,
     truncated,
     keyframes,

@@ -895,5 +895,68 @@ it("marks recovered local board drafts as dirty and clears conflict state after 
   // Next default reload must NOT falsely report an unresolved conflict.
   const afterFollowUp = await canvasCtrl!.reloadBoard("b");
   expect(afterFollowUp).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+
+  // Immediate save-first retry after a transient network save failure must clear saveErrorRef synchronously and succeed.
+  const normalSave = api.saveBoard.getMockImplementation()!;
+  let failOnce = true;
+  api.saveBoard.mockImplementation((projectId: string, body: { board: CanvasBoardDetail["board"]; revision: string }) => {
+    if (failOnce) {
+      failOnce = false;
+      return Promise.reject(new Error("Temporary network failure"));
+    }
+    return normalSave(projectId, body);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 450, y: 120 } }]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  await expect(canvasCtrl!.reloadBoard("b")).rejects.toThrow(/Temporary network failure/i);
+  // Immediately retry within 10ms without waiting for a React render cycle.
+  const retried = await canvasCtrl!.reloadBoard("b");
+  expect(retried).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(450);
+
+  // In-flight autosave followed by discard reload must NOT let the delayed 409 response overwrite external edits!
+  let rejectInFlightSave!: (err: Error) => void;
+  let notifyInFlightStarted!: () => void;
+  const inFlightStarted = new Promise<void>((resolve) => { notifyInFlightStarted = resolve; });
+  let interceptNextSave = true;
+  api.saveBoard.mockImplementation((projectId: string, body: { board: CanvasBoardDetail["board"]; revision: string }) => {
+    if (interceptNextSave) {
+      interceptNextSave = false;
+      notifyInFlightStarted();
+      return new Promise<CanvasBoardDetail>((_resolve, reject) => { rejectInFlightSave = reject; });
+    }
+    return normalSave(projectId, body);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([
+      { id: "n", type: "position", position: { x: 900, y: 300 } },
+      { id: "n", type: "replace", item: { ...captured.props!.nodes[0]!, position: { x: 900, y: 300 }, title: "Stale local" } },
+    ]);
+  });
+  // Wait for 350ms autosave debounce to start save in flight.
+  await inFlightStarted;
+  // External editor updates disk to "External winner" at X=0 while local save is still in flight.
+  boardDisk = {
+    revision: "b-external-winner",
+    board: {
+      ...boardDisk.board,
+      nodes: [{ ...boardDisk.board.nodes[0]!, position: { x: 0, y: 0 }, title: "External winner" }],
+      editorLayout: { ...boardDisk.board.editorLayout, nodes: { n: { x: 0, y: 0 } } },
+    },
+  };
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const discardPromise = canvasCtrl!.reloadBoard("b", { unsavedChanges: "discard" });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  rejectInFlightSave(new ApiError("The board changed", 409));
+  const afterDiscardInFlight = await discardPromise;
+  expect(afterDiscardInFlight).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(boardDisk.board.nodes[0]!.title).toBe("External winner");
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(0);
+  expect(captured.props!.nodes[0]!.title).toBe("External winner");
+  api.saveBoard.mockImplementation(normalSave);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });

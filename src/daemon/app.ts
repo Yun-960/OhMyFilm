@@ -1084,12 +1084,12 @@ export function createApp(options: AppOptions = {}) {
       checkpoints,
       writes: projectWrites,
       snapshot: snapshotWorkspace,
-      onRestored: (changed, checkpointId) => {
+      onRestored: (changed, checkpointId, version) => {
         if (changed.length > 0) {
           events.publish(project.id, "project.files.changed", { paths: changed });
         }
         events.publish(project.id, "workspace.restored", {
-          version: projectWrites.version(project.id),
+          version,
           changed,
           checkpointId,
         });

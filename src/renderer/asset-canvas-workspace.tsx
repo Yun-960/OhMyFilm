@@ -821,6 +821,8 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         const submitted = latestCanvas.current ?? story;
         const saved = await storage.save(submitted);
         if (mounted.current) {
+          saveErrorRef.current = undefined;
+          setSaveError(undefined);
           reconcileCanvas(submitted, saved);
           const currentJson = latestCanvas.current ? JSON.stringify(latestCanvas.current) : undefined;
           const submittedJson = JSON.stringify(submitted);
@@ -836,11 +838,18 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     operationChain.current = operation;
     lastSave.current = operation;
     void operation.then(
-      () => { if (mounted.current) setSaveError(undefined); },
+      () => {
+        if (mounted.current) {
+          saveErrorRef.current = undefined;
+          setSaveError(undefined);
+        }
+      },
       (error) => {
         if (!mounted.current) return;
         if (queuedCanvas.current === serialized) queuedCanvas.current = undefined;
-        setSaveError(errorMessage(error));
+        const msg = errorMessage(error);
+        saveErrorRef.current = msg;
+        setSaveError(msg);
       },
     );
     return operation;
@@ -891,6 +900,10 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         const policy = options?.unsavedChanges ?? "save-first";
         const isConflicted = () => conflictedRef.current || storage.hasConflict?.() === true;
         if (phaseRef.current === "ready") {
+          // Always drain any already-in-flight save/sync operation across ALL policies (save-first, abort-if-dirty,
+          // and discard) so a delayed 409 response from an older save can never run after reload starts.
+          await pendingImport.current;
+          await operationChain.current.catch(() => {});
           const dirty = isBoardDirty() || Boolean(saveErrorRef.current);
           if (isConflicted() && policy !== "discard") {
             throw new Error(`Canvas board "${storage.boardId}" has an unresolved conflict. Resolve it first or pass unsavedChanges: "discard".`);

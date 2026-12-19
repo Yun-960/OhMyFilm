@@ -123,13 +123,20 @@ describe("project file management", () => {
     await writeFile(file("readme.md"), "readme");
     await writeFile(file("notes.md"), "notes");
     await link(file("readme.md"), file("copy.md"));
-    await symlink("readme.md", file("alias.md"));
-    for (const name of ["copy.md", "alias.md"]) expect((await app.inject({ method: "PATCH", url: `${base}?path=readme.md`, payload: { name } })).statusCode).toBe(409);
+    const blockedNames = ["copy.md"];
+    try {
+      await symlink("readme.md", file("alias.md"));
+      blockedNames.push("alias.md");
+    } catch (cause) {
+      if (process.platform !== "win32" || (cause as NodeJS.ErrnoException).code !== "EPERM") throw cause;
+    }
+    for (const name of blockedNames) expect((await app.inject({ method: "PATCH", url: `${base}?path=readme.md`, payload: { name } })).statusCode).toBe(409);
     // Only a case-insensitive file system resolves README.md to the existing readme.md.
     const caseInsensitive = await stat(file("README.md")).then(() => true, () => false);
     expect((await app.inject({ method: "PATCH", url: `${base}?path=notes.md`, payload: { name: "README.md" } })).statusCode).toBe(caseInsensitive ? 409 : 200);
     expect(await readFile(file("readme.md"), "utf8")).toBe("readme");
-    expect((await readdir(project.workspacePath)).filter((name) => name.endsWith(".md")).sort()).toEqual(caseInsensitive ? ["alias.md", "copy.md", "notes.md", "readme.md"] : ["README.md", "alias.md", "copy.md", "readme.md"]);
+    const expectedFiles = [...blockedNames, "readme.md", caseInsensitive ? "notes.md" : "README.md"].sort();
+    expect((await readdir(project.workspacePath)).filter((name) => name.endsWith(".md")).sort()).toEqual(expectedFiles);
   });
 
   it("refuses distinct directory entries even when realpath aliases hard links", async () => {
@@ -198,7 +205,7 @@ describe("project file management", () => {
     const outside = await mkdtemp(path.join(tmpdir(), "ohmygame-workspace-outside-"));
     try {
       await writeFile(path.join(outside, "secret.txt"), "outside");
-      await symlink(outside, path.join(project.workspacePath, "linked"));
+      await symlink(outside, path.join(project.workspacePath, "linked"), process.platform === "win32" ? "junction" : "dir");
       for (const entry of ["../project.json", ".", "linked/secret.txt", ".ohmygame/assets.json"]) {
         expect((await app.inject({ method: "DELETE", url: `${base}?path=${encodeURIComponent(entry)}` })).statusCode).toBe(400);
         expect((await app.inject({ method: "PATCH", url: `${base}?path=${encodeURIComponent(entry)}`, payload: { name: "new.ts" } })).statusCode).toBe(400);

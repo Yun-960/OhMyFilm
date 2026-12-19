@@ -44,6 +44,7 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
   let operations = Promise.resolve<unknown>(undefined);
   let conflicting: (CanvasBoardConflict & { base: AssetCanvasDocument }) | undefined;
   let recoveredDraft = false;
+  let sessionEpoch = 0;
   const version = workspaceVersion(projectId);
   const recoveryKey = `canvas-board:${projectId}:${boardId}${version === "0" ? "" : `:${version}`}`;
   const assertWritable = (local?: AssetCanvasDocument) => {
@@ -78,11 +79,17 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
     key: `${projectId}:${boardId}`,
     boardId,
     load: (force = false) => {
-      if (force) loading = undefined;
+      if (force) {
+        sessionEpoch += 1;
+        loading = undefined;
+      }
       // Strict Mode and repeated renders must share one initialized storage session.
       loading ??= (async () => {
-        base = await getCanvasBoard(projectId, boardId);
-        let canvas = canvasOnly(base.board);
+        const loadEpoch = sessionEpoch;
+        const fetched = await getCanvasBoard(projectId, boardId);
+        if (sessionEpoch === loadEpoch) base = fetched;
+        const activeBase = fetched;
+        let canvas = canvasOnly(activeBase.board);
         recoveredDraft = false;
         try {
           const stored = JSON.parse(localStorage.getItem(recoveryKey) ?? "null") as { base: AssetCanvasDocument; local: AssetCanvasDocument } | null;
@@ -91,11 +98,11 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
             const merged = mergeCanvasDocument(draft.base, draft.local, canvas);
             if (merged) {
               canvas = merged;
-              recoveredDraft = !sameJson(merged, canvasOnly(base.board));
+              recoveredDraft = !sameJson(merged, canvasOnly(activeBase.board));
             } else {
-              conflict(draft.local, base, draft.base);
+              conflict(draft.local, activeBase, draft.base);
               canvas = draft.local;
-              recoveredDraft = !sameJson(draft.local, canvasOnly(base.board));
+              recoveredDraft = !sameJson(draft.local, canvasOnly(activeBase.board));
             }
           }
         } catch { /* Malformed recovery data does not replace the saved board. */ }
@@ -106,6 +113,7 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
       return request;
     },
     discardDraft: () => {
+      sessionEpoch += 1;
       conflicting = undefined;
       recoveredDraft = false;
       try { localStorage.removeItem(recoveryKey); } catch { /* Ignore storage errors when discarding draft. */ }
@@ -115,28 +123,40 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
     save: (local) => enqueue(async () => {
       await ready();
       assertWritable(local);
+      // Pin the three-way merge base and session epoch at save start so a concurrent reload/discard
+      // can never swap `base` underneath an in-flight 409 retry and overwrite external edits.
+      const startedEpoch = sessionEpoch;
+      let mergeBase = canvasOnly(base!.board);
+      let revision = base!.revision;
       // The board as loaded, its keys perhaps in another order, is not an edit.
-      if (sameJson(local, canvasOnly(base!.board))) {
+      if (sameJson(local, mergeBase)) {
         recoveredDraft = false;
         try { localStorage.removeItem(recoveryKey); } catch { /* The disk version is already saved. */ }
         return local;
       }
       let outgoing = local;
       for (let attempt = 0; attempt < 3; attempt++) {
-        remember(outgoing);
+        if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
+        remember(outgoing, mergeBase);
         try {
-          const saved = await saveCanvasBoard(projectId, { board: { ...outgoing, id: boardId }, revision: base!.revision }, version);
+          const saved = await saveCanvasBoard(projectId, { board: { ...outgoing, id: boardId }, revision }, version);
+          if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
           base = saved;
           recoveredDraft = false;
           loading = Promise.resolve(canvasOnly(saved.board));
           try { localStorage.removeItem(recoveryKey); } catch { /* A saved board remains usable without storage. */ }
           return canvasOnly(base.board);
         } catch (cause) {
+          if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
           if ((cause as { status?: number }).status !== 409 || (cause as { code?: string }).code === "workspace_stale") throw cause;
           const remote = await getCanvasBoard(projectId, boardId);
-          const merged = mergeCanvasDocument(canvasOnly(base!.board), outgoing, canvasOnly(remote.board));
-          if (!merged) { conflict(outgoing, remote); throw new Error(conflictMessage); }
-          base = remote; outgoing = merged;
+          if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
+          const merged = mergeCanvasDocument(mergeBase, outgoing, canvasOnly(remote.board));
+          if (!merged) { conflict(outgoing, remote, mergeBase); throw new Error(conflictMessage); }
+          base = remote;
+          mergeBase = canvasOnly(remote.board);
+          revision = remote.revision;
+          outgoing = merged;
         }
       }
       throw new Error("The board keeps changing. Try saving again.");

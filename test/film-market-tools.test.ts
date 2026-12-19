@@ -772,6 +772,80 @@ describe("Toonflow marketplace film tools", () => {
       easing: "linear",
     });
     expect(followed.details).toMatchObject({ width: 80, height: 80 });
+
+    // 4. VFR tracking truncation detection: 45 raw packets over 2s (60 resampled frames @ 30fps) with maxFrames=45 MUST report truncated=true!
+    const vfrTrunc = await call(tools, "track_film_subject", {
+      path: "vfr-crop.mp4",
+      target: { x: 10, y: 10, width: 24, height: 24 },
+      maxFrames: 45,
+    });
+    expect(vfrTrunc.details).toMatchObject({
+      sourceFrameCount: 45,
+      processedFrameCount: 45,
+      truncated: true,
+      requiresReview: true,
+    });
+    expect((vfrTrunc.details as { expectedSampleCount: number; coverageRatio: number }).expectedSampleCount).toBeGreaterThan(45);
+    expect((vfrTrunc.details as { coverageRatio: number }).coverageRatio).toBeLessThan(1);
+
+    // 5. Late-clip VFR switch (> 256 packets before switch) must be detected across full video so reframe_film_video preserves full A/V duration!
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=navy:s=160x90:r=30:d=9.5",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      path.join(dir, "late-vfr-a.mp4"),
+    ]);
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=white:s=160x90:r=15:d=2.5",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      path.join(dir, "late-vfr-b.mp4"),
+    ]);
+    await writeFile(path.join(dir, "late-vfr.txt"), [
+      `file '${path.join(dir, "late-vfr-a.mp4").replace(/'/g, "'\\''")}'`,
+      `file '${path.join(dir, "late-vfr-b.mp4").replace(/'/g, "'\\''")}'`,
+    ].join("\n"));
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "concat", "-safe", "0", "-i", path.join(dir, "late-vfr.txt"),
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12",
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+      path.join(dir, "late-vfr-av.mp4"),
+    ]);
+    const lateReframed = await call(tools, "reframe_film_video", {
+      path: "late-vfr-av.mp4",
+      width: 160,
+      height: 90,
+      fps: "source",
+      keyframes: [
+        { atSeconds: 0, centerX: 80, centerY: 45, zoom: 1 },
+        { atSeconds: 12, centerX: 80, centerY: 45, zoom: 1.5 },
+      ],
+    });
+    const lateDetails = lateReframed.details as { durationSeconds: number; inputFrameRateMode: string; outputFrameRateMode: string };
+    expect(lateDetails.inputFrameRateMode).toBe("vfr");
+    expect(lateDetails.outputFrameRateMode).toBe("cfr");
+    expect(lateDetails.durationSeconds).toBeGreaterThan(11.8);
+    expect(lateDetails.durationSeconds).toBeLessThan(12.2);
+
+    // 6. High-res small target (24x24 inside 1920x1080) preserves exact center (972, 492) without box-min-size bias + supports anchorTargets.
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=0x202020:s=1920x1080:r=24:d=0.5",
+      "-vf", "drawbox=x=960:y=480:w=24:h=24:color=white:t=fill,drawbox=x=966:y=486:w=12:h=12:color=black:t=fill",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "small-target-1080p.mp4"),
+    ]);
+    const smallTracked = (await call(tools, "track_film_subject", {
+      path: "small-target-1080p.mp4",
+      target: { x: 960, y: 480, width: 24, height: 24 },
+      anchorTargets: [{ atSeconds: 0.25, x: 960, y: 480, width: 24, height: 24 }],
+    })).details as typeof td;
+    expect(Math.abs(smallTracked.keyframes[0]!.centerX - 972)).toBeLessThanOrEqual(2);
+    expect(Math.abs(smallTracked.keyframes[0]!.centerY - 492)).toBeLessThanOrEqual(2);
+    expect(Math.abs(smallTracked.keyframes.at(-1)!.centerX - 972)).toBeLessThanOrEqual(3);
+    expect(Math.abs(smallTracked.keyframes.at(-1)!.centerY - 492)).toBeLessThanOrEqual(3);
   }), 90_000);
 });
 

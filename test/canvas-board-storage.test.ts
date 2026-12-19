@@ -10,8 +10,10 @@ const api = {
   getCanvasBoard: vi.fn(), saveCanvasBoard: vi.fn(), generateCanvasMedia: vi.fn(),
   listCanvasJobs: vi.fn(), cancelCanvasJob: vi.fn(),
 };
+vi.stubGlobal("navigator", { language: "en", languages: ["en"] });
 vi.doMock(fileURLToPath(new URL("../src/renderer/canvas-api.ts", import.meta.url)), () => api);
 const { createCanvasBoardStorage } = await import("../src/renderer/canvas-board-storage.js");
+vi.unstubAllGlobals();
 
 const recoveryKey = "canvas-board:project:board";
 let entries: Map<string, string>;

@@ -50,15 +50,43 @@ const evenFrame = "pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0";
 
 export function createFilmEditTools(project: ProjectState, projects: Pick<ProjectManager, "addMedia">): ToolDefinition[] {
   const save = (prefix: string, file: string) => projects.addMedia(project.id, `${prefix}-${randomUUID()}.mp4`, { file }, { origin: "generated" });
-  const saveEdit = (prefix: string, sourcePath: string, signal: AbortSignal) => async (file: string) => {
+  const saveEdit = (
+    prefix: string,
+    sourcePath: string,
+    signal: AbortSignal,
+    validate?: (info: Awaited<ReturnType<typeof readFilmVideoInfo>>) => void,
+  ) => async (file: string) => {
     if ((await stat(file)).size > FILM_MAX_SOURCE_BYTES) throw new Error("The edited video exceeds the 1 GiB output limit.");
     const info = await readFilmVideoInfo(file, signal).catch((cause) => {
       signal.throwIfAborted();
       throw new Error("The render did not contain a playable video.", { cause });
     });
     signal.throwIfAborted();
+    validate?.(info);
     const output = await save(prefix, file);
     return { path: output, sourcePath, ...videoDetails(info), artifact: { type: "video", path: output, mediaType: "video/mp4" } };
+  };
+  const assertConsistentOutputDuration = (
+    source: { duration: number; audioDuration?: number; exactFps?: number; fps?: number },
+    output: Awaited<ReturnType<typeof readFilmVideoInfo>>,
+    targetFps: number,
+    operation: string,
+  ) => {
+    const tolerance = Math.max(0.25, 3 / Math.max(1, targetFps));
+    if (Math.abs(output.duration - source.duration) > tolerance) {
+      throw new Error(
+        `${operation} output video duration (${output.duration.toFixed(3)}s) diverged from source duration (${source.duration.toFixed(3)}s). Specify an explicit numeric fps to resample variable-frame-rate input cleanly.`,
+      );
+    }
+    if (output.hasAudio && output.audioDuration !== undefined) {
+      const sourceDelta = source.audioDuration !== undefined ? Math.abs(source.duration - source.audioDuration) : 0;
+      const outputDelta = Math.abs(output.duration - output.audioDuration);
+      if (outputDelta > Math.max(tolerance, sourceDelta + tolerance)) {
+        throw new Error(
+          `${operation} output audio/video duration mismatch (video ${output.duration.toFixed(3)}s vs audio ${output.audioDuration.toFixed(3)}s). Specify an explicit numeric fps to keep audio and video synchronized.`,
+        );
+      }
+    }
   };
   return [defineTool({
     name: "inspect_film_video", label: "Inspect project video",
@@ -156,12 +184,20 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         videoTrackTimescale = toFrameRateSpec(source.exactFps).timescale;
       }
       filters.push(cropFilter);
-      const output = await renderVideo(source.file, filters, signal, saveEdit("cropped-video", source.relativePath, signal), {
-        startSeconds: 0,
-        durationSeconds: source.duration,
-        ...(fpsMode ? { fpsMode } : {}),
-        ...(videoTrackTimescale ? { videoTrackTimescale } : {}),
-      });
+      const output = await renderVideo(
+        source.file,
+        filters,
+        signal,
+        saveEdit("cropped-video", source.relativePath, signal, (info) =>
+          assertConsistentOutputDuration(source, info, typeof fps === "number" ? fps : (source.exactFps ?? source.fps ?? 24), "crop_film_video"),
+        ),
+        {
+          startSeconds: 0,
+          durationSeconds: source.duration,
+          ...(fpsMode ? { fpsMode } : {}),
+          ...(videoTrackTimescale ? { videoTrackTimescale } : {}),
+        },
+      );
       return result({
         ...output,
         ...summary,
@@ -328,10 +364,18 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       );
 
       const canCopyAudio = /\.(mp4|mov|m4v)$/i.test(source.relativePath);
-      const output = await renderVideo(source.file, filters, signal, saveEdit("reframed-video", source.relativePath, signal), {
-        videoTrackTimescale: spec.timescale,
-        copyAudio: canCopyAudio,
-      });
+      const output = await renderVideo(
+        source.file,
+        filters,
+        signal,
+        saveEdit("reframed-video", source.relativePath, signal, (info) =>
+          assertConsistentOutputDuration(source, info, spec.display, "reframe_film_video"),
+        ),
+        {
+          videoTrackTimescale: spec.timescale,
+          copyAudio: canCopyAudio,
+        },
+      );
       return result({
         ...output,
         keyframes: sorted,
@@ -343,7 +387,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "track_film_subject", label: "Track subject motion in video",
-    description: "Track a user-specified target bounding box (head, actor, or prop) across a project video using streaming pyramidal Lucas-Kanade optical flow with forward-backward consistency, NCC appearance verification, occlusion detection/re-acquisition, and trajectory smoothing (no external detection models). Returns simplified keyframes, split flowConfidence/appearanceConfidence, coverageRatio/truncated status, lostRanges, requiresReview, and optional ready-to-use cropKeyframes when cropWidth/cropHeight are provided. Review keyframes (or resume from a later startSeconds with a refreshed target box after complex occlusions) before calling crop_film_video or reframe_film_video.",
+    description: "Track a user-specified target bounding box (head, actor, or prop) across a project video using streaming pyramidal Lucas-Kanade optical flow with forward-backward consistency, adaptive NCC appearance verification, two-tier occlusion re-acquisition, optional multi-timepoint anchorTargets (for mid-shot turns or manual corrections), and trajectory smoothing (no external detection models). Returns simplified keyframes, split flowConfidence/appearanceConfidence, expectedSampleCount/coverageRatio/truncated status, lostRanges, requiresReview, and optional ready-to-use cropKeyframes when cropWidth/cropHeight are provided.",
     parameters: Type.Object({
       ...videoInput,
       target: Type.Object({
@@ -352,6 +396,13 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         width: Type.Integer({ minimum: 8, maximum: 4096 }),
         height: Type.Integer({ minimum: 8, maximum: 4096 }),
       }, shape),
+      anchorTargets: Type.Optional(Type.Array(Type.Object({
+        atSeconds: seconds,
+        x: pixel,
+        y: pixel,
+        width: Type.Integer({ minimum: 8, maximum: 4096 }),
+        height: Type.Integer({ minimum: 8, maximum: 4096 }),
+      }, shape), { maxItems: 16, description: "Optional later-timepoint target boxes to re-anchor tracking after complex turns or occlusions." })),
       startSeconds: Type.Optional(seconds),
       endSeconds: Type.Optional(seconds),
       smoothing: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Trajectory smoothing factor 0 (raw) to 1 (very smooth). Defaults to 0.65." })),
@@ -360,11 +411,19 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       cropWidth: Type.Optional(dimension),
       cropHeight: Type.Optional(dimension),
     }, shape),
-    execute: async (_callId, { target, startSeconds, endSeconds, smoothing, maxKeyframes, maxFrames, cropWidth, cropHeight, ...input }, cancel) => withMediaTask(async () => {
+    execute: async (_callId, { target, anchorTargets, startSeconds, endSeconds, smoothing, maxKeyframes, maxFrames, cropWidth, cropHeight, ...input }, cancel) => withMediaTask(async () => {
       const signal = deadline(cancel);
       const source = await videoSource(project.workspacePath, input, signal);
       if (target.x + target.width > source.width || target.y + target.height > source.height) {
         throw new Error(`Target box exceeds the source frame (${source.width}×${source.height}).`);
+      }
+      if (anchorTargets) {
+        for (let i = 0; i < anchorTargets.length; i += 1) {
+          const anchor = anchorTargets[i]!;
+          if (anchor.x + anchor.width > source.width || anchor.y + anchor.height > source.height) {
+            throw new Error(`Anchor target ${i + 1} box exceeds the source frame (${source.width}×${source.height}).`);
+          }
+        }
       }
       if ((cropWidth !== undefined) !== (cropHeight !== undefined)) {
         throw new Error("Supply both cropWidth and cropHeight together when requesting cropKeyframes.");
@@ -382,6 +441,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         fps: source.exactFps ?? source.fps ?? 24,
         sourceFrameCount: source.frameCount,
         target,
+        anchorTargets,
         startSeconds,
         endSeconds,
         smoothing,

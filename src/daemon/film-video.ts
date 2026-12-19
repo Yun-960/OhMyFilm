@@ -9,6 +9,7 @@ export function filmMediaInput(file: string): string[] {
 
 export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Promise<{
   duration: number;
+  audioDuration?: number;
   hasAudio: boolean;
   width: number;
   height: number;
@@ -30,9 +31,19 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
       video.getDisplayWidth(),
       video.getDisplayHeight(),
       input.getPrimaryAudioTrack(),
-      video.computeFrameRateMetrics().catch(() => undefined),
+      // Scan the entire packet timeline (default is only 256 packets) so late-clip VFR switches are never misclassified as CFR.
+      video.computeFrameRateMetrics({ targetPacketCount: Infinity }).catch(() => undefined),
       video.computePacketStats(Infinity).catch(() => undefined),
     ]);
+    let audioDuration: number | undefined;
+    if (audio) {
+      const computedAudio = await Promise.all([audio.computeDuration(), audio.getFirstTimestamp()])
+        .then(([end, start]) => end - start)
+        .catch(() => undefined);
+      if (typeof computedAudio === "number" && Number.isFinite(computedAudio) && computedAudio > 0) {
+        audioDuration = computedAudio;
+      }
+    }
     signal?.throwIfAborted();
     const rawFps = metrics?.bestGuessFrameRate;
     const exactFps = typeof rawFps === "number" && Number.isFinite(rawFps) && rawFps >= 1 && rawFps <= 240
@@ -42,11 +53,20 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
     const frameCount = packetStats && Number.isSafeInteger(packetStats.packetCount) && packetStats.packetCount > 0
       ? packetStats.packetCount
       : undefined;
-    const frameRateIsConstant = typeof metrics?.frameRateIsConstant === "boolean"
+    let frameRateIsConstant = typeof metrics?.frameRateIsConstant === "boolean"
       ? metrics.frameRateIsConstant
       : undefined;
+    // Cross-check total packet count against nominal fps * duration: a material discrepancy proves variable frame rate.
+    if (
+      frameCount !== undefined
+      && exactFps !== undefined
+      && Math.abs(frameCount / exactFps - duration) > Math.max(0.15, 2.5 / exactFps)
+    ) {
+      frameRateIsConstant = false;
+    }
     return {
       duration,
+      ...(audioDuration !== undefined ? { audioDuration } : {}),
       hasAudio: Boolean(audio),
       width,
       height,
