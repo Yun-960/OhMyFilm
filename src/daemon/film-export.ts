@@ -73,6 +73,8 @@ const STANDARD_NTSC_RATES = [
 interface Clip {
   video: string;
   sourceHasAudio: boolean;
+  sourceVideoStartSeconds: number;
+  sourceAudioStartSeconds?: number;
   sourceFps?: number;
   sourceFrameCount?: number;
   sourceFrameRateIsConstant?: boolean;
@@ -188,7 +190,7 @@ export function resolveExportDimensions(width?: number, height?: number): { widt
 }
 
 export function buildAudioMixFilter(options: {
-  baseAudioInput?: { index: number; volume: number; continuousSamples?: boolean };
+  baseAudioInput?: { index: number; volume: number; continuousSamples?: boolean; preserveTimeline?: boolean };
   overlays: readonly ResolvedAudioOverlay[];
   overlayStartIndex: number;
   baseDurationSeconds: number;
@@ -198,11 +200,18 @@ export function buildAudioMixFilter(options: {
   const inputs: string[] = [];
   const baseSamples = options.totalSamples ?? Math.max(1, Math.round(options.baseDurationSeconds * AUDIO_SAMPLE_RATE));
   if (options.baseAudioInput && options.baseAudioInput.volume > 0) {
-    const { index, volume, continuousSamples } = options.baseAudioInput;
-    const ptsReset = continuousSamples ? "asetpts=N/SR/TB" : "asetpts=PTS-STARTPTS";
-    filters.push(
-      `[${index}:a:0]aresample=${AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo,${ptsReset},volume=${volume},apad,atrim=end_sample=${baseSamples},asetpts=N/SR/TB[base_a]`,
-    );
+    const { index, volume, continuousSamples, preserveTimeline } = options.baseAudioInput;
+    if (preserveTimeline) {
+      // Pad leading silence from container t=0 up to the stream's actual start PTS so delayed audio stays aligned with video.
+      filters.push(
+        `[${index}:a:0]aresample=${AUDIO_SAMPLE_RATE}:first_pts=0,aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo,volume=${volume},apad,atrim=end_sample=${baseSamples},asetpts=N/SR/TB[base_a]`,
+      );
+    } else {
+      const ptsReset = continuousSamples ? "asetpts=N/SR/TB" : "asetpts=PTS-STARTPTS";
+      filters.push(
+        `[${index}:a:0]aresample=${AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo,${ptsReset},volume=${volume},apad,atrim=end_sample=${baseSamples},asetpts=N/SR/TB[base_a]`,
+      );
+    }
     inputs.push("[base_a]");
   } else {
     filters.push(`anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo,atrim=end_sample=${baseSamples},asetpts=N/SR/TB[base_a]`);
@@ -213,7 +222,7 @@ export function buildAudioMixFilter(options: {
     const track = options.overlays[i]!;
     const inputIdx = options.overlayStartIndex + i;
     const label = `ov_${i}`;
-    const chain: string[] = [];
+    const chain: string[] = [`aresample=${AUDIO_SAMPLE_RATE}:first_pts=0`];
     if (track.trimStartSeconds > 0 || track.trimEndSeconds !== undefined) {
       const parts = [
         ...(track.trimStartSeconds > 0 ? [`start=${track.trimStartSeconds.toFixed(6)}`] : []),
@@ -221,7 +230,7 @@ export function buildAudioMixFilter(options: {
       ];
       chain.push(`atrim=${parts.join(":")}`);
     }
-    chain.push("asetpts=PTS-STARTPTS", `aresample=${AUDIO_SAMPLE_RATE}`, `aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo`);
+    chain.push("asetpts=PTS-STARTPTS", `aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo`);
     if (track.fadeInSeconds > 0) {
       chain.push(`afade=t=in:st=0:d=${track.fadeInSeconds.toFixed(6)}`);
     }
@@ -405,7 +414,16 @@ async function resolveRawClip(workspace: string, shot: FilmShot, signal: AbortSi
   const selectedVideo = shot.candidates.find((candidate) => candidate.id === shot.selectedVideoId);
   if (!selectedVideo) throw new FilmExportError(`Choose a video for “${label}”.`);
   const video = await sourceFile(workspace, selectedVideo, "video");
-  const { duration, hasAudio, fps, exactFps, frameCount, frameRateIsConstant } = await readFilmVideoInfo(video, signal).catch(() => {
+  const {
+    duration,
+    videoStartSeconds,
+    audioStartSeconds,
+    hasAudio,
+    fps,
+    exactFps,
+    frameCount,
+    frameRateIsConstant,
+  } = await readFilmVideoInfo(video, signal).catch(() => {
     throw new FilmExportError(`The video selected for “${label}” could not be read.`);
   });
   const start = shot.trimStartSeconds ?? 0;
@@ -417,6 +435,8 @@ async function resolveRawClip(workspace: string, shot: FilmShot, signal: AbortSi
   return {
     video,
     sourceHasAudio: hasAudio,
+    sourceVideoStartSeconds: videoStartSeconds,
+    ...(audioStartSeconds !== undefined ? { sourceAudioStartSeconds: audioStartSeconds } : {}),
     sourceFps: exactFps ?? fps,
     sourceDuration: duration,
     ...(frameCount !== undefined ? { sourceFrameCount: frameCount } : {}),
@@ -445,29 +465,48 @@ async function sourceFile(workspace: string, candidate: FilmCandidate, expected:
 }
 
 function normalizeClip(clip: Clip, name: string, frameRate: FrameRateSpec, width: number, height: number): string[] {
+  const hasStreamOffset = clip.sourceVideoStartSeconds > 1e-4
+    || (clip.sourceAudioStartSeconds !== undefined && clip.sourceAudioStartSeconds > 1e-4);
+  const absStart = Math.max(0, clip.sourceVideoStartSeconds) + clip.start;
   const audioInputs: string[] = [];
+  const videoPrefix = hasStreamOffset && clip.start > 1e-6
+    ? `trim=start=${Math.max(0, absStart - 1e-4).toFixed(6)},`
+    : "";
   const filters = [
-    `[0:v:0]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,fps=${frameRate.ffmpegExpr},tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame=${clip.frames},setpts=PTS-STARTPTS,format=yuv420p[v]`,
+    `[0:v:0]${videoPrefix}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,fps=${frameRate.ffmpegExpr},tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame=${clip.frames},setpts=PTS-STARTPTS,format=yuv420p[v]`,
   ];
-  const audio = (index: number, volume: number, label: string, offsetSeconds = 0) => {
+  const audio = (index: number, volume: number, label: string, offsetSeconds = 0, alignContainerStart?: number) => {
     const chain: string[] = [];
-    if (offsetSeconds < 0) chain.push(`atrim=start=${(-offsetSeconds).toFixed(6)}`);
-    chain.push(
-      `aresample=${AUDIO_SAMPLE_RATE}`,
-      `aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo`,
-      "asetpts=PTS-STARTPTS",
-      `volume=${volume}`,
-    );
-    if (offsetSeconds > 0) {
-      const delaySamples = Math.round(offsetSeconds * AUDIO_SAMPLE_RATE);
-      if (delaySamples > 0) chain.push(`adelay=${delaySamples}S:all=1`);
+    if (alignContainerStart !== undefined) {
+      // Align original clip audio on the container timeline so delayed audio keeps leading silence and delayed video trims pre-roll cleanly.
+      chain.push(`aresample=${AUDIO_SAMPLE_RATE}:first_pts=0`);
+      if (alignContainerStart > 1e-6) chain.push(`atrim=start=${alignContainerStart.toFixed(6)}`);
+      chain.push(
+        "asetpts=PTS-STARTPTS",
+        `aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo`,
+        `volume=${volume}`,
+      );
+    } else {
+      if (offsetSeconds < 0) chain.push(`atrim=start=${(-offsetSeconds).toFixed(6)}`);
+      chain.push(
+        `aresample=${AUDIO_SAMPLE_RATE}`,
+        `aformat=sample_fmts=fltp:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo`,
+        "asetpts=PTS-STARTPTS",
+        `volume=${volume}`,
+      );
+      if (offsetSeconds > 0) {
+        const delaySamples = Math.round(offsetSeconds * AUDIO_SAMPLE_RATE);
+        if (delaySamples > 0) chain.push(`adelay=${delaySamples}S:all=1`);
+      }
     }
     // Pad slightly past clip length before any limiter lookahead, then trim to exact cumulative sample boundary.
     chain.push(`apad=whole_len=${clip.audioSamples}`, `atrim=end_sample=${clip.audioSamples}`, "asetpts=N/SR/TB");
     filters.push(`[${index}:a:0]${chain.join(",")}[${label}]`);
     audioInputs.push(`[${label}]`);
   };
-  if (clip.sourceHasAudio && clip.videoVolume > 0) audio(0, clip.videoVolume, "original");
+  if (clip.sourceHasAudio && clip.videoVolume > 0) {
+    audio(0, clip.videoVolume, "original", 0, hasStreamOffset ? absStart : undefined);
+  }
   const overlay = clip.audio && clip.audioVolume > 0 ? clip.audio : undefined;
   if (overlay) audio(1, clip.audioVolume, "overlay", clip.audioOffsetSeconds);
   if (audioInputs.length === 2) {
@@ -478,7 +517,9 @@ function normalizeClip(clip: Clip, name: string, frameRate: FrameRateSpec, width
     filters.push(`anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo,atrim=end_sample=${clip.audioSamples},asetpts=N/SR/TB[a]`);
   }
   return [
-    "-ss", clip.start.toFixed(6), ...filmMediaInput(clip.video), ...(overlay ? filmMediaInput(overlay) : []),
+    ...(hasStreamOffset ? ["-copyts"] : ["-ss", clip.start.toFixed(6)]),
+    ...filmMediaInput(clip.video),
+    ...(overlay ? filmMediaInput(overlay) : []),
     "-filter_complex_threads", "2", "-filter_complex", filters.join(";"),
     "-map", "[v]", "-map", "[a]", "-map_metadata", "-1",
     "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-bf", "0",

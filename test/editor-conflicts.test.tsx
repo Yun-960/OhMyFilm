@@ -1006,5 +1006,47 @@ it("marks recovered local board drafts as dirty and clears conflict state after 
   expect(boardDisk.board.nodes[0]!.title).toBe("External preserved");
   expect(captured.props!.nodes[0]!.title).toBe("External preserved");
   api.getBoard.mockImplementation(origGetBoard);
+
+  // Queued autosave #2 (X=800) behind an in-flight save #1 (X=400) followed by discard must NOT issue a second save or leave X=800 in localStorage!
+  let resolveSlowSave!: (value: CanvasBoardDetail) => void;
+  let notifySlowSaveStarted!: () => void;
+  const slowSaveStarted = new Promise<void>((resolve) => { notifySlowSaveStarted = resolve; });
+  let slowSaveCallCount = 0;
+  api.saveBoard.mockImplementation((projectId: string, body: { board: CanvasBoardDetail["board"]; revision: string }) => {
+    slowSaveCallCount += 1;
+    if (slowSaveCallCount === 1) {
+      notifySlowSaveStarted();
+      return new Promise<CanvasBoardDetail>((resolve) => { resolveSlowSave = resolve; });
+    }
+    return normalSave(projectId, body);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 400, y: 80 } }]);
+  });
+  // Wait for save #1 (X=400) to enter network flight.
+  await slowSaveStarted;
+  // Move to X=800 and let autosave debounce (350ms) queue save #2 behind save #1.
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 800, y: 80 } }]);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 420));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const queuedDiscardPromise = canvasCtrl!.reloadBoard("b", { unsavedChanges: "discard" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Release save #1 (server accepted X=400).
+  const firstAccepted = structuredClone(boardDisk);
+  firstAccepted.revision = "b-first-accepted";
+  firstAccepted.board.nodes[0]!.position = { x: 400, y: 80 };
+  firstAccepted.board.editorLayout.nodes.n = { x: 400, y: 80 };
+  boardDisk = firstAccepted;
+  resolveSlowSave(firstAccepted);
+  const afterQueuedDiscard = await queuedDiscardPromise;
+  expect(afterQueuedDiscard).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(slowSaveCallCount).toBe(1);
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(400);
+  expect(captured.props!.nodes[0]!.position.x).toBe(400);
+  expect(localStorage.getItem("canvas-board:p:b")).toBeNull();
+  api.saveBoard.mockImplementation(normalSave);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });

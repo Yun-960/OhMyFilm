@@ -276,6 +276,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   onConflictClearedRef.current = onConflictCleared;
   const syncedCanvasJson = useRef<string | undefined>(undefined);
   const discardingRef = useRef(false);
+  const editorEpochRef = useRef(0);
   const autosaveTimerRef = useRef<number | undefined>(undefined);
   const [actionNotice, setActionNotice] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
@@ -815,41 +816,42 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   }), [nodes, selectedAssetEdgeId]);
 
   const save = useCallback((story: AssetCanvasDocument): Promise<void> => {
-    if (resolvingRef.current) return operationChain.current;
+    if (resolvingRef.current || discardingRef.current) return operationChain.current;
     const serialized = JSON.stringify(story);
     if (serialized === queuedCanvas.current) return lastSave.current;
     queuedCanvas.current = serialized;
+    const saveEpoch = editorEpochRef.current;
     const operation = operationChain.current
       .catch(() => undefined)
       .then(async () => {
+        if (!mounted.current || discardingRef.current || editorEpochRef.current !== saveEpoch) return;
         const submitted = latestCanvas.current ?? story;
         const saved = await storage.save(submitted);
-        if (mounted.current) {
-          saveErrorRef.current = undefined;
-          setSaveError(undefined);
-          reconcileCanvas(submitted, saved);
-          const currentJson = latestCanvas.current ? JSON.stringify(latestCanvas.current) : undefined;
-          const submittedJson = JSON.stringify(submitted);
-          const savedJson = JSON.stringify(saved);
-          if (currentJson === submittedJson || currentJson === savedJson) {
-            syncedCanvasJson.current = currentJson;
-          } else {
-            // Concurrent edits arrived while saving; record what actually landed on disk so isBoardDirty() stays true.
-            syncedCanvasJson.current = savedJson;
-          }
+        if (!mounted.current || discardingRef.current || editorEpochRef.current !== saveEpoch) return;
+        saveErrorRef.current = undefined;
+        setSaveError(undefined);
+        reconcileCanvas(submitted, saved);
+        const currentJson = latestCanvas.current ? JSON.stringify(latestCanvas.current) : undefined;
+        const submittedJson = JSON.stringify(submitted);
+        const savedJson = JSON.stringify(saved);
+        if (currentJson === submittedJson || currentJson === savedJson) {
+          syncedCanvasJson.current = currentJson;
+        } else {
+          // Concurrent edits arrived while saving; record what actually landed on disk so isBoardDirty() stays true.
+          syncedCanvasJson.current = savedJson;
         }
       });
     operationChain.current = operation;
     lastSave.current = operation;
     void operation.then(
       () => {
-        if (mounted.current) {
+        if (mounted.current && !discardingRef.current && editorEpochRef.current === saveEpoch) {
           saveErrorRef.current = undefined;
           setSaveError(undefined);
         }
       },
       (error) => {
-        if (!mounted.current) return;
+        if (!mounted.current || discardingRef.current || editorEpochRef.current !== saveEpoch) return;
         if (queuedCanvas.current === serialized) queuedCanvas.current = undefined;
         const msg = errorMessage(error);
         saveErrorRef.current = msg;
@@ -901,6 +903,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         };
       },
       discardPending() {
+        editorEpochRef.current += 1;
         discardingRef.current = true;
         window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = undefined;
@@ -914,9 +917,17 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         const policy = options?.unsavedChanges ?? "save-first";
         const isConflicted = () => conflictedRef.current || storage.hasConflict?.() === true;
         if (policy === "discard") {
+          // Immediately bump editor and storage epochs BEFORE draining operationChain so already-queued saves
+          // and in-flight background refreshes abort cleanly instead of writing discarded edits or drafts.
+          editorEpochRef.current += 1;
           window.clearTimeout(autosaveTimerRef.current);
           autosaveTimerRef.current = undefined;
           discardingRef.current = true;
+          storage.discardDraft?.();
+          conflictedRef.current = false;
+          saveErrorRef.current = undefined;
+          setSaveError(undefined);
+          onConflictClearedRef.current?.();
         }
         if (phaseRef.current === "ready") {
           // Always drain any already-in-flight save/sync operation across ALL policies (save-first, abort-if-dirty,
@@ -1098,13 +1109,14 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   }, [storage, onSyncFailedChange]);
   useEffect(() => { onResolveReady?.(phase === "ready" ? resolveConflict : undefined); return () => onResolveReady?.(undefined); }, [onResolveReady, resolveConflict, phase]);
   const sync = useCallback(() => {
-    if (resolvingRef.current || isDesktopClosing()) return Promise.resolve();
+    if (resolvingRef.current || discardingRef.current || isDesktopClosing()) return Promise.resolve();
+    const syncEpoch = editorEpochRef.current;
     const operation = operationChain.current.catch(() => {}).then(async () => {
-      if (!mounted.current || !latestCanvas.current || isDesktopClosing()) return;
+      if (!mounted.current || !latestCanvas.current || isDesktopClosing() || discardingRef.current || editorEpochRef.current !== syncEpoch) return;
       const submitted = latestCanvas.current;
       const wasSaved = queuedCanvas.current === JSON.stringify(submitted);
       const refreshed = await storage.refresh(submitted);
-      if (!mounted.current) return;
+      if (!mounted.current || discardingRef.current || editorEpochRef.current !== syncEpoch) return;
       if (refreshed) {
         const refreshedJson = JSON.stringify(refreshed);
         queuedCanvas.current = wasSaved ? refreshedJson : undefined;
@@ -1115,7 +1127,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     });
     operationChain.current = operation;
     void operation.catch(() => {
-      if (!mounted.current || isDesktopClosing()) return;
+      if (!mounted.current || isDesktopClosing() || discardingRef.current || editorEpochRef.current !== syncEpoch) return;
       onSyncFailedChange?.(true);
     });
     return operation;

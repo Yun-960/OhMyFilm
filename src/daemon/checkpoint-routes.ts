@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
   CheckpointFile,
@@ -239,6 +240,7 @@ export function registerCheckpointRoutes(
       project: ProjectState,
       track: (changed: string[]) => void,
       afterUnlock: AfterUnlock,
+      commitVersion: (version: string) => void,
     ) => Promise<T>,
     context: WorkspaceChange,
   ): Promise<T> {
@@ -266,19 +268,42 @@ export function registerCheckpointRoutes(
         const changed = new Set<string>();
         let incomplete = false;
         let announced = false;
+        let committedVersion: string | undefined;
         await writeWorkspaceNotice(
           project,
           `A workspace ${kind} was requested. Inspect current files before continuing.`,
+          writes.version(project.id),
         );
         try {
           const result = await operation(
             project,
             (paths) => paths.forEach((file) => changed.add(file)),
             afterUnlock,
+            (version) => { committedVersion = version; },
           );
           // compat: since beta.5.5, remove from beta.7 and 2026-12-06. A checkpoint from before can bring back `.data/`.
           if (changed.size > 0) await migrateProjectLayout(project.workspacePath);
-          if (changed.size > 0 || kind === "recovery" || kind === "restore") {
+          if (committedVersion !== undefined) {
+            // The operation already persisted the final workspace notice transactionally inside store.restore().
+            writes.initialize(project.id, committedVersion);
+            announced = true;
+            const version = committedVersion;
+            const paths = [...changed];
+            const recovery = context.kind === "recovery";
+            afterUnlock(() =>
+              events.publish(
+                project.id,
+                "workspace.restored",
+                {
+                  version,
+                  changed: paths,
+                  ...(recovery ? { recovery } : {}),
+                  ...(context.checkpointId ? { checkpointId: context.checkpointId } : {}),
+                },
+                context.conversationId ? { conversationId: context.conversationId } : undefined,
+              ),
+            );
+          } else if (changed.size > 0 || kind === "recovery" || kind === "restore") {
             announced = true;
             await announce(project, [...changed], context, afterUnlock);
           } else
@@ -291,6 +316,10 @@ export function registerCheckpointRoutes(
           return result;
         } catch (cause) {
           incomplete = cause instanceof CheckpointIncompleteError;
+          // If transactional recovery rolled back before committing, keep memory/disk versions aligned and do not emit workspace.restored.
+          if (kind === "recovery" && committedVersion === undefined && changed.size === 0) {
+            throw cause;
+          }
           if (!announced && (incomplete || changed.size > 0))
             await announce(
               project,
@@ -308,7 +337,7 @@ export function registerCheckpointRoutes(
             );
           throw cause;
         } finally {
-          if (changed.size > 0 || incomplete) {
+          if (changed.size > 0 || (incomplete && !(kind === "recovery" && committedVersion === undefined))) {
             agents.invalidateProjectSessions(project.id);
             await projects.refreshPreviewReadiness(project.id);
             await projects.touch(project.id);
@@ -767,7 +796,7 @@ export function registerCheckpointRoutes(
       try {
         await protect(
           request.params.projectId,
-          async (project, track) => {
+          async (project, track, _afterUnlock, commitVersion) => {
             const previous = await store.unfinished(project);
             if (!previous)
               throw Object.assign(
@@ -775,7 +804,18 @@ export function registerCheckpointRoutes(
                 { statusCode: 404 },
               );
             await agents.restoreUnfinished(project, async () => {
-              track((await store.restore(project, previous)).changed);
+              const nextVersion = randomUUID();
+              const outcome = await store.restore(
+                project,
+                previous,
+                async (currentCommit) => {
+                  const changedPaths = (await store.diff(project, currentCommit, previous)).map((item) => item.path);
+                  const content = `The user recovered an interrupted file restore. The conversation was preserved. Inspect the current files before continuing. Changed workspace paths: ${JSON.stringify(changedPaths)}.`;
+                  await writeWorkspaceNotice(project, content, nextVersion);
+                },
+              );
+              track(outcome.changed);
+              commitVersion(nextVersion);
             });
           },
           { kind: "recovery" },

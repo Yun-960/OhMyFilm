@@ -406,3 +406,50 @@ it("refuses delayed saves and generations after undo, and ignores old recovery d
   expect(await adapter().load()).toEqual(base);
   expect(entries.has(recoveryKey)).toBe(true);
 });
+
+it("cancels queued saves and in-flight refreshes when discardDraft bumps sessionEpoch", async () => {
+  const base = canvas();
+  const edit1 = structuredClone(base);
+  edit1.nodes[0]!.position = { x: 400, y: 0 };
+  edit1.editorLayout.nodes.node = { x: 400, y: 0 };
+  const edit2 = structuredClone(base);
+  edit2.nodes[0]!.position = { x: 800, y: 0 };
+  edit2.editorLayout.nodes.node = { x: 800, y: 0 };
+
+  api.getCanvasBoard.mockResolvedValueOnce(detail(base, "r1"));
+  let finishFirstSave!: (value: CanvasBoardDetail) => void;
+  api.saveCanvasBoard.mockImplementationOnce(() => new Promise<CanvasBoardDetail>((resolve) => { finishFirstSave = resolve; }));
+
+  const onConflict = vi.fn();
+  const storage = adapter(onConflict);
+  await storage.load();
+
+  // Start save #1 (in flight) and queue save #2 behind it.
+  const firstSave = storage.save(edit1);
+  await vi.waitFor(() => expect(api.saveCanvasBoard).toHaveBeenCalledTimes(1));
+  const secondSave = storage.save(edit2);
+
+  // Discard before save #1 returns: save #2 must never hit saveCanvasBoard or write edit2 into localStorage!
+  storage.discardDraft?.();
+  finishFirstSave(detail(edit1, "r2"));
+  await firstSave;
+  await secondSave;
+  expect(api.saveCanvasBoard).toHaveBeenCalledTimes(1);
+  expect(entries.has(recoveryKey)).toBe(false);
+
+  // Reload cleanly, then start an in-flight background refresh while local edit1 exists; discard before refresh resolves.
+  const remoteEdit = structuredClone(base);
+  remoteEdit.nodes[0]!.title = "Remote changed";
+  let resolveRefresh!: (value: CanvasBoardDetail) => void;
+  api.getCanvasBoard
+    .mockResolvedValueOnce(detail(base, "r1"))
+    .mockImplementationOnce(() => new Promise<CanvasBoardDetail>((resolve) => { resolveRefresh = resolve; }));
+  await storage.load(true);
+  const inFlightRefresh = storage.refresh(edit1);
+  await vi.waitFor(() => expect(resolveRefresh).toBeTypeOf("function"));
+  storage.discardDraft?.();
+  resolveRefresh(detail(remoteEdit, "r3"));
+  expect(await inFlightRefresh).toBeUndefined();
+  expect(entries.has(recoveryKey)).toBe(false);
+  expect(onConflict).not.toHaveBeenCalled();
+});

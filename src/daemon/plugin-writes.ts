@@ -115,6 +115,12 @@ export class PluginWrites {
     // the change and undo never takes back someone else's edit.
     return this.options.writes.exclusive(project.id, async () => {
       this.#assertIdle(project);
+      if (await this.options.checkpoints.unfinished(project)) {
+        throw new PluginChangeError(
+          "Recover the interrupted file restore before changing this workspace.",
+          409,
+        );
+      }
       // Each change stands alone, so an earlier one is recorded before this one starts.
       await this.settle(project);
       const before = await this.options.snapshot(project);

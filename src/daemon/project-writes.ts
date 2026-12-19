@@ -5,7 +5,7 @@ export class ProjectWriteError extends Error {
   readonly statusCode = 409;
   constructor(
     message: string,
-    readonly code: "workspace_busy" | "workspace_stale",
+    readonly code: "workspace_busy" | "workspace_stale" | "workspace_recovery",
   ) {
     super(message);
   }
@@ -22,6 +22,14 @@ const ENTER_WAIT_MS = 120_000;
 export class ProjectWrites {
   #requests = new WeakMap<FastifyRequest, () => void>();
   #running = new WeakSet<FastifyRequest>();
+  #beforeWrite?: (id: string) => Promise<void>;
+  /** Registers a shared pre-write guard (e.g. unfinished checkpoint recovery) enforced across all daemon/MCP/HTTP write paths. */
+  setWriteGuard(guard: (id: string) => Promise<void>): void {
+    this.#beforeWrite = guard;
+  }
+  async assertWritable(id: string): Promise<void> {
+    await this.#beforeWrite?.(id);
+  }
   track(request: FastifyRequest, release: () => void): void {
     this.#requests.set(request, release);
   }
@@ -115,7 +123,10 @@ export class ProjectWrites {
       clearTimeout(timer);
     }
     // A read gets the workspace as it is now, so it has no version to match.
-    if (!read) this.assertVersion(id, version);
+    if (!read) {
+      this.assertVersion(id, version);
+      await this.#beforeWrite?.(id);
+    }
     state.active++;
     let released = false;
     return () => {
@@ -145,6 +156,7 @@ export class ProjectWrites {
     signal?.throwIfAborted();
     state.active++;
     try {
+      await this.#beforeWrite?.(id);
       return await operation();
     } finally {
       if (--state.active === 0) state.drained?.();

@@ -34,6 +34,8 @@ export interface TrackSubjectOptions {
   sourceWidth: number;
   sourceHeight: number;
   durationSeconds: number;
+  /** Video stream's container start timestamp in seconds (0 for standard media). */
+  videoStartSeconds?: number;
   fps: number;
   sourceFrameCount?: number;
   target: TrackSubjectBox;
@@ -70,6 +72,13 @@ export interface TrackSubjectFramingRisk {
   maxDeviationPx: number;
 }
 
+export interface TrackSubjectAnchorBudgetWarning {
+  /** Minimum `maxKeyframes` needed to preserve endpoints and all supplied anchor targets (plus pre-cut frames on abrupt jumps). */
+  requiredKeyframes: number;
+  maxKeyframes: number;
+  omittedAnchorCount: number;
+}
+
 export interface TrackSubjectResult {
   method: "optical-flow";
   sourceWidth: number;
@@ -85,6 +94,7 @@ export interface TrackSubjectResult {
   keyframes: TrackSubjectKeyframe[];
   cropKeyframes?: TrackSubjectCropKeyframe[];
   framingRisk?: TrackSubjectFramingRisk;
+  anchorBudgetWarning?: TrackSubjectAnchorBudgetWarning;
   confidence: number[];
   flowConfidence: number[];
   appearanceConfidence: number[];
@@ -169,6 +179,7 @@ function streamGrayscaleFrames(
   procW: number,
   procH: number,
   startSeconds: number,
+  videoStartSeconds: number,
   durationSeconds: number,
   fpsExpr: string,
   maxFrames: number,
@@ -178,14 +189,22 @@ function streamGrayscaleFrames(
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const decodeLimit = maxFrames + 1;
+    const hasVideoOffset = videoStartSeconds > 1e-4;
+    const absStart = Math.max(0, videoStartSeconds) + startSeconds;
+    // When videoStartSeconds > 0 and startSeconds > 0, use -copyts + filter trim on container timestamps so
+    // FFmpeg's container-relative input -ss never drifts by containerStartSeconds (e.g. dual-positive start or delayed video).
+    const useContainerTrim = startSeconds > 0 && hasVideoOffset;
+    const vf = useContainerTrim
+      ? `trim=start=${Math.max(0, absStart - 1e-4).toFixed(6)}:duration=${durationSeconds.toFixed(6)},scale=${procW}:${procH}:flags=bilinear,setpts=PTS-STARTPTS,fps=${fpsExpr},format=gray`
+      : `scale=${procW}:${procH}:flags=bilinear,setpts=PTS-STARTPTS,fps=${fpsExpr},format=gray`;
     const args = [
       "-nostdin", "-hide_banner", "-loglevel", "error",
-      ...(startSeconds > 0 ? ["-ss", startSeconds.toFixed(6)] : []),
+      ...(useContainerTrim ? ["-copyts"] : startSeconds > 0 ? ["-ss", startSeconds.toFixed(6)] : []),
       ...filmMediaInput(file),
       "-map", "0:v:0",
-      "-vf", `scale=${procW}:${procH}:flags=bilinear,setpts=PTS-STARTPTS,fps=${fpsExpr},format=gray`,
+      "-vf", vf,
       "-frames:v", String(decodeLimit),
-      "-t", durationSeconds.toFixed(6),
+      ...(!useContainerTrim ? ["-t", durationSeconds.toFixed(6)] : []),
       "-f", "rawvideo",
       "pipe:1",
     ];
@@ -744,6 +763,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     sourceWidth,
     sourceHeight,
     durationSeconds,
+    videoStartSeconds = 0,
     fps,
     sourceFrameCount,
     target,
@@ -814,6 +834,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     procW,
     procH,
     startSeconds,
+    videoStartSeconds,
     endSeconds - startSeconds,
     spec.ffmpegExpr,
     frameLimit,
@@ -1107,7 +1128,29 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     appearanceConfidence: appearanceConfidences[idx]!,
   }));
 
-  const keyframes = selectKeyframesRDP(fullTrack, clamp(Math.trunc(maxKeyframes), 2, 32), pinnedForRdp);
+  const effectiveMaxKeyframes = clamp(Math.trunc(maxKeyframes), 2, 32);
+  const keyframes = selectKeyframesRDP(fullTrack, effectiveMaxKeyframes, pinnedForRdp);
+  // Check whether the requested maxKeyframes budget forced any supplied anchorTargets (or sharp cut anchors) to be omitted,
+  // even when cropWidth/cropHeight were not provided so framingRisk is absent.
+  let anchorBudgetWarning: TrackSubjectAnchorBudgetWarning | undefined;
+  if (anchorFrameIndices.length > 0) {
+    const interiorAnchors = [...new Set(anchorFrameIndices.filter((idx) => idx > 0 && idx < fullTrack.length - 1))];
+    const keptTimestamps = new Set(keyframes.map((kf) => kf.atSeconds));
+    const omittedAnchorCount = interiorAnchors.filter((idx) => !keptTimestamps.has(fullTrack[idx]!.atSeconds)).length;
+    const requiredSet = new Set<number>([0, fullTrack.length - 1, ...interiorAnchors]);
+    for (const idx of interiorAnchors) {
+      if (idx > 0 && Math.hypot(centersX[idx]! - centersX[idx - 1]!, centersY[idx]! - centersY[idx - 1]!) > 12) {
+        requiredSet.add(idx - 1);
+      }
+    }
+    if (omittedAnchorCount > 0 || requiredSet.size > effectiveMaxKeyframes) {
+      anchorBudgetWarning = {
+        requiredKeyframes: requiredSet.size,
+        maxKeyframes: effectiveMaxKeyframes,
+        omittedAnchorCount,
+      };
+    }
+  }
   const lostRanges: Array<{ startSeconds: number; endSeconds: number }> = [];
   let lostRangeStart: number | undefined;
   for (let i = 0; i < confidences.length; i += 1) {
@@ -1162,6 +1205,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
   const requiresReview = truncated
     || lostRanges.length > 0
     || Boolean(framingRisk?.hasRisk)
+    || Boolean(anchorBudgetWarning)
     || averageConfidence < 0.55
     || averageAppearanceConfidence < 0.5;
 
@@ -1180,6 +1224,7 @@ export async function trackFilmSubject(options: TrackSubjectOptions): Promise<Tr
     keyframes,
     ...(cropKeyframes ? { cropKeyframes } : {}),
     ...(framingRisk ? { framingRisk } : {}),
+    ...(anchorBudgetWarning ? { anchorBudgetWarning } : {}),
     confidence: confidences,
     flowConfidence: flowConfidences,
     appearanceConfidence: appearanceConfidences,

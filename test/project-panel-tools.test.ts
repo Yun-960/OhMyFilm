@@ -560,6 +560,61 @@ describe("editor control MCP tools", () => {
       await expect(callGuarded("list_project_checkpoints")).rejects.toThrow(/corrupted/i);
       await expect(callGuarded("create_project_checkpoint", { name: "Should not overwrite" })).rejects.toThrow(/corrupted/i);
       expect(await readFile(indexFile, "utf8")).toBe(corruptBytes);
+
+      // 200-entry cap double-fault safety: when BOTH notice write AND index rollback fail during restore,
+      // entry #0 must NOT be evicted because staging preserves all existing entries until notice commits.
+      const cappedItems = Array.from({ length: 200 }, (_, i) => ({
+        id: `cp-cap-${i}`,
+        name: `Cap ${i}`,
+        commit: created.checkpoint.commit,
+        createdAt: new Date(1700000000000 + i * 1000).toISOString(),
+      }));
+      await writeFile(indexFile, `${JSON.stringify({ version: 1, items: cappedItems }, null, 2)}\n`, "utf8");
+      const origDiff = checkpoints.diff.bind(checkpoints);
+      let failIndexRollback = true;
+      checkpoints.diff = async (...args) => {
+        if (failIndexRollback) {
+          failIndexRollback = false;
+          await chmod(indexFile, 0o444);
+        }
+        return origDiff(...args);
+      };
+      await chmod(noticeFile, 0o444);
+      try {
+        await expect(callGuarded("restore_project_checkpoint", { checkpointId: "cp-cap-199" })).rejects.toThrow();
+        expect(JSON.parse(await readFile(path.join(workspace, "plan.json"), "utf8"))).toEqual({ step: 3 });
+        const afterDoubleFault = JSON.parse(await readFile(indexFile, "utf8")) as { items: Array<{ id: string }> };
+        expect(afterDoubleFault.items[0]?.id).toBe("cp-cap-0");
+        expect(afterDoubleFault.items.length).toBe(201);
+      } finally {
+        checkpoints.diff = origDiff;
+        await chmod(indexFile, 0o666);
+        await chmod(noticeFile, 0o666);
+      }
+
+      // Unified unfinished-restore guard on ProjectWrites: blocks mutating MCP tools & create_project_checkpoint
+      // while read-only tools remain available until recovery completes.
+      writes.setWriteGuard(async (projectId) => {
+        if (projectId === project.id && (await checkpoints.unfinished(project))) {
+          throw new Error("Recover the interrupted file restore before changing this workspace.");
+        }
+      });
+      const unfinishedPath = path.join(project.storagePath!, "checkpoints", "ohmygame-unfinished.json");
+      await writeFile(unfinishedPath, JSON.stringify({ previous: created.checkpoint.commit }), "utf8");
+      try {
+        const panelWithGuard = createProjectPanelTools(project, { addMedia: async () => "x" } as never, { writes });
+        const writeFileTool = panelWithGuard.find((t) => t.name === "write_project_file")!;
+        const readFileTool = panelWithGuard.find((t) => t.name === "read_project_file")!;
+        await expect(writeFileTool.execute("1", { path: "plan.json", content: '{"step":999}' }, undefined, undefined, {} as never))
+          .rejects.toThrow(/Recover the interrupted file restore/i);
+        await expect(callGuarded("create_project_checkpoint", { name: "Blocked during recovery" }))
+          .rejects.toThrow(/Recover the interrupted file restore/i);
+        // Read-only tools stay usable while unfinished recovery is pending.
+        const readOut = await readFileTool.execute("2", { path: "plan.json" }, undefined, undefined, {} as never);
+        expect(JSON.parse(readOut.content[0]!.type === "text" ? readOut.content[0]!.text : "{}").content).toContain('"step":3');
+      } finally {
+        await rm(unfinishedPath, { force: true });
+      }
     } finally { await cleanup(); }
   });
 });

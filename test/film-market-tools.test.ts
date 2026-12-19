@@ -936,7 +936,164 @@ describe("Toonflow marketplace film tools", () => {
     expect(delayedReframeInfo.videoEndSeconds).toBeCloseTo(4, 1);
     expect(delayedReframeInfo.audioEndSeconds).toBeCloseTo(4, 1);
     expect(delayedReframeInfo.frameCount).toBe(72);
-  }), 90_000);
+
+    // 10. Delayed audio (video 0..4s, audio 1..4s with beep at container t=2.5s): mix_film_audio & join_film_clips preserve exact 2.5s beep sync!
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=black:s=160x90:r=24:d=4",
+      "-itsoffset", "1", "-f", "lavfi", "-i", "aevalsrc='if(between(t,1.5,1.6),0.8*sin(2*PI*1000*t),0)':s=48000:d=3",
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "24000",
+      "-c:a", "aac", "-b:a", "128k", "-movie_timescale", "240000",
+      path.join(dir, "delayed-audio-av.mp4"),
+    ]);
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=1",
+      "-c:a", "pcm_s16le",
+      path.join(dir, "silence-1s.wav"),
+    ]);
+    const detectFirstBeepSec = async (mediaFile: string): Promise<number> => {
+      const pcmPath = `${mediaFile}.beep.pcm`;
+      await execute(ffmpeg, [
+        "-y", "-loglevel", "error", "-i", mediaFile,
+        "-af", "aresample=48000:first_pts=0", "-ac", "1", "-f", "s16le", pcmPath,
+      ]);
+      const buf = await readFile(pcmPath);
+      for (let i = 0; i < buf.length; i += 2) {
+        if (Math.abs(buf.readInt16LE(i)) > 2000) return (i / 2) / 48000;
+      }
+      return -1;
+    };
+    const mixedDelayedAudio = await call(tools, "mix_film_audio", {
+      path: "delayed-audio-av.mp4",
+      audioTracks: [{ path: "silence-1s.wav", startSeconds: 0, volume: 0.5 }],
+    });
+    expect(await detectFirstBeepSec(path.join(dir, (mixedDelayedAudio.details as { path: string }).path))).toBeCloseTo(2.5, 1);
+
+    const joinedDelayedAudio = await call(tools, "join_film_clips", {
+      clips: [{ path: "delayed-audio-av.mp4" }],
+      fps: "source",
+      width: 160,
+      height: 90,
+    });
+    expect(await detectFirstBeepSec(path.join(dir, (joinedDelayedAudio.details as { path: string }).path))).toBeCloseTo(2.5, 1);
+
+    // 11. Delayed video (video 1..4s, audio 0..4s): mix_film_audio preserves all 72 frames & full tail, and trim_film_video can reach [3, 4]s!
+    const mixedDelayedVideo = await call(tools, "mix_film_audio", {
+      path: "delayed-video-av.mp4",
+      audioTracks: [{ path: "silence-1s.wav", startSeconds: 0, volume: 0.5 }],
+    });
+    const mixedDelayedVideoInfo = await readFilmVideoInfo(path.join(dir, (mixedDelayedVideo.details as { path: string }).path));
+    expect(mixedDelayedVideoInfo.frameCount).toBe(72);
+    expect(mixedDelayedVideoInfo.videoStartSeconds).toBeCloseTo(1, 2);
+    expect(mixedDelayedVideoInfo.videoEndSeconds).toBeCloseTo(4, 1);
+    expect(mixedDelayedVideoInfo.audioEndSeconds).toBeCloseTo(4, 1);
+
+    const trimmedTail = await call(tools, "trim_film_video", {
+      path: "delayed-video-av.mp4",
+      startSeconds: 3,
+      endSeconds: 4,
+    });
+    const trimmedTailInfo = await readFilmVideoInfo(path.join(dir, (trimmedTail.details as { path: string }).path));
+    expect(trimmedTailInfo.duration).toBeGreaterThan(0.9);
+    expect(trimmedTailInfo.duration).toBeLessThan(1.1);
+
+    // 12. Sub-frame video start offset (200ms @ 24fps) stays exact 0.200s (not 0.2083s), and dual-positive start (v:1.0s, a:0.5s) succeeds!
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=navy:s=160x90:r=24:d=2",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2.2",
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-vf", "settb=1/24000,setpts=N*1000+4800",
+      "-fps_mode", "passthrough", "-enc_time_base:v", "1/24000", "-video_track_timescale", "24000",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "128k", "-movie_timescale", "240000",
+      path.join(dir, "subframe-200ms.mp4"),
+    ]);
+    const subFrameSrcInfo = await readFilmVideoInfo(path.join(dir, "subframe-200ms.mp4"));
+    expect(Math.abs(subFrameSrcInfo.videoStartSeconds - 0.2)).toBeLessThan(0.001);
+    const subFrameCrop = await call(tools, "crop_film_video", {
+      path: "subframe-200ms.mp4",
+      width: 120,
+      height: 68,
+      keyframes: [{ atSeconds: 0, x: 0, y: 0 }, { atSeconds: 2, x: 40, y: 22 }],
+    });
+    const subFrameCropInfo = await readFilmVideoInfo(path.join(dir, (subFrameCrop.details as { path: string }).path));
+    expect(Math.abs(subFrameCropInfo.videoStartSeconds - 0.2)).toBeLessThan(0.001);
+
+    const subFrameReframe = await call(tools, "reframe_film_video", {
+      path: "subframe-200ms.mp4",
+      width: 160,
+      height: 90,
+      keyframes: [{ atSeconds: 0, centerX: 80, centerY: 45, zoom: 1 }, { atSeconds: 2, centerX: 80, centerY: 45, zoom: 1.5 }],
+    });
+    const subFrameReframeInfo = await readFilmVideoInfo(path.join(dir, (subFrameReframe.details as { path: string }).path));
+    expect(Math.abs(subFrameReframeInfo.videoStartSeconds - 0.2)).toBeLessThan(0.001);
+
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-copyts",
+      "-f", "lavfi", "-i", "color=c=0x202020:s=320x180:r=24:d=2",
+      "-f", "lavfi", "-i", "color=c=white:s=36x36:r=24:d=2",
+      "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2.5",
+      "-filter_complex", [
+        "[1:v]drawbox=x=6:y=6:w=24:h=24:color=black:t=fill,drawbox=x=12:y=12:w=12:h=12:color=white:t=fill[fg]",
+        "[0:v][fg]overlay=x='if(lt(t,1),32,240)':y='72',settb=1/24000,setpts=N*1000+24000[vout]",
+      ].join(";"),
+      "-map", "[vout]", "-map", "2:a:0",
+      "-fps_mode", "passthrough", "-enc_time_base:v", "1/24000", "-video_track_timescale", "24000",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "128k", "-movie_timescale", "240000",
+      path.join(dir, "dual-positive-cut.mp4"),
+    ]);
+    const dualCrop = await call(tools, "crop_film_video", {
+      path: "dual-positive-cut.mp4",
+      width: 200,
+      height: 120,
+      keyframes: [{ atSeconds: 0, x: 0, y: 0 }, { atSeconds: 2, x: 120, y: 60 }],
+    });
+    const dualCropInfo = await readFilmVideoInfo(path.join(dir, (dualCrop.details as { path: string }).path));
+    expect(dualCropInfo.videoStartSeconds).toBeCloseTo(1.0, 2);
+    expect(dualCropInfo.audioStartSeconds).toBeCloseTo(0.5, 1);
+
+    const dualReframe = await call(tools, "reframe_film_video", {
+      path: "dual-positive-cut.mp4",
+      width: 320,
+      height: 180,
+      keyframes: [{ atSeconds: 0, centerX: 160, centerY: 90, zoom: 1 }, { atSeconds: 2, centerX: 160, centerY: 90, zoom: 1.4 }],
+    });
+    const dualReframeInfo = await readFilmVideoInfo(path.join(dir, (dualReframe.details as { path: string }).path));
+    expect(dualReframeInfo.videoStartSeconds).toBeCloseTo(1.0, 2);
+    expect(dualReframeInfo.audioStartSeconds).toBeCloseTo(0.5, 1);
+
+    // 13. Non-zero videoStartSeconds (dual-positive v:1.0s, a:0.5s): sub-range track_film_subject over [0.5, 1.5] hits the exact cut at local 1.0s!
+    const dualSubTrack = (await call(tools, "track_film_subject", {
+      path: "dual-positive-cut.mp4",
+      target: { x: 28, y: 68, width: 44, height: 44 },
+      startSeconds: 0.5,
+      endSeconds: 1.5,
+      smoothing: 0,
+    })).details as typeof td;
+    const dualBeforeCut = dualSubTrack.keyframes.find((kf) => Math.abs(kf.atSeconds - 0.5) < 0.05)!;
+    const dualAfterCut = dualSubTrack.keyframes.find((kf) => kf.atSeconds >= 1.1)!;
+    expect(dualBeforeCut.centerX).toBeLessThan(70);
+    expect(dualAfterCut.centerX).toBeGreaterThan(220);
+
+    // 14. anchorBudgetWarning + requiresReview when maxKeyframes omits anchorTargets even without cropWidth/cropHeight.
+    const budgetTracked = (await call(tools, "track_film_subject", {
+      path: "cut-anchor.mp4",
+      target: { x: 28, y: 68, width: 44, height: 44 },
+      anchorTargets: [{ atSeconds: 1, x: 236, y: 68, width: 44, height: 44 }],
+      maxKeyframes: 2,
+    })).details as typeof td & {
+      anchorBudgetWarning?: { requiredKeyframes: number; maxKeyframes: number; omittedAnchorCount: number };
+    };
+    expect(budgetTracked.anchorBudgetWarning).toBeDefined();
+    expect(budgetTracked.anchorBudgetWarning!.maxKeyframes).toBe(2);
+    expect(budgetTracked.anchorBudgetWarning!.omittedAnchorCount).toBe(1);
+    expect(budgetTracked.anchorBudgetWarning!.requiredKeyframes).toBeGreaterThanOrEqual(3);
+    expect(budgetTracked.requiresReview).toBe(true);
+  }), 120_000);
 });
 
 async function zip(destination: string, contents: Record<string, string>) {

@@ -7,6 +7,21 @@ export function filmMediaInput(file: string): string[] {
   return ["-protocol_whitelist", "file", "-format_whitelist", ALLOWED_CONTAINERS, "-i", file];
 }
 
+export interface MediaTimeline {
+  /** Earliest non-negative stream start in the container (seconds). */
+  containerStartSeconds: number;
+  videoStartSeconds: number;
+  videoEndSeconds: number;
+  videoDurationSeconds: number;
+  audioStartSeconds?: number;
+  audioEndSeconds?: number;
+  audioDurationSeconds?: number;
+  /** Shared presentation end timestamp across video and audio streams (`max(videoEnd, audioEnd)`). */
+  presentationEndSeconds: number;
+  /** Shared presentation span (`presentationEndSeconds - containerStartSeconds`). */
+  presentationDurationSeconds: number;
+}
+
 export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Promise<{
   duration: number;
   videoStartSeconds: number;
@@ -14,6 +29,7 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
   audioDuration?: number;
   audioStartSeconds?: number;
   audioEndSeconds?: number;
+  timeline: MediaTimeline;
   hasAudio: boolean;
   width: number;
   height: number;
@@ -79,6 +95,24 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
     ) {
       frameRateIsConstant = false;
     }
+    const containerStartSeconds = Math.max(
+      0,
+      audioStartSeconds !== undefined ? Math.min(videoStartSeconds, audioStartSeconds) : videoStartSeconds,
+    );
+    const presentationEndSeconds = audioEndSeconds !== undefined
+      ? Math.max(videoEndSeconds, audioEndSeconds)
+      : videoEndSeconds;
+    const timeline: MediaTimeline = {
+      containerStartSeconds,
+      videoStartSeconds,
+      videoEndSeconds,
+      videoDurationSeconds: duration,
+      ...(audioStartSeconds !== undefined ? { audioStartSeconds } : {}),
+      ...(audioEndSeconds !== undefined ? { audioEndSeconds } : {}),
+      ...(audioDuration !== undefined ? { audioDurationSeconds: audioDuration } : {}),
+      presentationEndSeconds,
+      presentationDurationSeconds: Math.max(duration, presentationEndSeconds - containerStartSeconds),
+    };
     return {
       duration,
       videoStartSeconds,
@@ -86,6 +120,7 @@ export async function readFilmVideoInfo(file: string, signal?: AbortSignal): Pro
       ...(audioDuration !== undefined ? { audioDuration } : {}),
       ...(audioStartSeconds !== undefined ? { audioStartSeconds } : {}),
       ...(audioEndSeconds !== undefined ? { audioEndSeconds } : {}),
+      timeline,
       hasAudio: Boolean(audio),
       width,
       height,

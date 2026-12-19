@@ -120,14 +120,65 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     execute: async (_callId, { startSeconds, endSeconds, ...input }, cancel) => withMediaTask(async () => {
       const signal = deadline(cancel);
       const source = await videoSource(project.workspacePath, input, signal);
+      const maxEnd = source.timeline.presentationEndSeconds;
       if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || startSeconds < 0 ||
-          endSeconds > source.duration + 0.0000005 || endSeconds - startSeconds < 0.000001) {
+          endSeconds > maxEnd + 0.0000005 || endSeconds - startSeconds < 0.000001) {
         throw new Error("Choose a non-empty time range within the source video.");
       }
-      const output = await renderVideo(source.file, [evenFrame], signal, saveEdit("trimmed-video", source.relativePath, signal), {
-        startSeconds, durationSeconds: Math.min(endSeconds, source.duration) - startSeconds,
+      const clampedEnd = Math.min(endSeconds, maxEnd);
+      if (clampedEnd <= source.videoStartSeconds + 1e-4 || startSeconds >= source.videoEndSeconds - 1e-4) {
+        throw new Error("The selected trim range does not overlap any video frames.");
+      }
+      const hasStreamOffset = source.videoStartSeconds > 1e-4
+        || (source.audioStartSeconds !== undefined && source.audioStartSeconds > 1e-4);
+      if (!hasStreamOffset) {
+        const output = await renderVideo(source.file, [evenFrame], signal, saveEdit("trimmed-video", source.relativePath, signal), {
+          startSeconds, durationSeconds: clampedEnd - startSeconds,
+        });
+        return result({ ...output, startSeconds, endSeconds: clampedEnd });
+      }
+      // Preserve shared container-timeline alignment on media with delayed video/audio start offsets.
+      const relVideoStart = Math.max(0, source.videoStartSeconds - startSeconds);
+      const spec = toFrameRateSpec(source.exactFps ?? source.fps ?? 24);
+      const vFilters: string[] = [
+        `trim=start=${Math.max(0, startSeconds - 1e-4).toFixed(6)}:end=${clampedEnd.toFixed(6)}`,
+        evenFrame,
+      ];
+      let fpsMode: "passthrough" | undefined;
+      let encTimeBase: string | undefined;
+      let videoTrackTimescale: number | undefined;
+      if (relVideoStart > 1e-4) {
+        fpsMode = "passthrough";
+        if (source.frameRateIsConstant === false) {
+          encTimeBase = "demux";
+          vFilters.push(`setpts=PTS-${startSeconds.toFixed(6)}/TB`);
+        } else {
+          videoTrackTimescale = spec.timescale;
+          encTimeBase = `1/${spec.timescale}`;
+          const ticksPerFrame = Math.round((spec.timescale * spec.den) / spec.num);
+          const offsetTicks = Math.round(relVideoStart * spec.timescale);
+          vFilters.push("setpts=PTS-STARTPTS", `settb=1/${spec.timescale}`, `setpts=N*${ticksPerFrame}+${offsetTicks}`);
+        }
+      } else {
+        vFilters.push("setpts=PTS-STARTPTS");
+        if (source.frameRateIsConstant === false) {
+          fpsMode = "passthrough";
+          encTimeBase = "demux";
+        } else {
+          videoTrackTimescale = spec.timescale;
+        }
+      }
+      const audioFilter = source.hasAudio
+        ? `aresample=48000:first_pts=0,atrim=start=${startSeconds.toFixed(6)}:end=${clampedEnd.toFixed(6)},asetpts=PTS-STARTPTS`
+        : undefined;
+      const output = await renderVideo(source.file, vFilters, signal, saveEdit("trimmed-video", source.relativePath, signal), {
+        copyTs: true,
+        ...(audioFilter ? { audioFilter } : {}),
+        ...(fpsMode ? { fpsMode } : {}),
+        ...(encTimeBase ? { encTimeBase } : {}),
+        ...(videoTrackTimescale ? { videoTrackTimescale } : {}),
       });
-      return result({ ...output, startSeconds, endSeconds: Math.min(endSeconds, source.duration) });
+      return result({ ...output, startSeconds, endSeconds: clampedEnd });
     }),
   }), defineTool({
     name: "crop_film_video", label: "Crop video frame",
@@ -187,9 +238,12 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
       }
       // FFmpeg applies metadata rotation first. Match the displayed, square-pixel grid used by inspection before cropping.
       const videoOffset = source.videoStartSeconds > 1e-4 ? source.videoStartSeconds : 0;
+      const hasDualPositiveStart = videoOffset > 0
+        && source.audioStartSeconds !== undefined
+        && source.audioStartSeconds > 1e-4;
       const filters: string[] = [`scale=${source.width}:${source.height}:flags=lanczos`, "setsar=1"];
       let fpsMode: "passthrough" | undefined;
-      let encTimeBase: "demux" | undefined;
+      let encTimeBase: string | undefined;
       let videoTrackTimescale: number | undefined;
       let cfrSpec: ReturnType<typeof toFrameRateSpec> | undefined;
       if (typeof fps === "number") {
@@ -210,14 +264,15 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         }
       }
       filters.push(cropFilter);
-      // Restore the original video stream start offset relative to audio using passthrough so FFmpeg's CFR vsync
-      // does not duplicate frame 0 across [0, videoOffset] and destroy the relative A/V start alignment.
+      // Restore the original video stream start offset relative to audio using passthrough + explicit encoder timebase
+      // so sub-frame offsets (e.g. 200ms @ 24fps, 217ms @ 30fps) are never snapped to whole-frame boundaries.
       if (videoOffset > 0) {
         fpsMode = "passthrough";
         if (cfrSpec && !encTimeBase) {
           const ticksPerFrame = Math.round((cfrSpec.timescale * cfrSpec.den) / cfrSpec.num);
           const offsetTicks = Math.round(videoOffset * cfrSpec.timescale);
           filters.push(`settb=1/${cfrSpec.timescale}`, `setpts=N*${ticksPerFrame}+${offsetTicks}`);
+          encTimeBase = `1/${cfrSpec.timescale}`;
         } else {
           filters.push(`setpts=PTS+${videoOffset.toFixed(6)}/TB`);
         }
@@ -231,6 +286,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
           assertConsistentOutputDuration(source, info, typeof fps === "number" ? fps : (source.exactFps ?? source.fps ?? 24), "crop_film_video"),
         ),
         {
+          ...(hasDualPositiveStart ? { copyTs: true } : {}),
           ...(fpsMode ? { fpsMode } : {}),
           ...(encTimeBase ? { encTimeBase } : {}),
           ...(videoTrackTimescale ? { videoTrackTimescale } : {}),
@@ -402,8 +458,11 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         "setsar=1",
       );
       // Restore the source video start timestamp offset (e.g. when audio begins earlier than video) using exact timescale ticks
-      // with passthrough so FFmpeg's CFR vsync does not duplicate frame 0 across [0, videoStartSeconds].
+      // with passthrough + explicit encoder timebase so sub-frame offsets stay exact and frame 0 is never duplicated.
       const hasVideoOffset = source.videoStartSeconds > 1e-4;
+      const hasDualPositiveStart = hasVideoOffset
+        && source.audioStartSeconds !== undefined
+        && source.audioStartSeconds > 1e-4;
       if (hasVideoOffset) {
         const ticksPerFrame = Math.round((spec.timescale * spec.den) / spec.num);
         const offsetTicks = Math.round(source.videoStartSeconds * spec.timescale);
@@ -419,7 +478,8 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
           assertConsistentOutputDuration(source, info, spec.display, "reframe_film_video"),
         ),
         {
-          ...(hasVideoOffset ? { fpsMode: "passthrough" as const } : {}),
+          ...(hasDualPositiveStart ? { copyTs: true } : {}),
+          ...(hasVideoOffset ? { fpsMode: "passthrough" as const, encTimeBase: `1/${spec.timescale}` } : {}),
           videoTrackTimescale: spec.timescale,
           copyAudio: canCopyAudio,
         },
@@ -493,6 +553,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         sourceWidth: source.width,
         sourceHeight: source.height,
         durationSeconds: source.duration,
+        videoStartSeconds: source.videoStartSeconds,
         fps: source.exactFps ?? source.fps ?? 24,
         sourceFrameCount: rangeSourceFrameCount,
         target,
@@ -594,27 +655,47 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         });
       }
       const activeOverlays = overlays.filter((overlay) => overlay.volume > 0);
+      const presentationEnd = source.timeline.presentationEndSeconds;
+      const preserveVideoStart = source.videoStartSeconds > 1e-4;
       const { filterComplex, outputLabel } = buildAudioMixFilter({
-        baseAudioInput: source.hasAudio && videoVolume > 0 ? { index: 0, volume: videoVolume } : undefined,
+        baseAudioInput: source.hasAudio && videoVolume > 0
+          ? { index: 0, volume: videoVolume, preserveTimeline: true }
+          : undefined,
         overlays: activeOverlays,
         overlayStartIndex: 1,
-        baseDurationSeconds: source.duration,
+        baseDurationSeconds: presentationEnd,
       });
       const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-mix-"));
       const file = path.join(directory, "mixed.mp4");
       try {
         await execute(ffmpegExecutable(), [
           "-nostdin", "-hide_banner", "-loglevel", "error", "-max_alloc", "134217728", "-threads", "2",
+          ...(preserveVideoStart ? ["-copyts"] : []),
           ...filmMediaInput(source.file),
           ...activeOverlays.flatMap((overlay) => filmMediaInput(overlay.file)),
           "-filter_complex_threads", "2", "-filter_complex", filterComplex,
           "-map", "0:v:0", "-map", `[${outputLabel}]`,
           "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-          "-map_metadata", "-1", "-movflags", "+faststart", "-t", source.duration.toFixed(6), file,
+          "-movie_timescale", "240000",
+          "-map_metadata", "-1", "-movflags", "+faststart", file,
         ], { signal, windowsHide: true, maxBuffer: 32_000 });
         if (!(await stat(file)).size) throw new Error("FFmpeg did not produce an output.");
         signal.throwIfAborted();
-        const saved = await saveEdit("mixed-audio", source.relativePath, signal)(file);
+        const saved = await saveEdit("mixed-audio", source.relativePath, signal, (info) => {
+          if (source.frameCount !== undefined && info.frameCount !== undefined && info.frameCount !== source.frameCount) {
+            throw new Error(`mix_film_audio output frame count (${info.frameCount}) diverged from source (${source.frameCount}).`);
+          }
+          const tol = Math.max(0.08, 2.5 / Math.max(1, source.exactFps ?? source.fps ?? 24));
+          if (Math.abs(info.duration - source.duration) > tol) {
+            throw new Error(`mix_film_audio output video duration (${info.duration.toFixed(3)}s) diverged from source (${source.duration.toFixed(3)}s).`);
+          }
+          if (Math.abs(info.videoStartSeconds - source.videoStartSeconds) > tol) {
+            throw new Error(`mix_film_audio output video start (${info.videoStartSeconds.toFixed(3)}s) diverged from source (${source.videoStartSeconds.toFixed(3)}s).`);
+          }
+          if (info.audioEndSeconds !== undefined && Math.abs(info.audioEndSeconds - presentationEnd) > tol) {
+            throw new Error(`mix_film_audio output audio end (${info.audioEndSeconds.toFixed(3)}s) diverged from presentation end (${presentationEnd.toFixed(3)}s).`);
+          }
+        })(file);
         return result({ ...saved, trackCount: audioTracks.length });
       } finally {
         await rm(file, { force: true });
@@ -682,10 +763,11 @@ async function videoSource(workspace: string, input: string | { path?: string; a
   return { file: source.absolutePath, relativePath: source.relativePath, ...info };
 }
 
-const videoDetails = ({ width, height, duration, hasAudio, fps, frameCount }: Awaited<ReturnType<typeof readFilmVideoInfo>>) => ({
+const videoDetails = ({ width, height, duration, hasAudio, fps, frameCount, timeline }: Awaited<ReturnType<typeof readFilmVideoInfo>>) => ({
   width, height, durationSeconds: duration, hasAudio,
   ...(fps !== undefined ? { fps } : {}),
   ...(frameCount !== undefined ? { frameCount } : {}),
+  timeline,
 });
 
 async function audioSource(workspace: string, input: { path?: string; assetId?: string }, signal: AbortSignal) {
@@ -718,8 +800,10 @@ async function renderVideo<T>(source: string, filters: string[], signal: AbortSi
   options?: {
     startSeconds?: number;
     durationSeconds?: number;
+    copyTs?: boolean;
+    audioFilter?: string;
     fpsMode?: "passthrough";
-    encTimeBase?: "demux";
+    encTimeBase?: string;
     videoTrackTimescale?: number;
     copyAudio?: boolean;
   }) {
@@ -729,14 +813,16 @@ async function renderVideo<T>(source: string, filters: string[], signal: AbortSi
   try {
     await execute(ffmpegExecutable(), [
       "-nostdin", "-hide_banner", "-loglevel", "error", "-max_alloc", "134217728", "-threads", "2",
+      ...(options?.copyTs ? ["-copyts"] : []),
       ...(options?.startSeconds ? ["-ss", options.startSeconds.toFixed(6)] : []), ...filmMediaInput(source),
       "-map", "0:v:0", "-map", "0:a:0?", "-filter_threads", "2", "-vf", filters.join(","),
+      ...(options?.audioFilter ? ["-af", options.audioFilter] : []),
       "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
       ...(options?.fpsMode ? ["-fps_mode", options.fpsMode] : []),
       ...(options?.encTimeBase ? ["-enc_time_base:v", options.encTimeBase] : []),
       ...(options?.videoTrackTimescale ? ["-video_track_timescale", String(options.videoTrackTimescale)] : []),
       "-movie_timescale", "240000",
-      ...(options?.copyAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]),
+      ...(options?.copyAudio && !options?.audioFilter ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]),
       "-map_metadata", "-1", "-movflags", "+faststart",
       ...(options?.durationSeconds !== undefined ? ["-t", options.durationSeconds.toFixed(6)] : []),
       file,

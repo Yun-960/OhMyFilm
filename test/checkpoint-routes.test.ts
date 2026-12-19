@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -666,4 +666,65 @@ it("repeated Undo keeps file-folder targets consistent instead of mixing incompa
   expect(
     await readFile(path.join(project.workspacePath, "shape"), "utf8"),
   ).toBe("player edit after first Undo");
+});
+
+it("rolls back unfinished HTTP recovery transactionally if final workspace notice persistence fails", async () => {
+  const { app, project, before, directory } = await fixture();
+  const unfinishedFile = path.join(checkpointDirectory(project), "ohmygame-unfinished.json");
+  const noticeFile = path.join(project.storagePath!, "workspace-restore-notice.txt");
+  await writeFile(unfinishedFile, JSON.stringify({ previous: before }));
+
+  const versionBefore = (await app.inject({ method: "GET", url: `/projects/${project.id}` })).headers["x-workspace-version"];
+  expect(versionBefore).toBe("0");
+
+  // Intercept right after preliminary notice succeeds (inside store.restore's complete callback via diff)
+  // and make workspace-restore-notice.txt read-only so the final version notice write fails with EPERM.
+  const origDiff = CheckpointStore.prototype.diff;
+  let triggerReadOnly = true;
+  CheckpointStore.prototype.diff = async function (...args) {
+    if (triggerReadOnly) {
+      triggerReadOnly = false;
+      await chmod(noticeFile, 0o444);
+    }
+    return origDiff.apply(this, args);
+  };
+  try {
+    const failed = await app.inject({
+      method: "POST",
+      url: `/projects/${project.id}/checkpoints/unfinished/restore`,
+    });
+    expect(failed.statusCode, failed.body).toBe(409);
+    expect(failed.json().code).toBe("CHECKPOINT_INCOMPLETE");
+    // Workspace files must roll back to pre-recovery state, unfinished marker must stay intact,
+    // and memory + disk workspace versions must stay aligned.
+    expect(await readFile(path.join(project.workspacePath, "game.txt"), "utf8")).toBe("after");
+    expect(
+      (await app.inject({ method: "GET", url: `/projects/${project.id}/checkpoints/unfinished` })).json(),
+    ).toEqual({ unfinished: true });
+    const versionAfterFail = (await app.inject({ method: "GET", url: `/projects/${project.id}` })).headers["x-workspace-version"];
+    expect(versionAfterFail).toBe(versionBefore);
+    expect(await readWorkspaceVersion(project)).toBe(versionBefore);
+  } finally {
+    CheckpointStore.prototype.diff = origDiff;
+    await chmod(noticeFile, 0o666);
+  }
+
+  // Once writable again, retrying unfinished recovery commits cleanly and persists the new version across restart.
+  const recovered = await app.inject({
+    method: "POST",
+    url: `/projects/${project.id}/checkpoints/unfinished/restore`,
+  });
+  expect(recovered.statusCode, recovered.body).toBe(204);
+  expect(await readFile(path.join(project.workspacePath, "game.txt"), "utf8")).toBe("before");
+  expect(
+    (await app.inject({ method: "GET", url: `/projects/${project.id}/checkpoints/unfinished` })).json(),
+  ).toEqual({ unfinished: false });
+  const committedVersion = (await app.inject({ method: "GET", url: `/projects/${project.id}` })).headers["x-workspace-version"];
+  expect(committedVersion).toBe(await readWorkspaceVersion(project));
+  expect(committedVersion).not.toBe("0");
+
+  await app.close();
+  const restarted = createApp({ dataDirectory: directory, createSession });
+  cleanup.push(() => restarted.close());
+  expect((await restarted.inject({ method: "GET", url: `/projects/${project.id}` })).headers["x-workspace-version"]).toBe(committedVersion);
 });

@@ -105,10 +105,11 @@ export async function listNamedProjectCheckpointCommits(
 async function writeNamedProjectCheckpoints(
   project: Pick<ProjectState, "storagePath" | "workspacePath">,
   items: NamedProjectCheckpoint[],
+  options?: { preserveAll?: boolean },
 ): Promise<void> {
   const dir = projectStorageDir(project);
   await mkdir(dir, { recursive: true });
-  const bounded = items.slice(-MAX_NAMED_CHECKPOINTS);
+  const bounded = options?.preserveAll ? items : items.slice(-MAX_NAMED_CHECKPOINTS);
   await writeAtomically(
     dir,
     namedCheckpointsPath(project),
@@ -177,6 +178,9 @@ export function createProjectCheckpointTools(
         const trimmedName = name.trim();
         if (!trimmedName) throw new Error("Checkpoint name cannot be empty.");
         return withCheckpointIndexLock(lockKey, async () => {
+          if (await checkpoints.unfinished(project)) {
+            throw new Error("Recover the interrupted file restore before creating a new checkpoint.");
+          }
           // Validate existing index BEFORE taking a snapshot or writing so a corrupt index is never overwritten.
           const existing = await readNamedProjectCheckpoints(project);
           const commit = await takeSnapshot();
@@ -289,14 +293,20 @@ export function createProjectCheckpointTools(
                   createdAt: new Date().toISOString(),
                 };
                 const latestStored = await readNamedProjectCheckpoints(project);
-                await writeNamedProjectCheckpoints(project, [...latestStored, entry]);
+                // Stage the safety entry WITHOUT evicting the oldest entry until the workspace notice commits,
+                // so a double fault (notice failure + index rollback failure) at the 200-item cap never drops entry #0.
+                const staged = [...latestStored, entry];
+                await writeNamedProjectCheckpoints(project, staged, { preserveAll: true });
                 try {
                   const changedPaths = (await checkpoints.diff(project, previous, target.commit)).map((item) => item.path);
                   const notice = `The workspace was restored to named checkpoint "${target.name}" (${target.id}). Inspect the current files before continuing. Changed workspace paths: ${JSON.stringify(changedPaths)}.`;
                   await writeWorkspaceNotice(project, notice, nextVersion);
                 } catch (cause) {
-                  await writeNamedProjectCheckpoints(project, latestStored).catch(() => {});
+                  await writeNamedProjectCheckpoints(project, latestStored, { preserveAll: true }).catch(() => {});
                   throw cause;
+                }
+                if (staged.length > MAX_NAMED_CHECKPOINTS) {
+                  await writeNamedProjectCheckpoints(project, staged).catch(() => {});
                 }
                 safetyEntry = entry;
               },

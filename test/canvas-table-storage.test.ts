@@ -5,10 +5,13 @@ import {
   type CanvasTableDetail,
 } from "../src/shared/canvas-table.js";
 import type { CanvasWorkspaceDetail } from "../src/shared/canvas-workspace.js";
-import {
+
+vi.stubGlobal("navigator", { language: "en", languages: ["en"] });
+const {
   CanvasTableStorage,
   readTableGenerations,
-} from "../src/renderer/canvas-table-storage.js";
+} = await import("../src/renderer/canvas-table-storage.js");
+vi.unstubAllGlobals();
 
 let entries: Map<string, string>;
 beforeEach(() => {

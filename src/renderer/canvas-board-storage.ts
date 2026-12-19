@@ -87,7 +87,8 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
       loading ??= (async () => {
         const loadEpoch = sessionEpoch;
         const fetched = await getCanvasBoard(projectId, boardId);
-        if (sessionEpoch === loadEpoch) base = fetched;
+        if (sessionEpoch !== loadEpoch) return canvasOnly(fetched.board);
+        base = fetched;
         const activeBase = fetched;
         let canvas = canvasOnly(activeBase.board);
         recoveredDraft = false;
@@ -120,86 +121,105 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
     },
     hasUnsavedDraft: () => recoveredDraft,
     hasConflict: () => Boolean(conflicting),
-    save: (local) => enqueue(async () => {
-      await ready();
-      assertWritable(local);
-      // Pin the three-way merge base and session epoch at save start so a concurrent reload/discard
-      // can never swap `base` underneath an in-flight 409 retry and overwrite external edits.
-      const startedEpoch = sessionEpoch;
-      let mergeBase = canvasOnly(base!.board);
-      let revision = base!.revision;
-      // The board as loaded, its keys perhaps in another order, is not an edit.
-      if (sameJson(local, mergeBase)) {
-        recoveredDraft = false;
-        try { localStorage.removeItem(recoveryKey); } catch { /* The disk version is already saved. */ }
-        return local;
-      }
-      let outgoing = local;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
-        remember(outgoing, mergeBase);
-        try {
-          const saved = await saveCanvasBoard(projectId, { board: { ...outgoing, id: boardId }, revision }, version);
-          if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
-          base = saved;
+    save: (local) => {
+      // Capture sessionEpoch BEFORE queuing so a discard/reload invalidates already-queued saves too.
+      const queuedEpoch = sessionEpoch;
+      return enqueue(async () => {
+        if (sessionEpoch !== queuedEpoch) return base ? canvasOnly(base.board) : local;
+        await ready();
+        if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+        assertWritable(local);
+        // Pin the three-way merge base at save start so a concurrent reload/discard
+        // can never swap `base` underneath an in-flight 409 retry and overwrite external edits.
+        let mergeBase = canvasOnly(base!.board);
+        let revision = base!.revision;
+        // The board as loaded, its keys perhaps in another order, is not an edit.
+        if (sameJson(local, mergeBase)) {
           recoveredDraft = false;
-          loading = Promise.resolve(canvasOnly(saved.board));
-          try { localStorage.removeItem(recoveryKey); } catch { /* A saved board remains usable without storage. */ }
-          return canvasOnly(base.board);
-        } catch (cause) {
-          if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
-          if ((cause as { status?: number }).status !== 409 || (cause as { code?: string }).code === "workspace_stale") throw cause;
-          const remote = await getCanvasBoard(projectId, boardId);
-          if (sessionEpoch !== startedEpoch) return canvasOnly(base!.board);
-          const merged = mergeCanvasDocument(mergeBase, outgoing, canvasOnly(remote.board));
-          if (!merged) { conflict(outgoing, remote, mergeBase); throw new Error(conflictMessage); }
-          // Keep shared `base` pinned to the last server-confirmed version until the retry actually succeeds;
-          // advancing `base` early would cause a subsequent retry after network failure to overwrite remote edits.
-          mergeBase = canvasOnly(remote.board);
-          revision = remote.revision;
-          outgoing = merged;
+          try { localStorage.removeItem(recoveryKey); } catch { /* The disk version is already saved. */ }
+          return local;
         }
-      }
-      throw new Error("The board keeps changing. Try saving again.");
-    }),
-    refresh: (local) => enqueue(async () => {
-      await ready();
-      assertWritable(local);
-      const remote = await getCanvasBoard(projectId, boardId, base!.revision);
-      if (!remote || remote.revision === base!.revision) return;
-      const merged = mergeCanvasDocument(canvasOnly(base!.board), local, canvasOnly(remote.board));
-      if (!merged) { conflict(local, remote); throw new Error(conflictMessage); }
-      base = remote;
-      if (!sameJson(merged, canvasOnly(remote.board))) remember(merged);
-      loading = Promise.resolve(merged);
-      return merged;
-    }),
+        let outgoing = local;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+          remember(outgoing, mergeBase);
+          try {
+            const saved = await saveCanvasBoard(projectId, { board: { ...outgoing, id: boardId }, revision }, version);
+            if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+            base = saved;
+            recoveredDraft = false;
+            loading = Promise.resolve(canvasOnly(saved.board));
+            try { localStorage.removeItem(recoveryKey); } catch { /* A saved board remains usable without storage. */ }
+            return canvasOnly(base.board);
+          } catch (cause) {
+            if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+            if ((cause as { status?: number }).status !== 409 || (cause as { code?: string }).code === "workspace_stale") throw cause;
+            const remote = await getCanvasBoard(projectId, boardId);
+            if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+            const merged = mergeCanvasDocument(mergeBase, outgoing, canvasOnly(remote.board));
+            if (!merged) { conflict(outgoing, remote, mergeBase); throw new Error(conflictMessage); }
+            // Keep shared `base` pinned to the last server-confirmed version until the retry actually succeeds;
+            // advancing `base` early would cause a subsequent retry after network failure to overwrite remote edits.
+            mergeBase = canvasOnly(remote.board);
+            revision = remote.revision;
+            outgoing = merged;
+          }
+        }
+        throw new Error("The board keeps changing. Try saving again.");
+      });
+    },
+    refresh: (local) => {
+      // Capture sessionEpoch BEFORE queuing so an in-flight or queued refresh can never resurrect a discarded draft.
+      const queuedEpoch = sessionEpoch;
+      return enqueue(async () => {
+        if (sessionEpoch !== queuedEpoch) return;
+        await ready();
+        if (sessionEpoch !== queuedEpoch) return;
+        assertWritable(local);
+        const remote = await getCanvasBoard(projectId, boardId, base!.revision);
+        if (sessionEpoch !== queuedEpoch) return;
+        if (!remote || remote.revision === base!.revision) return;
+        const merged = mergeCanvasDocument(canvasOnly(base!.board), local, canvasOnly(remote.board));
+        if (!merged) { conflict(local, remote); throw new Error(conflictMessage); }
+        base = remote;
+        if (!sameJson(merged, canvasOnly(remote.board))) remember(merged);
+        loading = Promise.resolve(merged);
+        return merged;
+      });
+    },
     reconcile: (submitted, current, saved) => {
       const merged = mergeCanvasDocument(submitted, current, saved);
       if (merged) return merged;
       conflict(current, base!, submitted);
       throw new Error(conflictMessage);
     },
-    resolveConflict: (choice, local) => enqueue(async () => {
-      await ready();
-      assertWorkspaceVersion(projectId, version);
-      const remote = await getCanvasBoard(projectId, boardId);
-      if (choice === "local") {
-        const outgoing = conflicting ? mergeCanvasDocument(canvasOnly(conflicting.remote.board), local, canvasOnly(remote.board)) : local;
-        if (!outgoing) {
-          conflict(local, remote);
-          throw new Error("The board changed again. Review the latest version before choosing.");
-        }
-        remember(outgoing);
-        const saved = await saveCanvasBoard(projectId, { board: { ...outgoing, id: boardId }, revision: remote.revision }, version);
-        base = saved;
-      } else base = remote;
-      conflicting = undefined;
-      recoveredDraft = false;
-      loading = Promise.resolve(canvasOnly(base!.board));
-      try { localStorage.removeItem(recoveryKey); } catch { /* The selected version is saved on disk. */ }
-      return canvasOnly(base!.board);
-    }),
+    resolveConflict: (choice, local) => {
+      const queuedEpoch = sessionEpoch;
+      return enqueue(async () => {
+        if (sessionEpoch !== queuedEpoch) return base ? canvasOnly(base.board) : local;
+        await ready();
+        if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+        assertWorkspaceVersion(projectId, version);
+        const remote = await getCanvasBoard(projectId, boardId);
+        if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+        if (choice === "local") {
+          const outgoing = conflicting ? mergeCanvasDocument(canvasOnly(conflicting.remote.board), local, canvasOnly(remote.board)) : local;
+          if (!outgoing) {
+            conflict(local, remote);
+            throw new Error("The board changed again. Review the latest version before choosing.");
+          }
+          remember(outgoing);
+          const saved = await saveCanvasBoard(projectId, { board: { ...outgoing, id: boardId }, revision: remote.revision }, version);
+          if (sessionEpoch !== queuedEpoch) return canvasOnly(base!.board);
+          base = saved;
+        } else base = remote;
+        conflicting = undefined;
+        recoveredDraft = false;
+        loading = Promise.resolve(canvasOnly(base!.board));
+        try { localStorage.removeItem(recoveryKey); } catch { /* The selected version is saved on disk. */ }
+        return canvasOnly(base!.board);
+      });
+    },
     jobs: async () => (await listCanvasJobs(projectId)).filter((job) => job.context?.boardId === boardId),
     generate: async (nodeId) => {
       assertWritable();

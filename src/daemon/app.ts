@@ -48,9 +48,9 @@ import { clampReasoningLevel, parseReasoningLevel, supportedReasoningLevels } fr
 import { matchesBearerToken } from "./access.js";
 import { AgentManager, conversationItems, createPiSession, loadOhMyGameSkills, loadPiSkillCatalog, loadPiSkills, type RuntimeModel, type SessionFactory, type SkillCatalogItem } from "./agent.js";
 import { CHECKPOINT_UNDONE_ENTRY, TURN_END_ENTRY, referencedSnapshots } from "./checkpoint-extension.js";
-import { AgentMediaModels } from "./agent-media-models.js";
+import { AgentMediaModels, MEDIA_MODEL_QUERY } from "./agent-media-models.js";
 import { MediaRequests, preferredModel } from "./media-requests.js";
-import { createAgentTools, projectPiToolNames } from "./agent-tools.js";
+import { createAgentTools, GENERATION_TOOL_NAMES, projectPiToolNames } from "./agent-tools.js";
 import { AgentRuntimeService, nativeAgentInstructions } from "./agent-runtimes/service.js";
 import { LimitContinuations } from "./limit-continuation.js";
 import { LIMIT_RESUME_PROMPT } from "../shared/limit-resume.js";
@@ -581,6 +581,15 @@ export function createApp(options: AppOptions = {}) {
   const cloudModels = options.cloudApiUrl ? new CloudModelsClient(options.cloudApiUrl, options.cloudFetch) : undefined;
   const checkpoints = new CheckpointStore();
   const projectWrites = new ProjectWrites();
+  projectWrites.setWriteGuard(async (projectId) => {
+    const current = projects.get(projectId);
+    if (current && (await checkpoints.unfinished(current))) {
+      throw new ProjectWriteError(
+        "Recover the interrupted file restore before changing this workspace.",
+        "workspace_recovery",
+      );
+    }
+  });
   const webSearchSettings = new WebSearchSettingsStore(dataDirectory);
   const browserSettings = new BrowserSettingsStore(dataDirectory);
   const projectBrowsers = new ProjectBrowserStore();
@@ -851,10 +860,20 @@ export function createApp(options: AppOptions = {}) {
   const film = new FilmStore({ projects, tools, textModels, stageLibrary,
     onChanged: (projectId, paths) => { events.publish(projectId, "project.files.changed", { paths }); },
   });
+  const FILM_READ_ONLY_TOOLS = new Set([
+    "get_film",
+    "sample_film_shot",
+    "inspect_stage_spatial",
+    "search_3d_library",
+    "search_stage_templates",
+    "render_previs_preview",
+    "inspect_stage_model",
+    "inspect_stage_model_topology",
+  ]);
   const filmAgentTools = (project: ProjectState) => project.type === "film" ? [
     ...createFilmAgentTools(project.id, film, project.workspacePath),
     ...createFilmStageTools(project.id, film, stageLibrary, options.previsRender),
-  ].map((tool) => ({
+  ].map((tool) => FILM_READ_ONLY_TOOLS.has(tool.name) ? tool : ({
     ...tool,
     execute: (...args: Parameters<typeof tool.execute>) =>
       projectWrites.write(project.id, () => tool.execute(...args), args[2]),
@@ -1096,10 +1115,50 @@ export function createApp(options: AppOptions = {}) {
       },
     }),
   ];
+  const AGENT_READ_ONLY_TOOLS = new Set([
+    "web_fetch",
+    "estimate_shot_budget",
+    "compare_shot_trials",
+    "inspect_film_video",
+    "track_film_subject",
+    "review_film_video",
+    "compare_film_dialogue",
+    "project_guide",
+    "questionnaire",
+    "asset_search",
+    "web_search",
+    "update_plan",
+    "list_background_removal_models",
+    "canvas_check",
+    "list_canvas_jobs",
+    "get_canvas_job",
+    "cancel_canvas_job",
+    "panel_screenshot",
+    "browser_use",
+    MEDIA_MODEL_QUERY,
+  ]);
+  const guardAgentTools = (project: ProjectState, list: ReturnType<typeof createAgentTools>) =>
+    list.map((tool) => {
+      if (AGENT_READ_ONLY_TOOLS.has(tool.name)) return tool;
+      if (GENERATION_TOOL_NAMES.has(tool.name)) {
+        return {
+          ...tool,
+          execute: async (...args: Parameters<typeof tool.execute>) => {
+            await projectWrites.assertWritable(project.id);
+            return tool.execute(...args);
+          },
+        };
+      }
+      return {
+        ...tool,
+        execute: (...args: Parameters<typeof tool.execute>) =>
+          projectWrites.write(project.id, () => tool.execute(...args), args[2]),
+      };
+    });
   /** OhMyGame's own tools for a conversation, the same for Pi and for a coding agent. */
   const projectAgentTools = async (project: ProjectState, conversation: StoredConversation) => {
     const sources = await hasAssetSources();
-    return [...createAgentTools(
+    return [...guardAgentTools(project, createAgentTools(
       project,
       tools,
       projects,
@@ -1125,13 +1184,13 @@ export function createApp(options: AppOptions = {}) {
       panelScreenshots,
       // Within the turn, whose snapshots Undo uses.
       (id) => pluginServices.forkPlugin(project.workspacePath, id),
-    ), ...projectPanelTools(project), ...await pluginSetup.agentTools(project)];
+    )), ...projectPanelTools(project), ...await pluginSetup.agentTools(project)];
   };
   const externalMcp = new ExternalMcpService({
     dataDirectory,
     toolHooks: (project) => pluginHooks.tools(project.workspacePath),
     projects: () => projects.list(),
-    tools: async (project, sessionId) => [...createAgentTools(
+    tools: async (project, sessionId) => [...guardAgentTools(project, createAgentTools(
       project, tools, projects, undefined, undefined, undefined, canvasStore, options.browserDriver, mediaModelsFor(project.id),
       await hasAssetSources() ? (input, signal) => assetSearch.search(`external:${sessionId}`, input, signal) : undefined,
       // An outside agent has no OhMyGame conversation to ask the person in, so it can't add a source's result.
@@ -1140,7 +1199,7 @@ export function createApp(options: AppOptions = {}) {
       // Not part of an OhMyGame turn, so a change of its own.
       async (id) => (await pluginWrites.run(project, { plugin: id, action: "fork", title: "Copy the plugin into the project" },
         () => pluginServices.forkPlugin(project.workspacePath, id))).result,
-    ), ...projectPanelTools(project)],
+    )), ...projectPanelTools(project)],
     // An outside agent's call isn't part of an OhMyGame turn, so it is a change of its own.
     pluginTools: async (project) => (await pluginServices.agentTools(project.workspacePath)).map((tool) => ({
       ...tool,
