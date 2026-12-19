@@ -554,6 +554,8 @@ it("serves the public contract from the daemon without the app token", async () 
     "inspect_film_video",
     "trim_film_video",
     "crop_film_video",
+    "reframe_film_video",
+    "track_film_subject",
     "join_film_clips",
     "mix_film_audio",
     "mask_film_video_regions",
@@ -637,6 +639,7 @@ it("serves the public contract from the daemon without the app token", async () 
     "set_shot_object_tracks",
     "inspect_stage_spatial",
     "inspect_stage_model",
+    "inspect_stage_model_topology",
     "split_stage_model",
     "get_editor_state",
     "switch_panel",
@@ -647,6 +650,10 @@ it("serves the public contract from the daemon without the app token", async () 
     "restore_editor_window",
     "minimize_editor_window",
     "reload_canvas_board",
+    "create_project_checkpoint",
+    "list_project_checkpoints",
+    "preview_restore_checkpoint",
+    "restore_project_checkpoint",
   ]);
 
   const created = await app.inject({

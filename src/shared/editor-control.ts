@@ -14,7 +14,7 @@ export const EDITOR_BUILT_IN_PANELS = [
 export type EditorBuiltInPanel = typeof EDITOR_BUILT_IN_PANELS[number];
 
 export const EDITOR_CONTROL_START_MS = 10_000;
-export const EDITOR_CONTROL_RUN_MS = 20_000;
+export const EDITOR_CONTROL_RUN_MS = 22_000;
 
 /** Maps friendly aliases (such as `"stage"` -> `"previs"`) to canonical workspace panel IDs. */
 export function normalizeEditorPanelId(panel: string): string {
@@ -26,6 +26,7 @@ export function normalizeEditorPanelId(panel: string): string {
 
 export type EditorMediaFilter = "all" | "image" | "video" | "audio" | "model";
 export type EditorPlaybackAction = "play" | "pause" | "toggle" | "seek" | "step-frame" | "close";
+export type CanvasReloadUnsavedPolicy = "save-first" | "abort-if-dirty" | "discard";
 
 export type EditorControlCommand =
   | { command: "get_state" }
@@ -76,6 +77,7 @@ export type EditorControlCommand =
   | {
       command: "reload_canvas_board";
       boardId?: string;
+      unsavedChanges?: CanvasReloadUnsavedPolicy;
     }
   | {
       command: "control_playback";

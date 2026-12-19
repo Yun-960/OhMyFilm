@@ -59,7 +59,7 @@ export const getCanvasTable = (id: string, tableId: string): Promise<CanvasTable
 export const saveCanvasTable = (id: string, detail: CanvasTableDetail, version?: string): Promise<CanvasTableDetail> => canvasRequest(`${base(id)}/tables/${encodeURIComponent(detail.table.id)}`, { method: "PUT", body: JSON.stringify(detail), workspaceVersion: version });
 export const generateCanvasTable = (id: string, tableId: string, input: CanvasTableGenerationRequest, version?: string): Promise<CanvasTableGenerationResponse> => request(`${base(id)}/tables/${encodeURIComponent(tableId)}/generate`, { method: "POST", body: JSON.stringify(input), workspaceVersion: version });
 
-const CANVAS_REQUEST_TIMEOUT_MS = 10_000;
+const CANVAS_REQUEST_TIMEOUT_MS = 8_000;
 const CANVAS_SLOW_REQUEST_LOG_MS = 3_000;
 
 function isRetriableCanvasError(cause: unknown, timedOut: boolean): boolean {

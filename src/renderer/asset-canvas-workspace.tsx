@@ -263,6 +263,11 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
   const phaseRef = useRef<"loading" | "ready" | "error">(phase);
   // "action" reports a failed action; a finished one shows its result on the board instead.
   const [saveError, setSaveError] = useState<string>();
+  const saveErrorRef = useRef<string | undefined>(saveError);
+  saveErrorRef.current = saveError;
+  const conflictedRef = useRef(conflicted);
+  conflictedRef.current = conflicted;
+  const syncedCanvasJson = useRef<string | undefined>(undefined);
   const [actionNotice, setActionNotice] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const loadErrorRef = useRef<string | undefined>(loadError);
@@ -445,11 +450,19 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       setViewport(story.viewport);
       const loadedNodes = orderedCanvasNodes(story.nodes)
         .map((node) => ({ ...toFlowNode(node, models, loadedVideoModels), selected: false }));
+      const loadedDoc = assetCanvasDocument(story.viewport, loadedNodes, story.edges, {
+        ...story.editorLayout,
+        nodes: Object.fromEntries(loadedNodes.map((node) => [node.id, canvasNodeLayout(node)])),
+        view: "canvas",
+      }, model3DCatalog.models);
+      const loadedJson = JSON.stringify(loadedDoc);
       nodesRef.current = loadedNodes;
+      latestCanvas.current = loadedDoc;
+      syncedCanvasJson.current = loadedJson;
       setNodes(loadedNodes);
       setEditorLayout(story.editorLayout);
       setEdges(story.edges);
-      queuedCanvas.current = undefined;
+      queuedCanvas.current = loadedJson;
       lastSave.current = Promise.resolve();
       setImageModels(models);
       setBackgroundRemovalModels(imageCatalog.backgroundRemovalModels ?? []);
@@ -799,7 +812,14 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       .then(async () => {
         const submitted = latestCanvas.current ?? story;
         const saved = await storage.save(submitted);
-        if (mounted.current) reconcileCanvas(submitted, saved);
+        if (mounted.current) {
+          reconcileCanvas(submitted, saved);
+          const currentJson = latestCanvas.current ? JSON.stringify(latestCanvas.current) : undefined;
+          const submittedJson = JSON.stringify(submitted);
+          if (currentJson === submittedJson || currentJson === JSON.stringify(saved)) {
+            syncedCanvasJson.current = currentJson;
+          }
+        }
       });
     operationChain.current = operation;
     lastSave.current = operation;
@@ -840,15 +860,39 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       setMarqueeSelectedIds(new Set());
       return { selectedNodeIds, missingNodeIds };
     };
+    const isBoardDirty = () => {
+      if (phaseRef.current !== "ready" || !latestCanvas.current) return false;
+      const currentJson = JSON.stringify(latestCanvas.current);
+      return syncedCanvasJson.current !== undefined && currentJson !== syncedCanvasJson.current;
+    };
     const controller: CanvasBoardController = {
       boardId: storage.boardId,
       getStatus() {
         return {
           status: phaseRef.current,
           ...(loadErrorRef.current ? { error: loadErrorRef.current } : {}),
+          dirty: isBoardDirty(),
         };
       },
-      async reload() {
+      async reload(options) {
+        const policy = options?.unsavedChanges ?? "save-first";
+        if (phaseRef.current === "ready") {
+          const dirty = isBoardDirty() || Boolean(saveErrorRef.current);
+          if (conflictedRef.current && policy !== "discard") {
+            throw new Error(`Canvas board "${storage.boardId}" has an unresolved conflict. Resolve it first or pass unsavedChanges: "discard".`);
+          }
+          if (dirty) {
+            if (policy === "abort-if-dirty") {
+              throw new Error(`Canvas board "${storage.boardId}" has unsaved local changes. Pass unsavedChanges: "save-first" to save before reloading, or "discard" to discard them.`);
+            }
+            if (policy === "save-first" && latestCanvas.current) {
+              await save(latestCanvas.current);
+            }
+          }
+        }
+        if (policy === "discard") {
+          storage.discardDraft?.();
+        }
         phaseRef.current = "loading";
         loadErrorRef.current = undefined;
         const outcome = await new Promise<{ status: "ready" } | { status: "error"; error?: string }>((resolve) => {
@@ -856,7 +900,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
             const idx = loadWaiters.current.indexOf(onSettled);
             if (idx >= 0) loadWaiters.current.splice(idx, 1);
             resolve({ status: "error", error: t("canvas.timeout") });
-          }, 15_000);
+          }, 17_000);
           const onSettled = (result: { status: "ready" } | { status: "error"; error?: string }) => {
             window.clearTimeout(timer);
             resolve(result);
@@ -912,7 +956,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
     };
     onBoardControllerReady(controller);
     return () => onBoardControllerReady(undefined);
-  }, [onBoardControllerReady, storage.boardId]);
+  }, [onBoardControllerReady, save, storage]);
   const imageModelsRef = useRef(imageModels); imageModelsRef.current = imageModels;
   const videoModelsRef = useRef(videoModels); videoModelsRef.current = videoModels;
   function reconcileCanvas(submitted: AssetCanvasDocument, saved: AssetCanvasDocument) {
@@ -962,6 +1006,7 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
         latestCanvas.current = selected; observeHistoryDocument(selected); applyEditorCanvas(selected); updateHistoryControls();
       }
       queuedCanvas.current = JSON.stringify(selected);
+      syncedCanvasJson.current = queuedCanvas.current;
       lastSave.current = Promise.resolve();
       setSaveError(undefined);
       setActionNotice(undefined);
@@ -978,7 +1023,9 @@ export function CanvasBoardEditor({ project, hidden = false, storage, documents,
       const refreshed = await storage.refresh(submitted);
       if (!mounted.current) return;
       if (refreshed) {
-        queuedCanvas.current = wasSaved ? JSON.stringify(refreshed) : undefined;
+        const refreshedJson = JSON.stringify(refreshed);
+        queuedCanvas.current = wasSaved ? refreshedJson : undefined;
+        if (wasSaved) syncedCanvasJson.current = refreshedJson;
         reconcileCanvas(submitted, refreshed);
       }
       onSyncFailedChange?.(false);

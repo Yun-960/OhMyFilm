@@ -10,7 +10,8 @@ import type { ProjectState } from "../shared/contracts.js";
 import { FILM_MAX_AUDIO_TRACKS, type FilmAudioTrack, type FilmShot } from "../shared/film.js";
 import { MAX_MEDIA_TOTAL_PIXELS } from "../shared/media-tools.js";
 import { readCanvasAssets } from "./canvas-assets.js";
-import { buildAudioMixFilter, exportFilm, type ResolvedAudioOverlay } from "./film-export.js";
+import { buildAudioMixFilter, exportFilm, toFrameRateSpec, type ResolvedAudioOverlay } from "./film-export.js";
+import { trackFilmSubject } from "./film-track.js";
 import { FILM_MAX_SOURCE_BYTES, filmMediaInput, readFilmAudioDuration, readFilmVideoInfo } from "./film-video.js";
 import { ffmpegExecutable, withMediaTask } from "./media-tools.js";
 import type { ProjectManager } from "./projects.js";
@@ -85,7 +86,7 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
     }),
   }), defineTool({
     name: "crop_film_video", label: "Crop video frame",
-    description: "Crop a project video with either a fixed rectangle (x, y, width, height) or smooth keyframed pan/follow reframing (keyframes + width, height, optional easing) and save a new MP4 with its original audio when present. Supply exactly one project-relative path or Canvas assetId. Use inspect_film_video for dimensions. Coordinates are offsets from the displayed top-left in square pixels after rotation. Use even output width and height and keep every rectangle inside the source frame.",
+    description: "Crop a project video with either a fixed rectangle (x, y, width, height) or smooth keyframed pan/follow reframing (keyframes + width, height, optional easing) and save a new MP4 with its original audio when present. Supply exactly one project-relative path or Canvas assetId. Use inspect_film_video for dimensions. Coordinates are offsets from the displayed top-left in square pixels after rotation. Use even output width and height and keep every rectangle inside the source frame. For variable-frame-rate sources, omit fps or pass \"source\" to preserve original VFR timestamps without stuttering, or pass a numeric fps (e.g. 30) to convert to CFR before cropping.",
     parameters: Type.Object({
       ...videoInput,
       x: Type.Optional(pixel),
@@ -98,10 +99,14 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         y: pixel,
       }, shape), { minItems: 2, maxItems: 32 })),
       easing: Type.Optional(Type.Union([Type.Literal("linear"), Type.Literal("ease-in-out")])),
+      fps: fpsOption,
     }, shape),
-    execute: async (_callId, { x, y, width, height, keyframes, easing = "linear", ...input }, cancel) => withMediaTask(async () => {
+    execute: async (_callId, { x, y, width, height, keyframes, easing = "linear", fps, ...input }, cancel) => withMediaTask(async () => {
       if (![width, height].every((size) => Number.isSafeInteger(size) && size >= 16 && size <= 4096 && size % 2 === 0) || width * height > 4096 * 2160) {
         throw new Error("Use even crop dimensions from 16 to 4096 pixels and up to 4096 × 2160 pixels total.");
+      }
+      if (typeof fps === "number" && (!Number.isFinite(fps) || fps < 1 || fps > 120)) {
+        throw new Error("Choose an output frame rate between 1 and 120 fps, or \"source\".");
       }
       const signal = deadline(cancel);
       const source = await videoSource(project.workspacePath, input, signal);
@@ -136,11 +141,185 @@ export function createFilmEditTools(project: ProjectState, projects: Pick<Projec
         summary = { x, y };
       }
       // FFmpeg applies metadata rotation first. Match the displayed, square-pixel grid used by inspection before cropping.
-      const filters = [`scale=${source.width}:${source.height}:flags=lanczos`, "setsar=1", cropFilter];
+      const filters: string[] = [`scale=${source.width}:${source.height}:flags=lanczos`, "setsar=1"];
+      let fpsMode: "passthrough" | undefined;
+      let videoTrackTimescale: number | undefined;
+      if (typeof fps === "number") {
+        // Convert to CFR BEFORE cropping so interpolated keyframes sample every output frame smoothly (zero VFR stutter).
+        const spec = toFrameRateSpec(fps);
+        filters.push("setpts=PTS-STARTPTS", `fps=${spec.ffmpegExpr}`);
+        videoTrackTimescale = spec.timescale;
+      } else if (source.frameRateIsConstant === false) {
+        // Preserve original VFR timestamps without duplicating already-cropped frames.
+        fpsMode = "passthrough";
+      } else if (source.exactFps !== undefined) {
+        videoTrackTimescale = toFrameRateSpec(source.exactFps).timescale;
+      }
+      filters.push(cropFilter);
       const output = await renderVideo(source.file, filters, signal, saveEdit("cropped-video", source.relativePath, signal), {
-        startSeconds: 0, durationSeconds: source.duration,
+        startSeconds: 0,
+        durationSeconds: source.duration,
+        ...(fpsMode ? { fpsMode } : {}),
+        ...(videoTrackTimescale ? { videoTrackTimescale } : {}),
       });
       return result({ ...output, ...summary });
+    }),
+  }), defineTool({
+    name: "reframe_film_video", label: "Reframe video with dynamic zoom and pan",
+    description: "Reframe a project video with smooth keyframed dynamic zoom and camera pan (e.g. slow push-in, medium-to-closeup, moving-subject follow + zoom, or landscape-to-portrait reframing) while preserving original fractional frame rate and copying the source audio stream bit-for-bit when present. Supply width, height (even dimensions), 2-32 keyframes ({ atSeconds, centerX?, centerY?, zoom }), optional easing (\"linear\" | \"ease-in-out\"), and optional fps (default \"source\").",
+    parameters: Type.Object({
+      ...videoInput,
+      width: dimension,
+      height: dimension,
+      keyframes: Type.Array(Type.Object({
+        atSeconds: seconds,
+        centerX: Type.Optional(Type.Number({ minimum: 0, maximum: 8192 })),
+        centerY: Type.Optional(Type.Number({ minimum: 0, maximum: 8192 })),
+        zoom: Type.Number({ minimum: 1, maximum: 8 }),
+      }, shape), { minItems: 2, maxItems: 32 }),
+      easing: Type.Optional(Type.Union([Type.Literal("linear"), Type.Literal("ease-in-out")])),
+      fps: fpsOption,
+    }, shape),
+    execute: async (_callId, { width, height, keyframes, easing = "ease-in-out", fps = "source", ...input }, cancel) => withMediaTask(async () => {
+      if (![width, height].every((size) => Number.isSafeInteger(size) && size >= 16 && size <= 4096 && size % 2 === 0) || width * height > 4096 * 2160) {
+        throw new Error("Use even output dimensions from 16 to 4096 pixels and up to 4096 × 2160 pixels total.");
+      }
+      if (typeof fps === "number" && (!Number.isFinite(fps) || fps < 1 || fps > 120)) {
+        throw new Error("Choose an output frame rate between 1 and 120 fps, or \"source\".");
+      }
+      const signal = deadline(cancel);
+      const source = await videoSource(project.workspacePath, input, signal);
+      if (source.width * source.height > MAX_MEDIA_TOTAL_PIXELS) throw new Error("The source frame exceeds the 64 megapixel processing limit.");
+
+      const sorted = [...keyframes].sort((a, b) => a.atSeconds - b.atSeconds).map((kf) => ({
+        atSeconds: kf.atSeconds,
+        centerX: kf.centerX ?? source.width / 2,
+        centerY: kf.centerY ?? source.height / 2,
+        zoom: kf.zoom,
+      }));
+      for (let i = 0; i < sorted.length; i += 1) {
+        const kf = sorted[i]!;
+        if (!Number.isFinite(kf.atSeconds) || kf.atSeconds < 0) throw new Error("Keyframe timestamps must be non-negative numbers.");
+        if (i > 0 && kf.atSeconds <= sorted[i - 1]!.atSeconds) throw new Error("Keyframe timestamps must be strictly increasing.");
+        if (!Number.isFinite(kf.zoom) || kf.zoom < 1 || kf.zoom > 8) throw new Error(`Keyframe ${i + 1} zoom must be between 1 and 8.`);
+        if (!Number.isFinite(kf.centerX) || kf.centerX < 0 || kf.centerX > source.width || !Number.isFinite(kf.centerY) || kf.centerY < 0 || kf.centerY > source.height) {
+          throw new Error(`Keyframe ${i + 1} center point must lie within the source frame (${source.width}×${source.height}).`);
+        }
+      }
+
+      const rawTargetFps = typeof fps === "number" ? fps : (source.exactFps ?? source.fps ?? 30);
+      const spec = toFrameRateSpec(rawTargetFps);
+
+      // Keep exact 1:1 square pixels even when reframing across aspect ratios (e.g. 16:9 -> 9:16):
+      // pad the input to the target aspect ratio, multiply zoom by the aspect factor, and clamp (x, y) strictly inside the real source image.
+      const srcAspect = source.width / source.height;
+      const dstAspect = width / height;
+      let padW = source.width;
+      let padH = source.height;
+      let aspectZoom = 1;
+      if (Math.abs(srcAspect - dstAspect) > 1e-4) {
+        if (srcAspect > dstAspect) {
+          padH = Math.max(source.height, Math.ceil((source.width / dstAspect) / 2) * 2);
+          aspectZoom = padH / source.height;
+        } else {
+          padW = Math.max(source.width, Math.ceil((source.height * dstAspect) / 2) * 2);
+          aspectZoom = padW / source.width;
+        }
+      }
+
+      const tExpr = `(on*${spec.den}/${spec.num})`;
+      const zExpr = buildPiecewiseExpression(
+        sorted.map((kf) => ({ t: kf.atSeconds, v: kf.zoom * aspectZoom })),
+        tExpr,
+        easing,
+        aspectZoom,
+        8 * aspectZoom,
+      );
+      const cxExpr = buildPiecewiseExpression(
+        sorted.map((kf) => ({ t: kf.atSeconds, v: kf.centerX })),
+        tExpr,
+        easing,
+        0,
+        source.width,
+      );
+      const cyExpr = buildPiecewiseExpression(
+        sorted.map((kf) => ({ t: kf.atSeconds, v: kf.centerY })),
+        tExpr,
+        easing,
+        0,
+        source.height,
+      );
+      // Clamp crop top-left strictly inside the unpadded real source bounds [0, source.width - iw/zoom] x [0, source.height - ih/zoom].
+      const xExpr = `clip((${cxExpr})-iw/(2*zoom),0,max(0,${source.width}-iw/zoom))`;
+      const yExpr = `clip((${cyExpr})-ih/(2*zoom),0,max(0,${source.height}-ih/zoom))`;
+
+      const filters: string[] = [`scale=${source.width}:${source.height}:flags=lanczos`, "setsar=1"];
+      if (typeof fps === "number" || source.frameRateIsConstant === false) {
+        filters.push("setpts=PTS-STARTPTS", `fps=${spec.ffmpegExpr}`);
+      }
+      if (padW !== source.width || padH !== source.height) {
+        filters.push(`pad=${padW}:${padH}:0:0:color=black`);
+      }
+      filters.push(
+        `zoompan=z='${zExpr}':x='${xExpr}':y='${yExpr}':d=1:s=${width}x${height}:fps=${spec.ffmpegExpr}`,
+        "setsar=1",
+      );
+
+      const canCopyAudio = /\.(mp4|mov|m4v)$/i.test(source.relativePath);
+      const output = await renderVideo(source.file, filters, signal, saveEdit("reframed-video", source.relativePath, signal), {
+        videoTrackTimescale: spec.timescale,
+        copyAudio: canCopyAudio,
+      });
+      return result({ ...output, keyframes: sorted, easing, targetFps: spec.display });
+    }),
+  }), defineTool({
+    name: "track_film_subject", label: "Track subject motion in video",
+    description: "Track a user-specified target bounding box (head, actor, or prop) across a project video using lightweight pyramidal Lucas-Kanade optical flow with forward-backward consistency checking and trajectory smoothing (no external detection models). Returns simplified keyframes, per-frame confidence, lostRanges, requiresReview, and optional ready-to-use cropKeyframes when cropWidth/cropHeight are provided. Review keyframes before calling crop_film_video or reframe_film_video.",
+    parameters: Type.Object({
+      ...videoInput,
+      target: Type.Object({
+        x: pixel,
+        y: pixel,
+        width: Type.Integer({ minimum: 8, maximum: 4096 }),
+        height: Type.Integer({ minimum: 8, maximum: 4096 }),
+      }, shape),
+      startSeconds: Type.Optional(seconds),
+      endSeconds: Type.Optional(seconds),
+      smoothing: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Trajectory smoothing factor 0 (raw) to 1 (very smooth). Defaults to 0.65." })),
+      maxKeyframes: Type.Optional(Type.Integer({ minimum: 2, maximum: 32, description: "Maximum simplified keyframes returned (2-32). Defaults to 24." })),
+      cropWidth: Type.Optional(dimension),
+      cropHeight: Type.Optional(dimension),
+    }, shape),
+    execute: async (_callId, { target, startSeconds, endSeconds, smoothing, maxKeyframes, cropWidth, cropHeight, ...input }, cancel) => withMediaTask(async () => {
+      const signal = deadline(cancel);
+      const source = await videoSource(project.workspacePath, input, signal);
+      if (target.x + target.width > source.width || target.y + target.height > source.height) {
+        throw new Error(`Target box exceeds the source frame (${source.width}×${source.height}).`);
+      }
+      if ((cropWidth !== undefined) !== (cropHeight !== undefined)) {
+        throw new Error("Supply both cropWidth and cropHeight together when requesting cropKeyframes.");
+      }
+      if (cropWidth !== undefined && cropHeight !== undefined) {
+        if (cropWidth > source.width || cropHeight > source.height) {
+          throw new Error(`Crop size (${cropWidth}×${cropHeight}) exceeds the source frame (${source.width}×${source.height}).`);
+        }
+      }
+      const tracked = await trackFilmSubject({
+        file: source.file,
+        sourceWidth: source.width,
+        sourceHeight: source.height,
+        durationSeconds: source.duration,
+        fps: source.exactFps ?? source.fps ?? 24,
+        target,
+        startSeconds,
+        endSeconds,
+        smoothing,
+        maxKeyframes,
+        cropWidth,
+        cropHeight,
+        signal,
+      });
+      return result({ path: source.relativePath, ...tracked });
     }),
   }), defineTool({
     name: "join_film_clips", label: "Join edited video clips",
@@ -348,17 +527,29 @@ async function audioSource(workspace: string, input: { path?: string; assetId?: 
 }
 
 async function renderVideo<T>(source: string, filters: string[], signal: AbortSignal, save: (file: string) => Promise<T>,
-  range?: { startSeconds: number; durationSeconds: number }) {
+  options?: {
+    startSeconds?: number;
+    durationSeconds?: number;
+    fpsMode?: "passthrough";
+    videoTrackTimescale?: number;
+    copyAudio?: boolean;
+  }) {
   signal.throwIfAborted();
   const directory = await mkdtemp(path.join(tmpdir(), "ohmyfilm-edit-"));
   const file = path.join(directory, "edited.mp4");
   try {
     await execute(ffmpegExecutable(), [
       "-nostdin", "-hide_banner", "-loglevel", "error", "-max_alloc", "134217728", "-threads", "2",
-      ...(range?.startSeconds ? ["-ss", range.startSeconds.toFixed(6)] : []), ...filmMediaInput(source),
+      ...(options?.startSeconds ? ["-ss", options.startSeconds.toFixed(6)] : []), ...filmMediaInput(source),
       "-map", "0:v:0", "-map", "0:a:0?", "-filter_threads", "2", "-vf", filters.join(","),
       "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "192k", "-map_metadata", "-1", "-movflags", "+faststart", "-t", range ? range.durationSeconds.toFixed(6) : "300", file,
+      ...(options?.fpsMode ? ["-fps_mode", options.fpsMode] : []),
+      ...(options?.videoTrackTimescale ? ["-video_track_timescale", String(options.videoTrackTimescale)] : []),
+      "-movie_timescale", "240000",
+      ...(options?.copyAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]),
+      "-map_metadata", "-1", "-movflags", "+faststart",
+      ...(options?.durationSeconds !== undefined ? ["-t", options.durationSeconds.toFixed(6)] : []),
+      file,
     ], { signal, windowsHide: true, maxBuffer: 32_000 });
     if (!(await stat(file)).size) throw new Error("FFmpeg did not produce an output.");
     signal.throwIfAborted();
@@ -369,34 +560,51 @@ async function renderVideo<T>(source: string, filters: string[], signal: AbortSi
   }
 }
 
+function buildPiecewiseExpression(
+  points: ReadonlyArray<{ t: number; v: number }>,
+  timeExpr: string,
+  easing: "linear" | "ease-in-out",
+  minVal: number,
+  maxVal: number,
+): string {
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  const terms: string[] = [];
+  if (first.t > 0) {
+    terms.push(`lt(${timeExpr},${first.t.toFixed(6)})*${first.v.toFixed(6)}`);
+  }
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const t0 = a.t.toFixed(6);
+    const t1 = b.t.toFixed(6);
+    const dt = (b.t - a.t).toFixed(6);
+    const dv = b.v - a.v;
+    const u = `((${timeExpr}-${t0})/${dt})`;
+    const valueExpr = Math.abs(dv) < 1e-9
+      ? a.v.toFixed(6)
+      : easing === "ease-in-out"
+      ? `(${a.v.toFixed(6)}+(${dv.toFixed(6)})*pow(${u},2)*(3-2*${u}))`
+      : `(${a.v.toFixed(6)}+(${dv.toFixed(6)})*${u})`;
+    terms.push(`gte(${timeExpr},${t0})*lt(${timeExpr},${t1})*${valueExpr}`);
+  }
+  terms.push(`gte(${timeExpr},${last.t.toFixed(6)})*${last.v.toFixed(6)}`);
+  return `clip(${terms.join("+")},${minVal.toFixed(6)},${maxVal.toFixed(6)})`;
+}
+
 function buildCropAxisExpression(
   keyframes: ReadonlyArray<{ atSeconds: number; x: number; y: number }>,
   axis: "x" | "y",
   maxOffset: number,
   easing: "linear" | "ease-in-out",
 ): string {
-  const first = keyframes[0]!;
-  const last = keyframes[keyframes.length - 1]!;
-  const terms: string[] = [];
-  if (first.atSeconds > 0) {
-    terms.push(`lt(t,${first.atSeconds.toFixed(6)})*${first[axis]}`);
-  }
-  for (let i = 0; i < keyframes.length - 1; i += 1) {
-    const a = keyframes[i]!;
-    const b = keyframes[i + 1]!;
-    const t0 = a.atSeconds.toFixed(6);
-    const t1 = b.atSeconds.toFixed(6);
-    const dt = (b.atSeconds - a.atSeconds).toFixed(6);
-    const dv = b[axis] - a[axis];
-    const valueExpr = dv === 0
-      ? String(a[axis])
-      : easing === "ease-in-out"
-      ? `(${a[axis]}+(${dv})*pow((t-${t0})/${dt},2)*(3-2*((t-${t0})/${dt})))`
-      : `(${a[axis]}+(${dv})*((t-${t0})/${dt}))`;
-    terms.push(`gte(t,${t0})*lt(t,${t1})*${valueExpr}`);
-  }
-  terms.push(`gte(t,${last.atSeconds.toFixed(6)})*${last[axis]}`);
-  return `clip(${terms.join("+")},0,${maxOffset})`;
+  return buildPiecewiseExpression(
+    keyframes.map((kf) => ({ t: kf.atSeconds, v: kf[axis] })),
+    "t",
+    easing,
+    0,
+    maxOffset,
+  );
 }
 
 const result = (details: Record<string, unknown>) => ({

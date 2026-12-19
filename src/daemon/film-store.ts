@@ -27,7 +27,7 @@ import { exportFilm, exportFilmSubtitles, type FilmExportOptions } from "./film-
 import { editStageObjectsInput, filmPrevisInput, filmStageTemplateInput, placeLibraryModelInput, shotObjectOverridesInput, shotObjectTracksInput } from "./film-previs-input.js";
 import type { FilmStageLibrary } from "./film-stage-library.js";
 import { inspectStageModelInput, splitStageModelInput } from "./film-stage-model-input.js";
-import { extractStageModelTriangles, inspectStageModel, planStageModelSplit, readStageModel, stagePartPosition, STAGE_GLB_MAX_BYTES, writeStageModelSplit } from "./film-stage-model.js";
+import { extractStageModelTriangles, inspectStageModel, inspectStageModelTopology, planStageModelSplit, readStageModel, stagePartPosition, STAGE_GLB_MAX_BYTES, writeStageModelSplit } from "./film-stage-model.js";
 import { draftFilmStoryboard, filmStoryboardRequest, type StoryboardTextModels } from "./film-storyboard.js";
 import { FILM_MAX_SOURCE_BYTES } from "./film-video.js";
 import { GenerationShutdown } from "./media-task-journal.js";
@@ -428,6 +428,19 @@ export class FilmStore {
     const { object, model } = await this.#loadStageModel(projectId, current, body.sceneId, body.objectId, signal);
     return { revision: current.revision, sceneId: body.sceneId, objectId: object.id, path: object.path,
       ...inspectStageModel(model, object, body.offset, body.limit) };
+  }
+
+  async inspectStageModelTopology(projectId: string, sceneId: string, objectId: string, signal?: AbortSignal) {
+    const current = await this.read(projectId);
+    const { object, model } = await this.#loadStageModel(projectId, current, sceneId, objectId, signal);
+    return {
+      revision: current.revision,
+      sceneId,
+      objectId: object.id,
+      name: object.name,
+      path: object.path,
+      ...inspectStageModelTopology(model),
+    };
   }
 
   /** Reads and caches real local-space GLB bounds for all visible model objects on a stage. */

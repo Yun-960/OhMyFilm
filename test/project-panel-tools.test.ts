@@ -8,6 +8,8 @@ import { emptyFilm, FILM_FILE } from "../src/shared/film.js";
 import { readCanvasAssets, registerCanvasAsset } from "../src/daemon/canvas-assets.js";
 import { writeCanvasJson } from "../src/daemon/canvas-files.js";
 import { createProjectPanelTools } from "../src/daemon/project-panel-tools.js";
+import { createProjectCheckpointTools } from "../src/daemon/project-checkpoints.js";
+import { CheckpointStore } from "../src/daemon/checkpoints.js";
 import { createEditorControlTools, EditorControl } from "../src/daemon/editor-control.js";
 import { ProjectWrites } from "../src/daemon/project-writes.js";
 import { ProjectManager } from "../src/daemon/projects.js";
@@ -22,7 +24,7 @@ async function fixture() {
     const result = await tools.find((tool) => tool.name === name)!.execute("test", args, undefined, undefined, {} as never);
     return { ...result, details: result.details as Details };
   };
-  return { run, changes, workspace: project.workspacePath, cleanup: () => rm(directory, { recursive: true, force: true }) };
+  return { project, run, changes, workspace: project.workspacePath, cleanup: () => rm(directory, { recursive: true, force: true }) };
 }
 
 describe("project panel MCP tools", () => {
@@ -366,9 +368,9 @@ describe("editor control MCP tools", () => {
     control.answer("proj-1", closePlayReq.request, { result: { playback: { active: false, playing: false, totalShots: 1, currentTimeSeconds: 0, durationSeconds: 0 } } });
     expect(JSON.parse(((await closePlayPromise).content[0] as { text: string }).text)).toMatchObject({ playback: { active: false } });
 
-    const reloadCanvasPromise = exec("reload_canvas_board", { boardId: "board-2" });
-    const reloadCanvasReq = published.at(-1)!.data as { request: string; command: { command: string; boardId?: string } };
-    expect(reloadCanvasReq.command).toEqual({ command: "reload_canvas_board", boardId: "board-2" });
+    const reloadCanvasPromise = exec("reload_canvas_board", { boardId: "board-2", unsavedChanges: "abort-if-dirty" });
+    const reloadCanvasReq = published.at(-1)!.data as { request: string; command: { command: string; boardId?: string; unsavedChanges?: string } };
+    expect(reloadCanvasReq.command).toEqual({ command: "reload_canvas_board", boardId: "board-2", unsavedChanges: "abort-if-dirty" });
     control.answer("proj-1", reloadCanvasReq.request, { started: true });
     control.answer("proj-1", reloadCanvasReq.request, { result: { panel: "canvas", canvas: { activeBoardId: "board-2", loadStatus: "ready", selectedNodeIds: [] } } });
     expect(JSON.parse(((await reloadCanvasPromise).content[0] as { text: string }).text)).toMatchObject({ canvas: { activeBoardId: "board-2", loadStatus: "ready" } });
@@ -395,5 +397,70 @@ describe("editor control MCP tools", () => {
     abort.abort();
     await expect(playbackPromise).rejects.toThrow();
     expect(published.at(-1)).toMatchObject({ projectId: "proj-1", type: "editor.control.cancel", data: { request: playbackReq.request } });
+  });
+
+  it("creates, lists, previews, guards concurrency on, and reversibly restores named project checkpoints", async () => {
+    const { project, workspace, cleanup } = await fixture();
+    try {
+      const checkpoints = new CheckpointStore();
+      const restoredEvents: Array<{ changed: string[]; checkpointId: string }> = [];
+      const cpTools = createProjectCheckpointTools(project, {
+        checkpoints,
+        onRestored: (changed, checkpointId) => restoredEvents.push({ changed, checkpointId }),
+      });
+      const callCp = async <T>(name: string, args: Record<string, unknown> = {}) => {
+        const tool = cpTools.find((item) => item.name === name);
+        if (!tool) throw new Error(`Missing checkpoint tool ${name}`);
+        const res = await tool.execute("cp-test", args, undefined, undefined, {} as never);
+        return res.details as T;
+      };
+
+      await writeFile(path.join(workspace, "plan.json"), JSON.stringify({ step: 1 }), "utf8");
+      const created = await callCp<{ checkpoint: { id: string; name: string; commit: string } }>("create_project_checkpoint", {
+        name: "Before Scene 3",
+        note: "Clean baseline",
+      });
+      expect(created.checkpoint.name).toBe("Before Scene 3");
+
+      const listed = await callCp<{ count: number; items: Array<{ id: string; available: boolean }> }>("list_project_checkpoints");
+      expect(listed.count).toBe(1);
+      expect(listed.items[0]).toMatchObject({ id: created.checkpoint.id, available: true });
+
+      // Mutate workspace and preview restore without modifying files.
+      await writeFile(path.join(workspace, "plan.json"), JSON.stringify({ step: 2 }), "utf8");
+      await writeFile(path.join(workspace, "extra.txt"), "temporary note", "utf8");
+      const preview = await callCp<{
+        currentCommit: string;
+        hasChanges: boolean;
+        willChangeCount: number;
+        files: Array<{ path: string; kind: string }>;
+      }>("preview_restore_checkpoint", { checkpointId: created.checkpoint.id });
+      expect(preview.hasChanges).toBe(true);
+      expect(preview.willChangeCount).toBe(2);
+      expect(preview.files.map((f) => `${f.path}:${f.kind}`).sort()).toEqual(["extra.txt:removed", "plan.json:modified"]);
+
+      // Concurrent edit after preview causes expectedCommit check to reject cleanly.
+      await writeFile(path.join(workspace, "plan.json"), JSON.stringify({ step: 3 }), "utf8");
+      await expect(callCp("restore_project_checkpoint", {
+        checkpointId: created.checkpoint.id,
+        expectedCommit: preview.currentCommit,
+      })).rejects.toThrow(/changed since preview/i);
+
+      // Re-preview and restore cleanly; verify auto-created safety checkpoint lets us roll forward again.
+      const preview2 = await callCp<{ currentCommit: string }>("preview_restore_checkpoint", { checkpointId: created.checkpoint.id });
+      const restored = await callCp<{ restored: boolean; safetyCheckpointId: string; changed: string[] }>("restore_project_checkpoint", {
+        checkpointId: created.checkpoint.id,
+        expectedCommit: preview2.currentCommit,
+      });
+      expect(restored.restored).toBe(true);
+      expect(restoredEvents).toHaveLength(1);
+      expect(JSON.parse(await readFile(path.join(workspace, "plan.json"), "utf8"))).toEqual({ step: 1 });
+      await expect(readFile(path.join(workspace, "extra.txt"), "utf8")).rejects.toThrow();
+
+      // Roll back the restore using the automatic safety checkpoint.
+      await callCp("restore_project_checkpoint", { checkpointId: restored.safetyCheckpointId });
+      expect(JSON.parse(await readFile(path.join(workspace, "plan.json"), "utf8"))).toEqual({ step: 3 });
+      expect(await readFile(path.join(workspace, "extra.txt"), "utf8")).toBe("temporary note");
+    } finally { await cleanup(); }
   });
 });

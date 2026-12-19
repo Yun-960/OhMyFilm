@@ -218,6 +218,85 @@ export function inspectStageModel(model: StageModel, object: StageObject, offset
   };
 }
 
+export interface StageModelTopologyReport {
+  triangleCount: number;
+  weldedVertexCount: number;
+  degenerateTriangles: number;
+  openBoundaryEdges: number;
+  manifoldInteriorEdges: number;
+  nonManifoldEdges: number;
+  isWatertight: boolean;
+  truncated?: boolean;
+  recommendedSpatialChecks: Array<"bounds" | "mesh" | "solid-sdf">;
+}
+
+/** Welds coincident vertices (0.1mm grid) and reports boundary/non-manifold edge counts to determine watertightness. */
+export function inspectStageModelTopology(model: StageModel): StageModelTopologyReport {
+  const triangles = extractStageModelTriangles(model);
+  if (!triangles || triangles.length === 0) {
+    return {
+      triangleCount: 0,
+      weldedVertexCount: 0,
+      degenerateTriangles: 0,
+      openBoundaryEdges: 0,
+      manifoldInteriorEdges: 0,
+      nonManifoldEdges: 0,
+      isWatertight: false,
+      recommendedSpatialChecks: ["bounds"],
+    };
+  }
+  const triangleCount = Math.floor(triangles.length / 9);
+  const vertexIds = new Map<string, number>();
+  let nextVertexId = 0;
+  const weld = (x: number, y: number, z: number): number => {
+    const key = `${Math.round(x * 10_000)},${Math.round(y * 10_000)},${Math.round(z * 10_000)}`;
+    const existing = vertexIds.get(key);
+    if (existing !== undefined) return existing;
+    const assigned = nextVertexId++;
+    vertexIds.set(key, assigned);
+    return assigned;
+  };
+  const edgeCounts = new Map<string, number>();
+  let degenerateTriangles = 0;
+  const addEdge = (a: number, b: number) => {
+    const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+    edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + 1);
+  };
+  for (let i = 0; i < triangleCount * 9; i += 9) {
+    const v0 = weld(triangles[i]!, triangles[i + 1]!, triangles[i + 2]!);
+    const v1 = weld(triangles[i + 3]!, triangles[i + 4]!, triangles[i + 5]!);
+    const v2 = weld(triangles[i + 6]!, triangles[i + 7]!, triangles[i + 8]!);
+    if (v0 === v1 || v1 === v2 || v2 === v0) {
+      degenerateTriangles += 1;
+      continue;
+    }
+    addEdge(v0, v1);
+    addEdge(v1, v2);
+    addEdge(v2, v0);
+  }
+  let openBoundaryEdges = 0;
+  let manifoldInteriorEdges = 0;
+  let nonManifoldEdges = 0;
+  for (const count of edgeCounts.values()) {
+    if (count === 1) openBoundaryEdges += 1;
+    else if (count === 2) manifoldInteriorEdges += 1;
+    else nonManifoldEdges += 1;
+  }
+  const truncated = triangleCount >= MAX_STAGE_MESH_TRIANGLES;
+  const isWatertight = !truncated && triangleCount > degenerateTriangles && openBoundaryEdges === 0 && nonManifoldEdges === 0;
+  return {
+    triangleCount,
+    weldedVertexCount: nextVertexId,
+    degenerateTriangles,
+    openBoundaryEdges,
+    manifoldInteriorEdges,
+    nonManifoldEdges,
+    isWatertight,
+    ...(truncated ? { truncated: true } : {}),
+    recommendedSpatialChecks: isWatertight ? ["bounds", "mesh", "solid-sdf"] : ["bounds", "mesh"],
+  };
+}
+
 function modelUnitScale({ bounds }: StageModel, object: StageObject): number {
   return object.scaleMode === "native" ? 1 : 1.8 / Math.max(...Object.values(dimensions(bounds)));
 }

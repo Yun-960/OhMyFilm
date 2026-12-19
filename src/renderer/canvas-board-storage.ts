@@ -12,6 +12,7 @@ export interface CanvasBoardStorage {
   key: string;
   boardId: string;
   load(force?: boolean): Promise<AssetCanvasDocument>;
+  discardDraft?(): void;
   save(canvas: AssetCanvasDocument): Promise<AssetCanvasDocument>;
   refresh(canvas: AssetCanvasDocument): Promise<AssetCanvasDocument | undefined>;
   reconcile(submitted: AssetCanvasDocument, current: AssetCanvasDocument, saved: AssetCanvasDocument): AssetCanvasDocument;
@@ -93,6 +94,10 @@ export function createCanvasBoardStorage({ projectId, boardId, onConflict, flush
       const request = loading;
       void request.catch(() => { if (loading === request) loading = undefined; });
       return request;
+    },
+    discardDraft: () => {
+      conflicting = undefined;
+      try { localStorage.removeItem(recoveryKey); } catch { /* Ignore storage errors when discarding draft. */ }
     },
     save: (local) => enqueue(async () => {
       await ready();

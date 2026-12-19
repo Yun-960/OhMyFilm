@@ -73,6 +73,7 @@ import type { CanvasTableDetail, CanvasTableGenerationRequest } from "../shared/
 import { registerCanvasRoutes } from "./canvas-routes.js";
 import { createCanvasAgentTools } from "./canvas-agent-tools.js";
 import { createProjectPanelTools } from "./project-panel-tools.js";
+import { createProjectCheckpointTools, listNamedProjectCheckpointCommits } from "./project-checkpoints.js";
 import { createFilmAgentTools } from "./film-agent-tools.js";
 import { registerFilmRoutes } from "./film-routes.js";
 import { FilmStageLibrary } from "./film-stage-library.js";
@@ -965,6 +966,7 @@ export function createApp(options: AppOptions = {}) {
         },
       }),
       ...plugins,
+      ...await listNamedProjectCheckpointCommits(project),
     ]);
     return { named, turns: history.turns, checkpointIds };
   };
@@ -1074,6 +1076,20 @@ export function createApp(options: AppOptions = {}) {
     }),
     ...filmAgentTools(project),
     ...createEditorControlTools(project.id, editorControl),
+    ...createProjectCheckpointTools(project, {
+      checkpoints,
+      snapshot: snapshotWorkspace,
+      onRestored: (changed, checkpointId) => {
+        if (changed.length > 0) {
+          events.publish(project.id, "project.files.changed", { paths: changed });
+        }
+        events.publish(project.id, "workspace.restored", {
+          version: projectWrites.version(project.id),
+          changed,
+          checkpointId,
+        });
+      },
+    }),
   ];
   /** OhMyGame's own tools for a conversation, the same for Pi and for a coding agent. */
   const projectAgentTools = async (project: ProjectState, conversation: StoredConversation) => {

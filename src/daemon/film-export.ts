@@ -47,7 +47,7 @@ export interface FilmExportMetadata {
   durationSeconds: number;
 }
 
-interface FrameRateSpec {
+export interface FrameRateSpec {
   /** Exact rational numerator (e.g. `30000` for `30000/1001`, `24` for `24/1`). */
   num: number;
   /** Exact rational denominator (e.g. `1001` for `30000/1001`, `1` for `24/1`). */
@@ -145,7 +145,9 @@ export async function exportFilm<T>(
       args.push("-map", `${subtitleInputIndex}:s:0`, "-c:s", "mov_text", "-disposition:s:0", "default");
     }
     args.push(
-      "-map_metadata", "-1", "-c:v", "copy", "-video_track_timescale", String(timescale),
+      "-map_metadata", "-1", "-c:v", "copy",
+      "-video_track_timescale", String(timescale),
+      "-movie_timescale", "240000",
       "-c:a", "aac", "-b:a", "192k",
       "-movflags", "+faststart", "film.mp4",
     );
@@ -303,7 +305,7 @@ function gcd(a: number, b: number): number {
   return x || 1;
 }
 
-function toFrameRateSpec(rawFps: number): FrameRateSpec {
+export function toFrameRateSpec(rawFps: number): FrameRateSpec {
   for (const ntsc of STANDARD_NTSC_RATES) {
     const exact = ntsc.num / ntsc.den;
     if (Math.abs(rawFps - exact) <= ntsc.tol) {

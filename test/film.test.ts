@@ -1332,7 +1332,7 @@ describe("film projects", () => {
     expect(meshReport.cameraVisibility.find((item) => item.objectId === "scroll")!.occludedBy).toEqual([]);
 
     // Moving the scroll into the actual back wall (z = -1.25 so scroll spans z in [-1.15, -0.95] crossing wall at z=-1.1) IS detected as a real mesh intersection!
-    await callTool("edit_stage_objects", {
+    const moved = await callTool<{ revision: number }>("edit_stage_objects", {
       revision: withProtruding.revision,
       sceneId: "scene-one",
       operations: [{ action: "update", objectId: "scroll", position: { x: 0, y: 0, z: -1.25 } }],
@@ -1361,5 +1361,68 @@ describe("film projects", () => {
     expect(realCollision.overlaps[0]!.meshContact?.intersectingTrianglePairs).toBeGreaterThan(0);
     expect(realCollision.overlaps[0]!.meshContact?.maxAxisExtentMeters).toBeGreaterThan(0);
     expect(realCollision.clearedOverlaps).toEqual([]);
+
+    // Topology check: open 2-triangle sheet reports open boundary edges (not watertight), while a closed 12-triangle box is watertight.
+    const scrollTopo = await callTool<{
+      triangleCount: number;
+      openBoundaryEdges: number;
+      nonManifoldEdges: number;
+      isWatertight: boolean;
+      recommendedSpatialChecks: string[];
+    }>("inspect_stage_model_topology", { sceneId: "scene-one", objectId: "scroll" });
+    expect(scrollTopo).toMatchObject({
+      triangleCount: 2,
+      openBoundaryEdges: 4,
+      nonManifoldEdges: 0,
+      isWatertight: false,
+      recommendedSpatialChecks: ["bounds", "mesh"],
+    });
+
+    const boxTriangles = [
+      // +Z face
+      0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1,
+      // -Z face
+      1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0,
+      // +X face
+      1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      // -X face
+      0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0,
+      // +Y face
+      0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0,
+      // -Y face
+      0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1,
+    ];
+    await writeFile(path.join(workspace, "box.glb"), await makeMeshGlb(boxTriangles));
+    await callTool("save_film_previs", {
+      revision: moved.revision,
+      sceneId: "scene-one",
+      stage: {
+        version: 1,
+        overview: DEFAULT_STAGE_CAMERA,
+        objects: [
+          { id: "eave", name: "Street Eave", kind: "model", path: "eave.glb", scaleMode: "native", position: { x: 0, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#b9c3d1" },
+          { id: "scroll", name: "Paper Scroll", kind: "model", path: "scroll.glb", scaleMode: "native", position: { x: 0, y: 0, z: -1.25 }, yaw: 0, scale: 1, color: "#d9c3a1" },
+          { id: "closed-box", name: "Closed Box", kind: "model", path: "box.glb", scaleMode: "native", position: { x: 2, y: 0, z: 0 }, yaw: 0, scale: 1, color: "#99aacc" },
+        ],
+      },
+    });
+    const boxTopo = await callTool<{
+      triangleCount: number;
+      weldedVertexCount: number;
+      openBoundaryEdges: number;
+      manifoldInteriorEdges: number;
+      nonManifoldEdges: number;
+      isWatertight: boolean;
+      recommendedSpatialChecks: string[];
+    }>("inspect_stage_model_topology", { sceneId: "scene-one", objectId: "closed-box" });
+    expect(boxTopo).toMatchObject({
+      triangleCount: 12,
+      weldedVertexCount: 8,
+      openBoundaryEdges: 0,
+      manifoldInteriorEdges: 18,
+      nonManifoldEdges: 0,
+      isWatertight: true,
+      recommendedSpatialChecks: ["bounds", "mesh", "solid-sdf"],
+    });
   });
 });

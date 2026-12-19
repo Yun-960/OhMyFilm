@@ -1803,7 +1803,7 @@ export function ProjectShell({
         const canvasPanel = ensurePanelOffered("canvas");
         if (!latestLayout.current.visible.includes(canvasPanel)) revealPanel(canvasPanel);
         const ctrl = await waitUntil(() => canvasController.current, 6_000, "Canvas workspace");
-        const canvas = await ctrl.reloadBoard(command.boardId);
+        const canvas = await ctrl.reloadBoard(command.boardId, { unsavedChanges: command.unsavedChanges });
         outcome = { result: { panel: canvasPanel, canvas } };
       } else if (command.command === "control_playback") {
         const filmPanel = ensurePanelOffered("film");

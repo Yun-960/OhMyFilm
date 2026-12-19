@@ -536,6 +536,134 @@ describe("Toonflow marketplace film tools", () => {
     expect(endPx[2]).toBeGreaterThan(200);
     expect(endPx[0]).toBeLessThan(35);
   }), 60_000);
+
+  it("handles VFR dynamic crop without stuttering, reframes with dynamic zoom at 29.97fps, and tracks a moving subject via optical flow", async () => withWorkspace(async (project, media) => {
+    const dir = project.workspacePath;
+    const ffmpeg = ffmpegExecutable();
+    const tools = createFilmEditTools(project, media);
+
+    // 1. VFR dynamic crop: passthrough preserves original 45 VFR frames (1s@30fps + 1s@15fps), while fps:30 renders smooth 60 CFR frames.
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=96x48:r=30:d=1",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      path.join(dir, "vc-a.mp4"),
+    ]);
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=96x48:r=15:d=1",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      path.join(dir, "vc-b.mp4"),
+    ]);
+    await writeFile(path.join(dir, "vc.ffconcat"), "ffconcat version 1.0\nfile 'vc-a.mp4'\nfile 'vc-b.mp4'\n", "utf8");
+    await execute(ffmpeg, [
+      "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", path.join(dir, "vc.ffconcat"),
+      "-c:v", "copy", "-fps_mode", "passthrough", path.join(dir, "vfr-crop.mp4"),
+    ]);
+    const vfrPass = await call(tools, "crop_film_video", {
+      path: "vfr-crop.mp4",
+      width: 32,
+      height: 32,
+      keyframes: [{ atSeconds: 0, x: 0, y: 8 }, { atSeconds: 1.9, x: 64, y: 8 }],
+      fps: "source",
+    });
+    expect((vfrPass.details as { frameCount?: number }).frameCount).toBe(45);
+    const vfrCfr = await call(tools, "crop_film_video", {
+      path: "vfr-crop.mp4",
+      width: 32,
+      height: 32,
+      keyframes: [{ atSeconds: 0, x: 0, y: 8 }, { atSeconds: 1.9, x: 64, y: 8 }],
+      fps: 30,
+    });
+    expect((vfrCfr.details as { frameCount?: number }).frameCount).toBe(60);
+
+    // 2. Dynamic zoom + pan (reframe_film_video) at 29.97fps (30000/1001) preserving exact frame count, 1001 ticks, and AAC audio.
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=navy:s=160x90:r=30000/1001",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2.1",
+      "-filter_complex", "[0:v:0]drawbox=x=60:y=25:w=40:h=40:color=yellow:t=fill,trim=end_frame=60,setpts=PTS-STARTPTS[v];[1:a:0]atrim=end_sample=96096,asetpts=N/SR/TB[a]",
+      "-map", "[v]", "-map", "[a]",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+      "-c:a", "aac", "-b:a", "128k",
+      path.join(dir, "zoom-src.mp4"),
+    ]);
+    const reframed = await call(tools, "reframe_film_video", {
+      path: "zoom-src.mp4",
+      width: 160,
+      height: 90,
+      fps: "source",
+      easing: "ease-in-out",
+      keyframes: [
+        { atSeconds: 0, centerX: 80, centerY: 45, zoom: 1 },
+        { atSeconds: 2, centerX: 80, centerY: 45, zoom: 2 },
+      ],
+    });
+    const reframedPath = (reframed.details as { path: string; frameCount?: number; hasAudio?: boolean; targetFps?: number }).path;
+    expect(reframed.details).toMatchObject({ frameCount: 60, hasAudio: true, targetFps: 29.97 });
+    const { stderr: zShowinfo } = await execute(ffmpeg, [
+      "-loglevel", "info", "-i", path.join(dir, reframedPath),
+      "-map", "0:v:0", "-vf", "showinfo", "-f", "null", "-",
+    ]);
+    expect(zShowinfo).toContain("30k tbn");
+    expect(zShowinfo).toMatch(/duration:\s*1001\b/);
+    // Also verify cross-aspect 16:9 -> 9:16 reframing without error.
+    const portrait = await call(tools, "reframe_film_video", {
+      path: "zoom-src.mp4",
+      width: 64,
+      height: 112,
+      keyframes: [
+        { atSeconds: 0, centerX: 80, centerY: 45, zoom: 1 },
+        { atSeconds: 2, centerX: 80, centerY: 45, zoom: 1.5 },
+      ],
+    });
+    expect(portrait.details).toMatchObject({ width: 64, height: 112, frameCount: 60 });
+
+    // 3. Lightweight pyramidal LK optical-flow tracking (track_film_subject) on a moving textured block.
+    await execute(ffmpeg, [
+      "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=0x202020:s=240x136:r=24:d=1",
+      "-f", "lavfi", "-i", "color=c=white:s=36x36:r=24:d=1",
+      "-filter_complex", [
+        "[1:v]drawbox=x=6:y=6:w=24:h=24:color=black:t=fill,drawbox=x=12:y=12:w=12:h=12:color=white:t=fill,drawbox=x=16:y=16:w=4:h=4:color=black:t=fill[fg]",
+        "[0:v][fg]overlay=x='24+120*t':y='24+48*t'",
+      ].join(";"),
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      path.join(dir, "moving-subject.mp4"),
+    ]);
+    const tracked = await call(tools, "track_film_subject", {
+      path: "moving-subject.mp4",
+      target: { x: 20, y: 20, width: 44, height: 44 },
+      cropWidth: 80,
+      cropHeight: 80,
+      smoothing: 0.4,
+      maxKeyframes: 12,
+    });
+    const td = tracked.details as {
+      method: string;
+      frameCount: number;
+      averageConfidence: number;
+      lostRanges: unknown[];
+      keyframes: Array<{ atSeconds: number; centerX: number; centerY: number }>;
+      cropKeyframes?: Array<{ atSeconds: number; x: number; y: number }>;
+    };
+    expect(td.method).toBe("optical-flow");
+    expect(td.frameCount).toBe(24);
+    expect(td.averageConfidence).toBeGreaterThan(0.5);
+    expect(td.lostRanges).toEqual([]);
+    // Initial center ~(42, 42), final center at t=23/24 ~(157, 88).
+    expect(td.keyframes[0]!.centerX).toBeCloseTo(42, -1);
+    expect(td.keyframes.at(-1)!.centerX).toBeGreaterThan(135);
+    expect(td.keyframes.at(-1)!.centerY).toBeGreaterThan(72);
+    expect(td.cropKeyframes?.length).toBeGreaterThanOrEqual(2);
+    // Tracked cropKeyframes plug straight into crop_film_video.
+    const followed = await call(tools, "crop_film_video", {
+      path: "moving-subject.mp4",
+      width: 80,
+      height: 80,
+      keyframes: td.cropKeyframes!,
+      easing: "linear",
+    });
+    expect(followed.details).toMatchObject({ width: 80, height: 80 });
+  }), 90_000);
 });
 
 async function zip(destination: string, contents: Record<string, string>) {

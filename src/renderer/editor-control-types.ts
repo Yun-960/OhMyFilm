@@ -1,4 +1,5 @@
 import type {
+  CanvasReloadUnsavedPolicy,
   EditorMediaFilter,
   EditorPlaybackAction,
   EditorPlaybackState,
@@ -52,8 +53,9 @@ export interface CanvasBoardController {
   getStatus(): {
     status: "loading" | "ready" | "error";
     error?: string;
+    dirty?: boolean;
   };
-  reload(): Promise<void>;
+  reload(options?: { unsavedChanges?: CanvasReloadUnsavedPolicy }): Promise<void>;
   getState(): {
     loadStatus: "loading" | "ready" | "error";
     loadError?: string;
@@ -87,7 +89,7 @@ export interface CanvasEditorController {
     canvas: EditorStateSnapshot["canvas"];
     missingNodeIds?: string[];
   }>;
-  reloadBoard(boardId?: string): Promise<EditorStateSnapshot["canvas"]>;
+  reloadBoard(boardId?: string, options?: { unsavedChanges?: CanvasReloadUnsavedPolicy }): Promise<EditorStateSnapshot["canvas"]>;
 }
 
 export interface AssetsEditorControlInput {

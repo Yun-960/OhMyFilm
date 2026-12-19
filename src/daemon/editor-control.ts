@@ -342,15 +342,24 @@ export function createEditorControlTools(
       name: "reload_canvas_board",
       label: "Reload Canvas board",
       description:
-        "Reload the active (or specified) Canvas board in the live editor UI, recovering from transient load timeouts or refreshing disk state, and wait until the board is ready.",
+        "Reload the active (or specified) Canvas board in the live editor UI, recovering from transient load timeouts or refreshing disk state, and wait until the board is ready. By default (`unsavedChanges: \"save-first\"`) flushes any pending local edits before reloading so work is never lost; pass `\"abort-if-dirty\"` to refuse when unsaved edits exist, or `\"discard\"` to discard local edits and restore the disk version.",
       parameters: Type.Object({
         boardId: Type.Optional(shortId),
+        unsavedChanges: Type.Optional(Type.Union([
+          Type.Literal("save-first"),
+          Type.Literal("abort-if-dirty"),
+          Type.Literal("discard"),
+        ])),
       }, exact),
       executionMode: "sequential",
-      execute: async (_id, { boardId }, signal) => {
+      execute: async (_id, { boardId, unsavedChanges }, signal) => {
         const outcome = await editor.run(
           projectId,
-          { command: "reload_canvas_board", ...(boardId !== undefined ? { boardId } : {}) },
+          {
+            command: "reload_canvas_board",
+            ...(boardId !== undefined ? { boardId } : {}),
+            ...(unsavedChanges !== undefined ? { unsavedChanges } : {}),
+          },
           signal,
         );
         return jsonResult(outcome.result);

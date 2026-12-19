@@ -692,6 +692,8 @@ it("waits for target board load on cross-board select, reports load errors separ
   };
   workspaceDisk.boards = [{ id: "b", name: "Main" }, { id: "b2", name: "Scene 2" }];
   let resolveBoard2!: (detail: CanvasBoardDetail) => void;
+  let notifyBoard2Requested!: () => void;
+  const board2Requested = new Promise<void>((resolve) => { notifyBoard2Requested = resolve; });
   let board2Deferred = true;
   let failBoard2 = false;
   let board2Calls = 0;
@@ -700,6 +702,7 @@ it("waits for target board load on cross-board select, reports load errors separ
       board2Calls += 1;
       if (board2Deferred) {
         board2Deferred = false;
+        notifyBoard2Requested();
         return new Promise<CanvasBoardDetail>((resolve) => { resolveBoard2 = resolve; });
       }
       if (failBoard2) {
@@ -723,8 +726,8 @@ it("waits for target board load on cross-board select, reports load errors separ
   // Switch from board "b" -> "b2" and select all 3 nodes while board "b2" is still loading asynchronously.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
   const selectPromise = canvasCtrl!.select({ boardId: "b2", nodeIds: ["n2-a", "n2-b", "n2-c"] });
-  // Wait briefly so board "b2" mounts in "loading" phase, then resolve its async fetch.
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  // Wait deterministically for board "b2" to request its load instead of a fixed timer.
+  await board2Requested;
   expect(board2Calls).toBe(1);
   resolveBoard2(structuredClone(board2));
   const selected = await selectPromise;
@@ -748,5 +751,53 @@ it("waits for target board load on cross-board select, reports load errors separ
   const afterRecover = await canvasCtrl!.select({ boardId: "b2", nodeIds: ["n2-a", "n2-c"] });
   expect(afterRecover.missingNodeIds).toBeUndefined();
   expect(afterRecover.canvas?.selectedNodeIds).toEqual(["n2-a", "n2-c"]);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+});
+
+it("protects unsaved canvas edits during reloadBoard across abort-if-dirty, save-first, and discard policies", async () => {
+  vi.useRealTimers();
+  let canvasCtrl: Parameters<NonNullable<ComponentProps<typeof CanvasWorkspace>["onControllerReady"]>>[0];
+  await act(async () => root.render(
+    <CanvasWorkspace
+      project={{ id: "p", type: "asset-canvas" } as ProjectState}
+      onControllerReady={(ctrl) => { canvasCtrl = ctrl; }}
+    />,
+  ));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+  expect(canvasCtrl?.getState()).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+
+  // Edit node position and title WITHOUT waiting for the 350ms autosave debounce.
+  await act(async () => {
+    captured.props!.onNodesChange!([
+      { id: "n", type: "position", position: { x: 400, y: 120 } },
+      { id: "n", type: "replace", item: { ...captured.props!.nodes[0]!, position: { x: 400, y: 120 }, title: "Edited title" } },
+    ]);
+  });
+  expect(api.saveBoard).not.toHaveBeenCalled();
+
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  // 1. abort-if-dirty refuses without overwriting or saving.
+  await expect(canvasCtrl!.reloadBoard("b", { unsavedChanges: "abort-if-dirty" })).rejects.toThrow(/unsaved/i);
+  expect(api.saveBoard).not.toHaveBeenCalled();
+  expect(captured.props!.nodes[0]!.position.x).toBe(400);
+
+  // 2. save-first (default) flushes unsaved edits to disk BEFORE reloading, preserving X=400 & Edited title.
+  const savedReload = await canvasCtrl!.reloadBoard("b");
+  expect(savedReload).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(api.saveBoard).toHaveBeenCalledTimes(1);
+  expect(boardDisk.board.nodes[0]!.position.x).toBe(400);
+  expect(boardDisk.board.nodes[0]!.title).toBe("Edited title");
+  expect(captured.props!.nodes[0]!.position.x).toBe(400);
+
+  // 3. discard explicitly abandons pending local edits and restores disk version (X=400).
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await act(async () => {
+    captured.props!.onNodesChange!([{ id: "n", type: "position", position: { x: 800, y: 200 } }]);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const discarded = await canvasCtrl!.reloadBoard("b", { unsavedChanges: "discard" });
+  expect(discarded).toMatchObject({ activeBoardId: "b", loadStatus: "ready" });
+  expect(api.saveBoard).toHaveBeenCalledTimes(1);
+  expect(captured.props!.nodes[0]!.position.x).toBe(400);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });

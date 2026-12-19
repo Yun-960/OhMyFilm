@@ -291,6 +291,18 @@ export function createFilmStageTools(projectId: string, film: FilmStore, library
       }),
     }),
     defineTool({
+      name: "inspect_stage_model_topology",
+      label: "Inspect 3D model mesh topology",
+      description: "Inspect a stage GLB model's welded triangle topology: triangle count, open boundary edges, non-manifold edges, watertightness (`isWatertight`), and recommended spatial check levels. Useful before deciding whether a model is a closed solid or an open architectural shell.",
+      parameters: Type.Object({
+        sceneId: id,
+        objectId: id,
+      }, exact),
+      execute: async (_callId, { sceneId, objectId }, signal) => ({
+        content: [text(await film.inspectStageModelTopology(projectId, sceneId, objectId, signal))], details: {},
+      }),
+    }),
+    defineTool({
       name: "split_stage_model",
       label: "Split GLB nodes into editable stage objects",
       description: "Extract non-overlapping static nodes from inspect_stage_model into independent objects. Use the current film revision and the inspected sourceHash. The other geometry remains on stage without duplicate copies, and the source GLB stays in the project.",

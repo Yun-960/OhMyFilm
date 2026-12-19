@@ -130,7 +130,7 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
       };
     };
     const waitForWorkspace = async () => {
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + 17_000;
       while (Date.now() < deadline) {
         const current = latestCanvas.current;
         if (current.workspace) return current.workspace;
@@ -142,13 +142,26 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
       throw new Error("Canvas workspace did not finish loading in time.");
     };
     const waitForBoardController = async (targetBoardId?: string) => {
-      const deadline = Date.now() + 12_000;
+      const deadline = Date.now() + 17_000;
       while (Date.now() < deadline) {
         const ctrl = boardController.current;
         if (ctrl && (!targetBoardId || ctrl.boardId === targetBoardId)) return ctrl;
         await new Promise((resolve) => setTimeout(resolve, 40));
       }
       throw new Error("Canvas board editor did not finish mounting in time.");
+    };
+    const flushBeforeSwitch = async (allowDiscardOnFailure = false) => {
+      const currentStatus = boardController.current?.getStatus().status;
+      if (currentStatus !== "ready") {
+        // Only skip flushing a board that never finished loading; still flush docs/tables when possible.
+        try { await flush(); } catch { /* Board itself failed to load. */ }
+        return;
+      }
+      if (allowDiscardOnFailure) {
+        try { await flush(); } catch { /* Caller explicitly chose discard policy. */ }
+        return;
+      }
+      await flush();
     };
     const ensureBoard = async (boardId?: string) => {
       const ws = await waitForWorkspace();
@@ -158,10 +171,10 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
         if (!ws.boards.some((board) => board.id === boardId)) {
           throw new Error(`Canvas board not found: ${boardId}`);
         }
-        try { await flush(); } catch { /* Allow switching away from a board that failed to load. */ }
+        await flushBeforeSwitch();
         setActiveId(boardId);
       }
-      const deadline = Date.now() + 12_000;
+      const deadline = Date.now() + 17_000;
       while (Date.now() < deadline) {
         const ctrl = boardController.current;
         if (ctrl && (!targetBoardId || ctrl.boardId === targetBoardId)) {
@@ -196,7 +209,8 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
           ...(outcome.missingNodeIds.length ? { missingNodeIds: outcome.missingNodeIds } : {}),
         };
       },
-      async reloadBoard(boardId) {
+      async reloadBoard(boardId, options) {
+        const policy = options?.unsavedChanges ?? "save-first";
         if (!latestCanvas.current.workspace || latestCanvas.current.workspaceLoadError) {
           await docsRef.current.refresh();
         }
@@ -206,11 +220,15 @@ export function CanvasWorkspace({ project, documents, headerActionsTarget = null
           throw new Error(`Canvas board not found: ${targetBoardId}`);
         }
         if (targetBoardId && targetBoardId !== latestCanvas.current.activeId) {
-          try { await flush(); } catch { /* Allow switching away from a failed board during reload. */ }
+          const currentCtrl = boardController.current;
+          if (policy === "abort-if-dirty" && currentCtrl?.getStatus().dirty) {
+            throw new Error(`Canvas board "${currentCtrl.boardId}" has unsaved local changes. Save before switching or pass unsavedChanges: "save-first" or "discard".`);
+          }
+          await flushBeforeSwitch(policy === "discard");
           setActiveId(targetBoardId);
         }
         const ctrl = await waitForBoardController(targetBoardId);
-        await ctrl.reload();
+        await ctrl.reload({ unsavedChanges: policy });
         await nextPaint();
         return readState();
       },
